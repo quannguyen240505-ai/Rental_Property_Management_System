@@ -41,6 +41,11 @@ public class DepositReceiptRepository {
                 """, (rs, rowNum) -> mapRow(rs), holdId.toString()).stream().findFirst();
     }
 
+    public Optional<DepositReceipt> findByHoldId(UUID holdId) {
+        return jdbc.query("SELECT * FROM deposit_receipts WHERE hold_id = ?",
+                (rs, rowNum) -> mapRow(rs), holdId.toString()).stream().findFirst();
+    }
+
     public void insert(DepositReceipt receipt) {
         jdbc.update("""
                 INSERT INTO deposit_receipts (

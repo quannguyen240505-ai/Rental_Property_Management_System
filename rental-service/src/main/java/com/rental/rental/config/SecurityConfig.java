@@ -53,7 +53,7 @@ public class SecurityConfig {
 
                         .requestMatchers(
                                 HttpMethod.GET,
-                                "/api/tenant-profiles/**"
+                                "/api/tenant-profiles", "/api/tenant-profiles/**"
                         ).hasRole("OWNER")
 
                         // Create contract: OWNER only
@@ -79,6 +79,8 @@ public class SecurityConfig {
                                 HttpMethod.GET,
                                 "/api/contracts/**"
                         ).hasAnyRole("OWNER", "STAFF")
+
+                         .requestMatchers(HttpMethod.POST, "/api/contracts/*/deposits").hasRole("OWNER")
 
                         // Activate contract: OWNER only
                         .requestMatchers(
