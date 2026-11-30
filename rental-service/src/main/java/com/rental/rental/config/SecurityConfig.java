@@ -1,6 +1,7 @@
 package com.rental.rental.config;
 
 import com.rental.rental.security.BearerTokenFilter;
+import jakarta.servlet.DispatcherType;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -32,6 +33,12 @@ public class SecurityConfig {
                 )
 
                 .authorizeHttpRequests(auth -> auth
+
+                        // Allow internal error dispatches
+                        // so HTTP 409/503 are not replaced by 403
+                        .dispatcherTypeMatchers(DispatcherType.ERROR)
+                        .permitAll()
+
                         // Health check does not require JWT
                         .requestMatchers(
                                 "/actuator/health",
@@ -55,7 +62,7 @@ public class SecurityConfig {
                                 "/api/contracts"
                         ).hasRole("OWNER")
 
-                        // List contracts: OWNER only
+                        // List contracts: OWNER or STAFF
                         .requestMatchers(
                                 HttpMethod.GET,
                                 "/api/contracts"
@@ -67,25 +74,25 @@ public class SecurityConfig {
                                 "/api/contracts/*/settlement"
                         ).hasRole("OWNER")
 
-                        // Contract details: OWNER only (temporary)
+                        // Contract details: OWNER or STAFF
                         .requestMatchers(
-                                 HttpMethod.GET,
-                                 "/api/contracts/**"
+                                HttpMethod.GET,
+                                "/api/contracts/**"
                         ).hasAnyRole("OWNER", "STAFF")
 
                         // Activate contract: OWNER only
                         .requestMatchers(
-                                 HttpMethod.POST,
-                                 "/api/contracts/*/activate"
+                                HttpMethod.POST,
+                                "/api/contracts/*/activate"
                         ).hasRole("OWNER")
 
-                        // Checkout and settlement: OWNER only
+                        // Checkout: OWNER only
                         .requestMatchers(
                                 HttpMethod.POST,
                                 "/api/contracts/*/checkout"
                         ).hasRole("OWNER")
 
-                // Deny all other API requests
+                        // Deny all other API requests
                         .anyRequest().denyAll()
                 )
 
