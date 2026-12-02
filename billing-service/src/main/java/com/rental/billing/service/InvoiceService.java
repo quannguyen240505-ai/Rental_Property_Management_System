@@ -23,13 +23,15 @@ public class InvoiceService {
 
     private final InvoiceRepository invoiceRepository;
     private final InvoiceLineRepository lineRepository;
+    private final InvoiceContractVerifier contractVerifier;
 
     public InvoiceService(
             InvoiceRepository invoiceRepository,
-            InvoiceLineRepository lineRepository) {
+            InvoiceLineRepository lineRepository, InvoiceContractVerifier contractVerifier) {
 
         this.invoiceRepository = invoiceRepository;
         this.lineRepository = lineRepository;
+        this.contractVerifier = contractVerifier;
     }
 
     @Transactional
@@ -56,6 +58,8 @@ public class InvoiceService {
 
             throw duplicateInvoice();
         }
+
+        contractVerifier.verify(request);
 
         Invoice invoice;
         List<InvoiceLine> lines;
@@ -130,12 +134,16 @@ public class InvoiceService {
             UUID id,
             Authentication authentication) {
 
-        requireOwner(authentication);
+        String user = BillingAccess.user(authentication);
 
         Invoice invoice = invoiceRepository.findById(id.toString())
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND,
                         "Không tìm thấy hóa đơn"));
+
+        if (!BillingAccess.role(authentication,"OWNER") && !(BillingAccess.role(authentication,"TENANT")
+                && user.equals(invoice.getTenantUserId()) && invoice.getStatus() != com.rental.billing.entity.InvoiceStatus.DRAFT))
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,"FORBIDDEN");
 
         List<InvoiceLine> lines =
                 lineRepository.findByInvoice_IdOrderByIdAsc(
@@ -165,6 +173,8 @@ public class InvoiceService {
                     HttpStatus.BAD_REQUEST,
                     "Hóa đơn phải có ít nhất một khoản thu");
         }
+
+        contractVerifier.verify(invoice);
 
         try {
             invoice.issue(java.time.LocalDate.now(

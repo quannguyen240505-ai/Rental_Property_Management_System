@@ -13,7 +13,7 @@ This branch extends dev f47e973. Review Rental changes with Sáng; do not force 
 
 Deposit application fetches Payment's current `rental-eligibility` using the user's Bearer token.
 It requires an eligible OWNER_VERIFIED receipt, the same room and tenant account, matching hold if the contract has one, and DRAFT state. Amount comes from Payment, never from the frontend. Whole receipt amount must not exceed the remaining required deposit.
-The contract row and room lock serialize writes. Existing UNIQUE(source_receipt_id) prevents reuse across contracts. Replaying the same receipt on the same contract returns the summary without adding money. Existing UNIQUE(hold_id) is preserved. No schema changes or data rewrites are required.
+The contract row and room lock serialize writes. Existing UNIQUE(source_receipt_id) prevents reuse across contracts. Replaying the same receipt on the same contract returns the summary without adding money. Existing UNIQUE(hold_id) is preserved. The later finance completion introduces additive V3 migrations for separate topup receipts and manual invoice payment metadata; existing hold amounts are not rewritten.
 
 `PAYMENT_SERVICE_URL` defaults to `http://localhost:8089`. Network failures fail closed with HTTP503; authorization errors remain errors.
 
@@ -29,7 +29,7 @@ The contract row and room lock serialize writes. Existing UNIQUE(source_receipt_
 
 ## Limits to report accurately
 
-- The original collection model permits one receipt per hold. This patch links that receipt; it does not introduce a new multi-installment payment ledger. An underfunded existing receipt remains underfunded. Do not alter its amount, reduce a real contractual deposit merely for demo, or replay it to double count. A separate top-up receipt contract requires agreement between Rental and Payment.
+- A hold still permits one immutable original receipt. Missing contractual deposit can now be collected as separate contract-bound topup receipts, verified by OWNER and applied through Rental. See FINANCE_COMPLETION.md for the additional APIs and verification limits.
 - Applying a receipt is a local Rental transaction with remote Payment validation, not a distributed transaction across services.
 - Existing contract activation does not synchronize Property room occupancy. This patch does not bypass or redesign activation.
 - JVM/FE tests and a browser run with fixture APIs are not proof that the team's deployed databases and live service credentials are integrated. Perform the live sequence above before claiming acceptance.

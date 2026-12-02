@@ -51,4 +51,17 @@ class DepositDemoSecurityTest {
         role("OWNER");mvc.perform(post("/api/contracts/"+id+"/deposits").header("Authorization","Bearer token").contentType(MediaType.APPLICATION_JSON).content("{}"))
             .andExpect(status().isBadRequest());verifyNoInteractions(deposits);
     }
+    @Test void ownerCanApplyContractBoundTopup() throws Exception {
+        role("OWNER");when(deposits.applyTopup(id,receipt)).thenReturn(new DepositSummaryResponse(id,200L,200L,0L));
+        mvc.perform(post("/api/contracts/"+id+"/deposits/topups").header("Authorization","Bearer token")
+            .contentType(MediaType.APPLICATION_JSON).content("{\"receiptId\":\""+receipt+"\"}"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.depositRemaining").value(0));
+        verify(deposits).applyTopup(id,receipt);
+    }
+    @ParameterizedTest @ValueSource(strings={"STAFF","CUSTOMER","TENANT"})
+    void nonOwnersCannotApplyTopups(String r) throws Exception {
+        role(r);mvc.perform(post("/api/contracts/"+id+"/deposits/topups").header("Authorization","Bearer token")
+            .contentType(MediaType.APPLICATION_JSON).content("{\"receiptId\":\""+receipt+"\"}"))
+            .andExpect(status().isForbidden());verifyNoInteractions(deposits);
+    }
 }

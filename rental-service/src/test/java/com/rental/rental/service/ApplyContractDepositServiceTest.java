@@ -74,4 +74,23 @@ class ApplyContractDepositServiceTest {
         assertThrows(ResponseStatusException.class,()->service.apply(contractId,receiptId));
         verify(payment,never()).verify(any());verify(deposits,never()).saveAndFlush(any());
     }
+    @Test void appliesContractBoundTopupAfterInitialReceiptWithoutOverwritingHold() {
+        when(payment.verifyTopup(contractId,receiptId)).thenReturn(receipt(room,user,hold,500000L,true,true));
+        when(deposits.sumAppliedAmountByContractId(contractId)).thenReturn(500000L,1000000L);
+        assertEquals(0L,service.applyTopup(contractId,receiptId).depositRemaining());
+        assertEquals(hold,contract.getHoldId());
+        verify(payment,never()).verify(any());
+    }
+    @Test void directContractCanApplyTopupWithoutAFakeHold() {
+        contract.setHoldId(null);
+        when(payment.verifyTopup(contractId,receiptId)).thenReturn(receipt(room,user,null,1000000L,true,true));
+        when(deposits.sumAppliedAmountByContractId(contractId)).thenReturn(0L,1000000L);
+        assertEquals(0L,service.applyTopup(contractId,receiptId).depositRemaining());
+        assertNull(contract.getHoldId());
+    }
+    @Test void unverifiedTopupCannotIncreaseDeposit() {
+        when(payment.verifyTopup(contractId,receiptId)).thenReturn(receipt(room,user,hold,1000000L,false,false));
+        assertThrows(ResponseStatusException.class,()->service.applyTopup(contractId,receiptId));
+        verify(deposits,never()).saveAndFlush(any());
+    }
 }

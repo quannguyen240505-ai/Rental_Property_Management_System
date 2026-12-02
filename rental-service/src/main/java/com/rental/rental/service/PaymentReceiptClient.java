@@ -23,7 +23,26 @@ public class PaymentReceiptClient {
     @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
     public record Receipt(UUID receiptId, UUID holdId, UUID roomId, UUID customerId,
                           Long amount, String status, Boolean verified, Boolean eligible) {}
+    @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
+    public record Topup(UUID receiptId, UUID contractId, UUID holdId, UUID roomId, UUID customerId,
+                        Long amount, String status, Boolean verified, Boolean eligible) {}
+    public Receipt verifyTopup(UUID contractId, UUID id) {
+        Topup r = request("/api/payments/contracts/" + contractId + "/deposit-topups/" + id + "/rental-eligibility", Topup.class);
+        if (r == null || !id.equals(r.receiptId()) || !contractId.equals(r.contractId())
+                || r.roomId() == null || r.customerId() == null || r.amount() == null || r.amount() <= 0
+                || r.verified() == null || r.eligible() == null)
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Invalid Payment top-up response");
+        return new Receipt(r.receiptId(),r.holdId(),r.roomId(),r.customerId(),r.amount(),r.status(),r.verified(),r.eligible());
+    }
     public Receipt verify(UUID id) {
+        Receipt r = request("/api/deposit-receipts/" + id + "/rental-eligibility", Receipt.class);
+        if (r == null || !id.equals(r.receiptId()) || r.holdId() == null || r.roomId() == null
+                || r.customerId() == null || r.amount() == null || r.amount() <= 0
+                || r.verified() == null || r.eligible() == null)
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Invalid Payment response");
+        return r;
+    }
+    private <T> T request(String path, Class<T> type) {
         if (!(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attrs))
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Verified HTTP request required");
         String token = attrs.getRequest().getHeader(HttpHeaders.AUTHORIZATION);
@@ -31,13 +50,7 @@ public class PaymentReceiptClient {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Bearer token required");
         var headers = new HttpHeaders(); headers.set(HttpHeaders.AUTHORIZATION, token);
         try {
-            var receipt = http.exchange(baseUrl + "/api/deposit-receipts/" + id + "/rental-eligibility",
-                    HttpMethod.GET, new HttpEntity<>(headers), Receipt.class).getBody();
-            if (receipt == null || !id.equals(receipt.receiptId()) || receipt.holdId() == null
-                    || receipt.roomId() == null || receipt.customerId() == null || receipt.amount() == null
-                    || receipt.amount() <= 0 || receipt.verified() == null || receipt.eligible() == null)
-                throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Invalid Payment response");
-            return receipt;
+            return http.exchange(baseUrl + path, HttpMethod.GET, new HttpEntity<>(headers), type).getBody();
         } catch (HttpClientErrorException ex) {
             int code = ex.getStatusCode().value();
             if (code == 401 || code == 403 || code == 404 || code == 409)

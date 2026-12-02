@@ -13,4 +13,8 @@ public class ContractDepositController {
     public DepositSummaryResponse apply(@PathVariable UUID id, @Valid @RequestBody ApplyDepositRequest request) {
         return service.apply(id, request.receiptId());
     }
+    @PostMapping("/topups")
+    public DepositSummaryResponse applyTopup(@PathVariable UUID id, @Valid @RequestBody ApplyDepositRequest request) {
+        return service.applyTopup(id, request.receiptId());
+    }
 }

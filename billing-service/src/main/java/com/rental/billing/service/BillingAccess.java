@@ -1,0 +1,25 @@
+package com.rental.billing.service;
+
+import java.util.UUID;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.server.ResponseStatusException;
+
+public final class BillingAccess {
+    private BillingAccess() {}
+    public static boolean role(Authentication auth,String role) {
+        return auth!=null && auth.isAuthenticated() && auth.getAuthorities().stream().anyMatch(a->("ROLE_"+role).equals(a.getAuthority()));
+    }
+    public static String user(Authentication auth) {
+        if(auth==null || !auth.isAuthenticated()) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"UNAUTHORIZED");
+        try { return UUID.fromString(auth.getName()).toString(); }
+        catch(IllegalArgumentException ex) { throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"UNAUTHORIZED"); }
+    }
+    public static String owner(Authentication auth) { return require(auth,"OWNER"); }
+    public static String tenant(Authentication auth) { return require(auth,"TENANT"); }
+    private static String require(Authentication auth,String role) {
+        String user=user(auth);
+        if(!role(auth,role)) throw new ResponseStatusException(HttpStatus.FORBIDDEN,"FORBIDDEN");
+        return user;
+    }
+}

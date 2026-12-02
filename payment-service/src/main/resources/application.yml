@@ -37,3 +37,8 @@ eureka:
 
   instance:
     prefer-ip-address: true
+
+rental:
+  base-url: ${RENTAL_SERVICE_URL:http://localhost:8083}
+property:
+  base-url: ${PROPERTY_BASE_URL:http://localhost:8082}

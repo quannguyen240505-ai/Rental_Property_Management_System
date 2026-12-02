@@ -16,6 +16,9 @@ public interface InvoiceRepository
 
     java.util.List<Invoice> findByContractIdAndBillingPeriodOrderByCreatedAtDesc(String contractId, String billingPeriod);
 
+    org.springframework.data.domain.Page<Invoice> findByTenantUserIdAndStatusNotOrderByCreatedAtDescIdDesc(
+            String tenantUserId, com.rental.billing.entity.InvoiceStatus status, org.springframework.data.domain.Pageable pageable);
+
     boolean existsByContractIdAndBillingPeriod(
             String contractId,
             String billingPeriod);

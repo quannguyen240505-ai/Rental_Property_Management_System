@@ -45,4 +45,19 @@ class PaymentReceiptClientTest {
         RequestContextHolder.resetRequestAttributes();
         assertEquals(401,assertThrows(ResponseStatusException.class,()->client.verify(id)).getStatusCode().value());
     }
+    @Test void refusesTopupBoundToAnotherContract() {
+        UUID contract=UUID.randomUUID();
+        server.expect(requestTo("http://payment/api/payments/contracts/"+contract+"/deposit-topups/"+id+"/rental-eligibility"))
+            .andExpect(header("Authorization","Bearer verified-user-token"))
+            .andRespond(withSuccess("{\"receiptId\":\""+id+"\",\"contractId\":\""+UUID.randomUUID()+"\"}",MediaType.APPLICATION_JSON));
+        assertEquals(503,assertThrows(ResponseStatusException.class,()->client.verifyTopup(contract,id)).getStatusCode().value());
+    }
+    @Test void acceptsContractBoundTopupWithoutAHold() {
+        UUID contract=UUID.randomUUID();
+        server.expect(anything()).andRespond(withSuccess("""
+            {"receiptId":"%s","contractId":"%s","roomId":"%s","customerId":"%s",
+             "amount":1000000,"status":"OWNER_VERIFIED","verified":true,"eligible":true}
+            """.formatted(id,contract,UUID.randomUUID(),UUID.randomUUID()),MediaType.APPLICATION_JSON));
+        assertNull(client.verifyTopup(contract,id).holdId());
+    }
 }

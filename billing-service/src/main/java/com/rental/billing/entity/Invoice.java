@@ -109,6 +109,15 @@ public class Invoice {
         this.issueDate = date;
     }
 
+    public void applyManualPayment(long amount) {
+        if (status != InvoiceStatus.ISSUED && status != InvoiceStatus.PARTIALLY_PAID && status != InvoiceStatus.OVERDUE)
+            throw new IllegalStateException("INVOICE_NOT_PAYABLE");
+        if (amount <= 0 || paidAmount < 0 || paidAmount > totalAmount || amount > totalAmount - paidAmount)
+            throw new IllegalArgumentException("PAYMENT_EXCEEDS_OUTSTANDING_AMOUNT");
+        paidAmount = Math.addExact(paidAmount, amount);
+        status = paidAmount.equals(totalAmount) ? InvoiceStatus.PAID : InvoiceStatus.PARTIALLY_PAID;
+    }
+
     @PrePersist
     void beforeInsert() {
         LocalDateTime now = LocalDateTime.now();

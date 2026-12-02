@@ -1,0 +1,51 @@
+package com.rental.billing.service;
+
+import java.time.*;
+import java.util.*;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.Authentication;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+import com.rental.billing.dto.InvoiceResponse;
+import com.rental.billing.entity.InvoiceStatus;
+import com.rental.billing.repository.*;
+
+@Service
+public class InvoiceAccountService {
+    public record Page(List<InvoiceResponse> content,int page,int size,long totalElements,int totalPages) {}
+    public record DebtSummary(long invoiceCount,long totalAmount,long paidAmount,long outstandingAmount,long overdueAmount) {}
+    private final InvoiceRepository invoices;
+    private final InvoiceLineRepository lines;
+    private final JdbcTemplate jdbc;
+    public InvoiceAccountService(InvoiceRepository invoices,InvoiceLineRepository lines,JdbcTemplate jdbc) {
+        this.invoices=invoices;this.lines=lines;this.jdbc=jdbc;
+    }
+    @Transactional(readOnly=true)
+    public Page mine(int page,int size,Authentication auth) {
+        String tenant=BillingAccess.tenant(auth);
+        if(page<0 || size<1 || size>100) throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"INVALID_PAGE");
+        var found=invoices.findByTenantUserIdAndStatusNotOrderByCreatedAtDescIdDesc(tenant,InvoiceStatus.DRAFT,PageRequest.of(page,size));
+        return new Page(found.stream().map(i->InvoiceResponse.fromEntity(i,lines.findByInvoice_IdOrderByIdAsc(i.getId()))).toList(),
+                page,size,found.getTotalElements(),found.getTotalPages());
+    }
+    @Transactional(readOnly=true)
+    public DebtSummary debts(Authentication auth,boolean mine) {
+        String user=mine?BillingAccess.tenant(auth):BillingAccess.owner(auth);
+        String sql="""
+            SELECT COUNT(*) AS invoice_count,COALESCE(SUM(total_amount),0) AS total_amount,
+                COALESCE(SUM(paid_amount),0) AS paid_amount,COALESCE(SUM(total_amount-paid_amount),0) AS outstanding_amount,
+                COALESCE(SUM(CASE WHEN due_date < ? THEN total_amount-paid_amount ELSE 0 END),0) AS overdue_amount
+            FROM invoices WHERE status IN ('ISSUED','PARTIALLY_PAID','PAID','OVERDUE')
+            """ + (mine?" AND tenant_user_id=?":"");
+        Object[] args=mine?new Object[]{LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")),user}
+                :new Object[]{LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"))};
+        try {
+            return jdbc.queryForObject(sql,(r,n)->new DebtSummary(r.getLong("invoice_count"),
+                    r.getBigDecimal("total_amount").longValueExact(),r.getBigDecimal("paid_amount").longValueExact(),
+                    r.getBigDecimal("outstanding_amount").longValueExact(),r.getBigDecimal("overdue_amount").longValueExact()),args);
+        } catch(ArithmeticException ex) { throw new ResponseStatusException(HttpStatus.CONFLICT,"DEBT_SUMMARY_OVERFLOW"); }
+    }
+}

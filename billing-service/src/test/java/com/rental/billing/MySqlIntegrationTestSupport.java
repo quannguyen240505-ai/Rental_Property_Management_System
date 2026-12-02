@@ -44,6 +44,8 @@ import static org.junit.jupiter.api.Assertions.*;
 @Timeout(value = 60, unit = TimeUnit.SECONDS)
 abstract class MySqlIntegrationTestSupport {
 
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    protected com.rental.billing.service.InvoiceContractVerifier contractVerifier;
     protected JdbcTemplate jdbc;
     @Autowired protected DataSource dataSource;
     @Autowired protected PlatformTransactionManager transactionManager;
@@ -86,6 +88,7 @@ abstract class MySqlIntegrationTestSupport {
                     JOIN invoices i ON i.id = l.invoice_id
                     WHERE i.property_id = ?
                     """, propertyId);
+            jdbc.update("DELETE FROM payment_applications WHERE invoice_id IN (SELECT id FROM invoices WHERE property_id=?)", propertyId);
             jdbc.update("DELETE FROM invoices WHERE property_id = ?", propertyId);
             jdbc.update("DELETE FROM utility_readings WHERE property_id = ?", propertyId);
             jdbc.update("DELETE FROM utility_meter_write_locks WHERE room_id = ?", roomId);

@@ -23,12 +23,19 @@ public class ApplyContractDepositService {
     }
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public DepositSummaryResponse apply(UUID contractId, UUID receiptId) {
+        return applyReceipt(contractId,receiptId,false);
+    }
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public DepositSummaryResponse applyTopup(UUID contractId, UUID receiptId) {
+        return applyReceipt(contractId,receiptId,true);
+    }
+    private DepositSummaryResponse applyReceipt(UUID contractId,UUID receiptId,boolean topup) {
         var contract = contracts.findByIdForUpdate(contractId).orElseThrow(() ->
                 new ResponseStatusException(HttpStatus.NOT_FOUND, "Contract not found"));
         access.requireContractAccess(contract);
         // Same room lock across contracts prevents a receipt being raced into two contracts.
         locks.lockRoom(contract.getRoomId());
-        var receipt = payment.verify(receiptId);
+        var receipt = topup ? payment.verifyTopup(contractId,receiptId) : payment.verify(receiptId);
         if (!contract.getRoomId().equals(receipt.roomId()) || contract.getTenantProfile().getUserId() == null
                 || !contract.getTenantProfile().getUserId().equals(receipt.customerId())
                 || (contract.getHoldId() != null && !contract.getHoldId().equals(receipt.holdId())))
@@ -50,7 +57,7 @@ public class ApplyContractDepositService {
         var deposit = new ContractDeposit();
         deposit.setContract(contract); deposit.setSourceReceiptId(receiptId); deposit.setAppliedAmount(receipt.amount());
         deposits.saveAndFlush(deposit);
-        contract.setHoldId(receipt.holdId());
+        if (!topup) contract.setHoldId(receipt.holdId());
         contracts.saveAndFlush(contract);
         return summary(contract);
     }

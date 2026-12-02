@@ -81,6 +81,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/deposit-receipts").hasAnyRole("STAFF", "OWNER")
                         .requestMatchers(HttpMethod.POST, "/api/deposit-receipts")
                         .hasAnyRole("STAFF", "OWNER")
+                        .requestMatchers("/api/payments/contracts/*/deposit-topups",
+                                "/api/payments/contracts/*/deposit-topups/**").hasRole("OWNER")
                         .anyRequest()
                         .denyAll())
                 .addFilterBefore(

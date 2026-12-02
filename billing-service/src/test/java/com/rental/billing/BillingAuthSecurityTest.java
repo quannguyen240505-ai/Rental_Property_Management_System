@@ -250,6 +250,41 @@ class BillingAuthSecurityTest {
         }
     }
 
+    @Test
+    void tenantCannotRecordManualMoney() throws Exception {
+        activeUser("TENANT");
+        mvc.perform(post("/api/invoices/22222222-2222-4222-8222-222222222222/manual-payments")
+                .header("Authorization", "Bearer tenant-token")
+                .contentType("application/json").content("{}"))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(context.getBean(com.rental.billing.service.ManualInvoicePaymentService.class));
+    }
+
+    @Test
+    void ownerCannotUseTenantInvoiceList() throws Exception {
+        activeUser("OWNER");
+        mvc.perform(get("/api/invoices/me").header("Authorization", "Bearer owner-token"))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(context.getBean(com.rental.billing.service.InvoiceAccountService.class));
+    }
+
+    @Test
+    void tenantListForwardsAuthenticatedSubject() throws Exception {
+        activeUser("TENANT");
+        mvc.perform(get("/api/invoices/me").header("Authorization", "Bearer tenant-token"))
+                .andExpect(status().isOk());
+        verify(context.getBean(com.rental.billing.service.InvoiceAccountService.class))
+                .mine(eq(0),eq(20),argThat(a -> USER_ID.equals(a.getName())));
+    }
+
+    @Test
+    void tenantCannotReadGlobalDebts() throws Exception {
+        activeUser("TENANT");
+        mvc.perform(get("/api/debts").header("Authorization", "Bearer tenant-token"))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(context.getBean(com.rental.billing.service.InvoiceAccountService.class));
+    }
+
     private void activeUser(String role) {
         authBody = """
                 {
@@ -286,6 +321,18 @@ class BillingAuthSecurityTest {
     @EnableWebMvc
     @Import(SecurityConfig.class)
     static class TestConfig {
+        @Bean com.rental.billing.service.ManualInvoicePaymentService manualPayments() {
+            return mock(com.rental.billing.service.ManualInvoicePaymentService.class);
+        }
+        @Bean com.rental.billing.service.InvoiceAccountService accounts() {
+            return mock(com.rental.billing.service.InvoiceAccountService.class);
+        }
+        @Bean com.rental.billing.controller.InvoiceAccountController accountController(
+                com.rental.billing.service.ManualInvoicePaymentService manual,
+                com.rental.billing.service.InvoiceAccountService accounts) {
+            return new com.rental.billing.controller.InvoiceAccountController(manual,accounts);
+        }
+
 
         @Bean
         UtilityReadingRepository repository() {

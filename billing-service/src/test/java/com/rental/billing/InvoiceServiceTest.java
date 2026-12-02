@@ -31,14 +31,16 @@ class InvoiceServiceTest {
     private InvoiceRepository invoiceRepository;
     private InvoiceLineRepository lineRepository;
     private InvoiceService service;
+    private com.rental.billing.service.InvoiceContractVerifier contractVerifier;
 
     @BeforeEach
     void setUp() {
         invoiceRepository = mock(InvoiceRepository.class);
         lineRepository = mock(InvoiceLineRepository.class);
 
+        contractVerifier = mock(com.rental.billing.service.InvoiceContractVerifier.class);
         service = new InvoiceService(
-                invoiceRepository, lineRepository);
+                invoiceRepository, lineRepository, contractVerifier);
     }
 
     private Authentication authentication(String role) {
@@ -138,5 +140,12 @@ class InvoiceServiceTest {
         assertEquals(HttpStatus.FORBIDDEN, error.getStatusCode());
 
         verifyNoInteractions(invoiceRepository, lineRepository);
+    }
+    @Test void rejectedContractCannotCreateInvoice() {
+        doThrow(new ResponseStatusException(HttpStatus.CONFLICT,"ACTIVE_CONTRACT_REQUIRED"))
+            .when(contractVerifier).verify(any(InvoiceRequest.class));
+        assertEquals(HttpStatus.CONFLICT,assertThrows(ResponseStatusException.class,
+            ()->service.create(request(),authentication("ROLE_OWNER"))).getStatusCode());
+        verify(invoiceRepository,never()).saveAndFlush(any());verifyNoInteractions(lineRepository);
     }
 }
