@@ -107,6 +107,16 @@ public class ViewingService {
         return result.stream().map(this::map).toList();
     }
 
+    /** Management history: OWNER sees all; STAFF sees assigned properties only. */
+    @Transactional(readOnly = true)
+    public List<ViewingResponse> managed(boolean owner, List<UUID> assignedPropertyIds) {
+        List<ViewingAppointment> result = owner
+                ? viewings.findAllByOrderByStartAtAscIdAsc()
+                : assignedPropertyIds.isEmpty() ? List.of()
+                : viewings.findByRoom_Property_IdInOrderByStartAtAscIdAsc(assignedPropertyIds);
+        return result.stream().map(this::map).toList();
+    }
+
     /** Lock order: actor mutex -> STAFF assignments (if STAFF) -> room -> viewing.
      * The actor mutex also covers OWNER (who has no assignment row to lock).
      * READ_COMMITTED avoids stale snapshot overlap counts after lock contention.

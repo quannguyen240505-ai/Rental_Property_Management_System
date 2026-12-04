@@ -180,6 +180,34 @@ class ViewingServiceTest {
     }
 
     @Test
+    void managedOwnerIncludesAllStatuses() {
+        ViewingAppointment v = requested(publishedRoom());
+        v.claim(staffId);
+        v.finish(ViewingStatus.COMPLETED, "QA", staffId);
+        when(viewings.findAllByOrderByStartAtAscIdAsc()).thenReturn(List.of(v));
+        assertEquals(ViewingStatus.COMPLETED, service.managed(true, List.of()).getFirst().status());
+        verify(viewings, never()).findByRoom_Property_IdInOrderByStartAtAscIdAsc(anyList());
+    }
+
+    @Test
+    void managedStaffUsesAssignedPropertyScope() {
+        ViewingAppointment v = requested(publishedRoom());
+        v.claim(staffId);
+        when(viewings.findByRoom_Property_IdInOrderByStartAtAscIdAsc(List.of(propertyId)))
+                .thenReturn(List.of(v));
+        ViewingResponse result = service.managed(false, List.of(propertyId)).getFirst();
+        assertEquals(ViewingStatus.CONFIRMED, result.status());
+        assertEquals(propertyId, result.propertyId());
+        verify(viewings, never()).findAllByOrderByStartAtAscIdAsc();
+    }
+
+    @Test
+    void managedWithNoAssignedPropertiesReturnsEmpty() {
+        assertTrue(service.managed(false, List.of()).isEmpty());
+        verifyNoInteractions(viewings);
+    }
+
+    @Test
     void availableForStaffUsesPropertyScope() {
         when(viewings.findByStatusAndRoom_Property_IdInOrderByStartAtAsc(
                 ViewingStatus.REQUESTED, List.of(propertyId)))

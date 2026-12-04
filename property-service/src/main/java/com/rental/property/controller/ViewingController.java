@@ -67,6 +67,14 @@ public class ViewingController {
                 owner ? List.of() : access.getVisiblePropertyIds(request)));
     }
 
+    @GetMapping("/manage")
+    public ResponseEntity<List<ViewingResponse>> managed(HttpServletRequest request) {
+        requireManager(request);
+        boolean owner = access.isOwner(request);
+        return ResponseEntity.ok(service.managed(owner,
+                owner ? List.of() : access.getVisiblePropertyIds(request)));
+    }
+
     @GetMapping("/{id}")
     public ResponseEntity<ViewingResponse> details(@PathVariable UUID id, HttpServletRequest request) {
         ViewingResponse v = service.get(id);
