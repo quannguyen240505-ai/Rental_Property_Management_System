@@ -94,6 +94,53 @@ public class DepositReceiptRepository {
                 """, owner.toString(), id.toString());
     }
 
+    public void recordCollectorRole(UUID id, String role) {
+        jdbc.update("UPDATE deposit_receipts SET collected_as = ? WHERE id = ?", role, id.toString());
+    }
+
+    public java.util.List<DepositReceipt> byCustomer(UUID customerId) {
+        return jdbc.query("""
+                SELECT * FROM deposit_receipts WHERE customer_id = ?
+                ORDER BY created_at DESC, id DESC
+                """, (rs, rowNum) -> mapRow(rs), customerId.toString());
+    }
+
+    public boolean customerConfirmed(UUID id) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT customer_confirmed_at IS NOT NULL FROM deposit_receipts WHERE id = ?
+                """, Boolean.class, id.toString()));
+    }
+
+    public void confirmCustomer(DepositReceipt receipt, UUID customer) {
+        jdbc.update("""
+                UPDATE deposit_receipts SET customer_confirmed_at = UTC_TIMESTAMP(),
+                    updated_at = UTC_TIMESTAMP(),
+                    status = CASE WHEN status = 'REPORTED' THEN 'CUSTOMER_CONFIRMED' ELSE status END
+                WHERE id = ?
+                """, receipt.id().toString());
+        insertAudit(receipt.id(), customer, "CUSTOMER_CONFIRMATION", receipt.status().name(),
+                receipt.status() == DepositReceiptStatus.REPORTED ? "CUSTOMER_CONFIRMED" : receipt.status().name());
+    }
+
+    public void insertAudit(UUID id, UUID actor, String reason, String oldValue, String newValue) {
+        jdbc.update("""
+                INSERT INTO deposit_receipt_audit_logs
+                    (id, receipt_id, changed_by, change_reason, old_values, new_values, changed_at)
+                VALUES (?, ?, ?, ?, JSON_OBJECT('value', ?), JSON_OBJECT('value', ?), UTC_TIMESTAMP())
+                """, UUID.randomUUID().toString(), id.toString(), actor.toString(), reason, oldValue, newValue);
+    }
+
+    public record AuditEntry(UUID changedBy, String reason, String oldValues, String newValues,
+                             java.time.LocalDateTime changedAt) {}
+
+    public java.util.List<AuditEntry> history(UUID id) {
+        return jdbc.query("""
+                SELECT changed_by, change_reason, old_values, new_values, changed_at
+                FROM deposit_receipt_audit_logs WHERE receipt_id = ? ORDER BY changed_at, id
+                """, (rs, n) -> new AuditEntry(UUID.fromString(rs.getString(1)), rs.getString(2),
+                rs.getString(3), rs.getString(4), rs.getTimestamp(5).toLocalDateTime()), id.toString());
+    }
+
     public void insertOwnerVerificationAudit(UUID receiptId, UUID owner, DepositReceiptStatus previousStatus) {
         jdbc.update("""
                 INSERT INTO deposit_receipt_audit_logs (

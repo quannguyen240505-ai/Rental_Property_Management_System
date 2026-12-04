@@ -1,5 +1,7 @@
 package com.rental.payment.controller;
 
+import java.util.UUID;
+
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -22,6 +24,23 @@ public class DepositReceiptController {
 
     public DepositReceiptController(DepositReceiptService service) {
         this.service = service;
+    }
+
+    @org.springframework.web.bind.annotation.GetMapping("/me")
+    public java.util.List<DepositReceiptService.CustomerReceipt> mine(Authentication authentication) {
+        return service.mine(authentication);
+    }
+
+    @PostMapping("/{id}/customer-confirm")
+    public DepositReceiptService.CustomerReceipt confirm(
+            @org.springframework.web.bind.annotation.PathVariable UUID id, Authentication authentication) {
+        return service.confirmCustomer(id, authentication);
+    }
+
+    @org.springframework.web.bind.annotation.GetMapping("/{id}/history")
+    public java.util.List<com.rental.payment.repository.DepositReceiptRepository.AuditEntry> history(
+            @org.springframework.web.bind.annotation.PathVariable UUID id, Authentication authentication) {
+        return service.history(id, authentication);
     }
 
     @org.springframework.web.bind.annotation.GetMapping

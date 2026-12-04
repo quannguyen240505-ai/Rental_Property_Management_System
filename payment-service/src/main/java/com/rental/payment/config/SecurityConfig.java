@@ -79,6 +79,13 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/deposit-receipts/*/rental-eligibility")
                         .hasAnyRole("STAFF", "OWNER")
                         .requestMatchers(HttpMethod.GET, "/api/deposit-receipts").hasAnyRole("STAFF", "OWNER")
+                        .requestMatchers(HttpMethod.GET, "/api/deposit-receipts/me").hasRole("CUSTOMER")
+                        .requestMatchers(HttpMethod.POST, "/api/deposit-receipts/*/customer-confirm").hasRole("CUSTOMER")
+                        .requestMatchers(HttpMethod.GET, "/api/deposit-receipts/*/history").hasRole("OWNER")
+                        .requestMatchers(HttpMethod.GET, "/api/cash-handovers", "/api/cash-handovers/available")
+                        .hasAnyRole("STAFF", "OWNER")
+                        .requestMatchers(HttpMethod.POST, "/api/cash-handovers").hasRole("STAFF")
+                        .requestMatchers(HttpMethod.POST, "/api/cash-handovers/*/reconcile").hasRole("OWNER")
                         .requestMatchers(HttpMethod.POST, "/api/deposit-receipts")
                         .hasAnyRole("STAFF", "OWNER")
                         .requestMatchers("/api/payments/contracts/*/deposit-topups",

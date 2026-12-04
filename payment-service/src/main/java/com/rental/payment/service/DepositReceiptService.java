@@ -85,6 +85,7 @@ public class DepositReceiptService {
         }
         try {
             repository.insert(receipt);
+            repository.recordCollectorRole(id, hasRole(authentication, "OWNER") ? "OWNER" : "STAFF");
         } catch (DuplicateKeyException ex) {
             // Throw out of the transaction so Spring rolls it back completely.
             throw error(HttpStatus.CONFLICT, "RECEIPT_ALREADY_EXISTS");
@@ -155,6 +156,61 @@ public class DepositReceiptService {
             requireMatchingHold(receipt, hold);
             return java.util.List.of(DepositReceiptResponse.from(receipt));
         }).orElse(java.util.List.of());
+    }
+
+    public record CustomerReceipt(DepositReceiptResponse receipt, boolean customerConfirmed) {}
+
+    @Transactional(readOnly = true)
+    public java.util.List<CustomerReceipt> mine(Authentication authentication) {
+        return repository.byCustomer(requireRole(authentication, "CUSTOMER")).stream()
+                .map(receipt -> new CustomerReceipt(DepositReceiptResponse.from(receipt),
+                        repository.customerConfirmed(receipt.id())))
+                .toList();
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public CustomerReceipt confirmCustomer(UUID id, Authentication authentication) {
+        UUID customer = requireRole(authentication, "CUSTOMER");
+        var receipt = requireReceipt(id);
+        if (!customer.equals(receipt.customerId())) {
+            throw error(HttpStatus.NOT_FOUND, "RECEIPT_NOT_FOUND");
+        }
+        repository.lockHold(receipt.holdId());
+        receipt = repository.findByHoldIdForUpdate(receipt.holdId()).orElseThrow(() ->
+                error(HttpStatus.NOT_FOUND, "RECEIPT_NOT_FOUND"));
+        if (repository.customerConfirmed(id)) {
+            return new CustomerReceipt(DepositReceiptResponse.from(receipt), true);
+        }
+        if (receipt.paymentMethod() != com.rental.payment.entity.DepositPaymentMethod.CASH
+                || receipt.status() == DepositReceiptStatus.CANCELLED) {
+            throw error(HttpStatus.CONFLICT, "RECEIPT_NOT_CONFIRMABLE");
+        }
+        repository.confirmCustomer(receipt, customer);
+        return new CustomerReceipt(DepositReceiptResponse.from(requireReceipt(id)), true);
+    }
+
+    public java.util.List<DepositReceiptRepository.AuditEntry> history(UUID id, Authentication authentication) {
+        requireRole(authentication, "OWNER");
+        requireReceipt(id);
+        return repository.history(id);
+    }
+
+    static boolean hasRole(Authentication authentication, String role) {
+        return authentication != null && authentication.isAuthenticated()
+                && authentication.getAuthorities().stream().anyMatch(a -> ("ROLE_" + role).equals(a.getAuthority()));
+    }
+
+    static UUID requireRole(Authentication authentication, String role) {
+        if (!hasRole(authentication, role)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "FORBIDDEN");
+        }
+        try {
+            UUID id = UUID.fromString(authentication.getName());
+            if (id.toString().equalsIgnoreCase(authentication.getName())) return id;
+        } catch (IllegalArgumentException ignored) {
+            // Invalid principal.
+        }
+        throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED");
     }
 
     private DepositReceipt requireReceipt(UUID id) {
