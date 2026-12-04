@@ -59,6 +59,9 @@ public class Invoice {
     @Column(name = "due_date")
     private LocalDate dueDate;
 
+    @Column(name = "original_due_date")
+    private LocalDate originalDueDate;
+
     @Column(name = "cancelled_by", length = 36)
     private String cancelledBy;
 
@@ -121,6 +124,7 @@ public class Invoice {
         }
 
         this.dueDate = date.plusDays(PAYMENT_TERM_DAYS);
+        this.originalDueDate = dueDate;
         this.issueDate = date;
         this.status = InvoiceStatus.ISSUED;
     }
@@ -204,6 +208,26 @@ public class Invoice {
 
     public LocalDate getDueDate() {
         return dueDate;
+    }
+
+    public LocalDate getOriginalDueDate() {
+        return originalDueDate;
+    }
+
+    public boolean hasOutstandingPayment() {
+        return (status == InvoiceStatus.ISSUED || status == InvoiceStatus.PARTIALLY_PAID
+                || status == InvoiceStatus.OVERDUE) && paidAmount < totalAmount;
+    }
+
+    public void extendPaymentDeadline(LocalDate newDueDate) {
+        if (!hasOutstandingPayment() || dueDate == null || !newDueDate.isAfter(dueDate)) {
+            throw new IllegalStateException("INVALID_EXTENSION_DATE");
+        }
+        dueDate = newDueDate;
+        // Some historical records stored OVERDUE instead of projecting it on read.
+        if (status == InvoiceStatus.OVERDUE) {
+            status = paidAmount == 0 ? InvoiceStatus.ISSUED : InvoiceStatus.PARTIALLY_PAID;
+        }
     }
 
     public Long getTotalAmount() {

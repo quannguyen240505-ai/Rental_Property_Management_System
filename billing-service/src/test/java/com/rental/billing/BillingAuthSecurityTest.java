@@ -282,6 +282,31 @@ class BillingAuthSecurityTest {
     }
 
     @Test
+    void extensionReviewRoutesRejectStaff() throws Exception {
+        activeUser("STAFF");
+        String extensions = "/api/invoices/" + ROOM_ID + "/payment-extensions";
+        for (String decision : List.of("approve", "reject")) {
+            mvc.perform(post(extensions + "/" + USER_ID + "/" + decision)
+                            .header("Authorization", "Bearer staff-token")
+                            .contentType("application/json").content("{\"reviewReason\":\"Reviewed\"}"))
+                    .andExpect(status().isForbidden());
+        }
+        mvc.perform(get(extensions).header("Authorization", "Bearer staff-token"))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(context.getBean(com.rental.billing.service.PaymentExtensionService.class));
+    }
+
+    @Test
+    void tenantAndOwnerCanReadExtensionHistoryThroughSecurityFilter() throws Exception {
+        String extensions = "/api/invoices/" + ROOM_ID + "/payment-extensions";
+        for (String role : List.of("TENANT", "OWNER")) {
+            activeUser(role);
+            mvc.perform(get(extensions).header("Authorization", "Bearer test-user"))
+                    .andExpect(status().isOk());
+        }
+    }
+
+    @Test
     void tenantCannotReadGlobalDebts() throws Exception {
         activeUser("TENANT");
         mvc.perform(get("/api/debts").header("Authorization", "Bearer tenant-token"))
@@ -325,6 +350,13 @@ class BillingAuthSecurityTest {
     @EnableWebMvc
     @Import(SecurityConfig.class)
     static class TestConfig {
+        @Bean com.rental.billing.service.PaymentExtensionService extensions() {
+            return mock(com.rental.billing.service.PaymentExtensionService.class);
+        }
+        @Bean com.rental.billing.controller.PaymentExtensionController extensionController(
+                com.rental.billing.service.PaymentExtensionService extensions) {
+            return new com.rental.billing.controller.PaymentExtensionController(extensions);
+        }
         @Bean com.rental.billing.service.ManualInvoicePaymentService manualPayments() {
             return mock(com.rental.billing.service.ManualInvoicePaymentService.class);
         }

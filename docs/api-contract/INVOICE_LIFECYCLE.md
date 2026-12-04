@@ -10,7 +10,33 @@ Since SOA-11D.1, POST /api/invoices does not require dueDate. Billing ignores th
 
 Billing projects OVERDUE for ISSUED or PARTIALLY_PAID invoices with positive balance starting the day after the due date in Asia/Ho_Chi_Minh. The due date itself is still on time. A partial payment leaves the effective status OVERDUE while a balance remains. Full payment returns PAID. Reads leave the balance and ledger intact, and Billing adds no penalty or interest.
 
-Billing V4 already allows null due_date. Existing issued invoices keep their stored due dates. An old DRAFT may still have a requested date in storage; the API hides it and replaces it only on successful issue. The stored due_date is the original and currently effective deadline for newly issued invoices. A future extension workflow can preserve that value and track the effective deadline independently.
+Billing V4 already allows null due_date. Billing V5 copies the stored deadline of historical issued invoices to original_due_date and clears legacy pre-issue draft deadlines. At issue time Billing writes both originalDueDate and dueDate using the five-day rule. The invoice API exposes originalDueDate as the original deadline and dueDate as the effective deadline. Drafts return null for both.
+
+## Payment extensions
+
+All paths below are relative to `/api/invoices/{invoiceId}/payment-extensions`.
+
+| Method and suffix | Actor | Body | Success |
+|---|---|---|---|
+| POST | TENANT with own outstanding invoice | `{"reason":"Waiting for salary","requestedDueDate":"YYYY-MM-DD"}` | 201, new PENDING request |
+| GET | OWNER or TENANT with own published invoice | — | 200, newest-first request history |
+| POST `/{requestId}/approve` | OWNER | `{"reviewReason":"Approved after review"}` | 200, approved request |
+| POST `/{requestId}/reject` | OWNER | `{"reviewReason":"Insufficient information"}` | 200, rejected request |
+
+Request and review reasons are required and limited to 500 characters. Dates use Asia/Ho_Chi_Minh. The proposed deadline must follow the effective deadline and be today or later. Each history row returns id, invoiceId, tenantUserId, reason, requestedDueDate, dueDateBeforeRequest, status, createdAt, reviewedAt, reviewedBy and reviewReason. Timestamps are UTC. Pending rows have null review fields. Amounts and invoice financial fields are outside the payload contract. Extra body fields are ignored.
+
+An unauthenticated request returns 401. An unauthorized role or a foreign tenant returns 403. Unknown IDs or a request ID outside the selected invoice return 404. Invalid input returns 400. A non-payable invoice, existing pending request, conflicting decision or deadline that has become invalid at approval returns 409. DRAFT and CANCELLED are unavailable to tenant history. OWNER scope follows the existing Billing authorization. STAFF has no access to these routes.
+
+| From | Trigger | To | Effective deadline |
+|---|---|---|---|
+| No pending request | Valid tenant submission | PENDING | Same |
+| PENDING | OWNER approves after checking current invoice and date | APPROVED | Requested deadline |
+| PENDING | OWNER rejects with reason | REJECTED | Same |
+| PENDING | Billing records full payment | CLOSED_PAID | Same |
+
+Terminal states retain their audit data. Repeating the same OWNER decision with the same normalized reason returns the existing row. A different decision, reviewer or reason conflicts. For CLOSED_PAID, reviewedAt records the automatic closure time, reviewedBy is null and reviewReason is INVOICE_PAID. Approval, rejection and full payment share the invoice lock. The unique pending_invoice_id key protects concurrent submissions. Approved extensions update the effective deadline and review history atomically. Invoice reads and debt summaries use dueDate for overdue amounts. Callers refresh the invoice and history after a mutation.
+
+Notification requires a cross-service contract for tenant submissions to OWNER and review outcomes to TENANT. Agree on event types, recipient scope, payload privacy, post-commit delivery and deduplication with Quân before enabling notifications. Future Billing payment-application paths must close PENDING extensions in their full-payment transaction, using the same invoice lock.
 
 ## Pricing contracts
 

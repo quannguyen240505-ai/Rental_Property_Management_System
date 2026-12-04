@@ -78,6 +78,10 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/invoices/*/manual-payments", "/api/invoices", "/api/invoices/*/issue", "/api/invoices/*/cancel")
                         .hasRole("OWNER")
                         .requestMatchers(HttpMethod.GET, "/api/invoices/*/manual-payments/*").hasRole("OWNER")
+                        .requestMatchers(HttpMethod.POST, "/api/invoices/*/payment-extensions").hasRole("TENANT")
+                        .requestMatchers(HttpMethod.POST, "/api/invoices/*/payment-extensions/*/approve",
+                                "/api/invoices/*/payment-extensions/*/reject").hasRole("OWNER")
+                        .requestMatchers(HttpMethod.GET, "/api/invoices/*/payment-extensions").hasAnyRole("OWNER", "TENANT")
                         .requestMatchers(HttpMethod.GET, "/api/invoices/me", "/api/debts/me").hasRole("TENANT")
                         .requestMatchers(HttpMethod.GET, "/api/invoices/*", "/api/invoices/*/payment-history")
                         .hasAnyRole("OWNER", "STAFF", "TENANT")

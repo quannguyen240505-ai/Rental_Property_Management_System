@@ -61,6 +61,9 @@ public class ManualInvoicePaymentService {
                 """,UUID.randomUUID().toString(),invoiceId.toString(),reference,request.paymentMethod().name(),
                     request.amount(),request.idempotencyKey().toString(),owner);
             invoices.flush();
+            if (invoice.getStatus() == com.rental.billing.entity.InvoiceStatus.PAID) {
+                PaymentExtensionService.closeForPaidInvoice(jdbc, invoice.getId());
+            }
         } catch(DuplicateKeyException ex) { throw error(HttpStatus.CONFLICT,"MANUAL_PAYMENT_ALREADY_RECORDED"); }
         return InvoiceResponse.fromEntity(invoice,lines.findByInvoice_IdOrderByIdAsc(invoice.getId()));
     }
