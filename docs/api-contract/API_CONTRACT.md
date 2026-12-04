@@ -313,10 +313,12 @@ Không có endpoint `POST /api/public/viewing-appointments` hoặc endpoint `res
 
 ## 7. Payment — Quốc (`payment-service`)
 
+[SOA-12A online payment foundation](ONLINE_PAYMENT_FOUNDATION.md) describes the proposed runtime contract, access scope and pending sandbox decisions.
+
 | Method | Path | Quyền | Nội dung | Trạng thái |
 |---|---|---|---|---|
-| `POST` | `/api/payments/transactions` | TENANT sở hữu hóa đơn còn nợ | Khởi tạo thanh toán sandbox, header `Idempotency-Key` | DESIGN |
-| `GET` | `/api/payments/transactions/{id}` | TENANT sở hữu; OWNER/STAFF theo khu | Tra cứu trạng thái giao dịch | DESIGN |
+| `POST` | `/api/payments/transactions` | TENANT sở hữu hóa đơn còn nợ | Khởi tạo PENDING với adapter được cấu hình, header UUID `Idempotency-Key` | SOA-12A foundation |
+| `GET` | `/api/payments/transactions/{id}` | TENANT sở hữu | Trạng thái giao dịch và xác nhận đã áp vào Billing | SOA-12A foundation |
 | `GET` | `/api/payments/me` | TENANT | Lịch sử thanh toán của tôi | DESIGN |
 | `POST` | `/api/payments/provider/callback` | Payment Provider (xác thực webhook) | Nhận/cập nhật kết quả mô phỏng, không dùng JWT người dùng | DESIGN |
 
@@ -327,7 +329,7 @@ Không có endpoint `POST /api/public/viewing-appointments` hoặc endpoint `res
 ```http
 POST /api/payments/transactions
 Authorization: Bearer <token>
-Idempotency-Key: demo-invoice-001
+Idempotency-Key: 11111111-1111-4111-8111-111111111111
 Content-Type: application/json
 
 {"invoiceId":"<uuid>","amount":2200000}

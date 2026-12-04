@@ -90,6 +90,8 @@ public class SecurityConfig {
                         .hasAnyRole("STAFF", "OWNER")
                         .requestMatchers("/api/payments/contracts/*/deposit-topups",
                                 "/api/payments/contracts/*/deposit-topups/**").hasRole("OWNER")
+                        .requestMatchers(HttpMethod.POST, "/api/payments/transactions").hasRole("TENANT")
+                        .requestMatchers(HttpMethod.GET, "/api/payments/transactions/*").hasRole("TENANT")
                         .anyRequest()
                         .denyAll())
                 .addFilterBefore(

@@ -233,6 +233,31 @@ class PaymentAuthSecurityTest {
         verifyNoInteractions(repository, holdVerifier);
     }
 
+    @Test
+    void onlineCallbackAndBrowserSuccessMutationAreDenied() throws Exception {
+        active("TENANT");
+        for (String path : java.util.List.of("/api/payments/provider/callback",
+                "/api/payments/provider-callback", "/api/payments/transactions/" + UUID.randomUUID() + "/success")) {
+            mvc.perform(post(path).header("Authorization", "Bearer test-placeholder")
+                            .contentType("application/json").content("{\"status\":\"SUCCESS\"}"))
+                    .andExpect(status().isForbidden());
+        }
+        verifyNoInteractions(repository, holdVerifier);
+    }
+
+    @Test
+    void checkoutSecurityFailsClosedForUnavailableAuthAndOtherRoles() throws Exception {
+        authStatus = 503;
+        mvc.perform(post("/api/payments/transactions").header("Authorization", "Bearer test-placeholder"))
+                .andExpect(status().isServiceUnavailable());
+        authStatus = 200;
+        for (String role : java.util.List.of("OWNER", "STAFF", "CUSTOMER")) {
+            active(role);
+            mvc.perform(post("/api/payments/transactions").header("Authorization", "Bearer test-placeholder"))
+                    .andExpect(status().isForbidden());
+        }
+    }
+
     private void active(String role) {
         authBody = """
                 {"active":true,"userId":"%s","username":"test-user","role":"%s","expiresAt":"%s"}
