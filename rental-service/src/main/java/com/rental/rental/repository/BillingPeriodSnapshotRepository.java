@@ -1,0 +1,10 @@
+package com.rental.rental.repository;
+
+import com.rental.rental.entity.BillingPeriodSnapshot;
+import org.springframework.data.jpa.repository.JpaRepository;
+import java.util.Optional;
+import java.util.UUID;
+
+public interface BillingPeriodSnapshotRepository extends JpaRepository<BillingPeriodSnapshot, UUID> {
+    Optional<BillingPeriodSnapshot> findByContract_IdAndPeriodNumber(UUID contractId, Integer periodNumber);
+}
