@@ -173,6 +173,22 @@ public class ViewingService {
         if (notes != null && notes.length() > 1000) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Notes too long");
         }
+        LocalDateTime current = now();
+
+        if (result == ViewingStatus.COMPLETED
+                && current.isBefore(v.getStartAt())) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Viewing result cannot be recorded before start time");
+        }
+
+        if (result == ViewingStatus.NO_SHOW
+                && current.isBefore(v.getEndAt())) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Viewing result cannot be recorded before end time");
+        }
+
         v.finish(result, notes, actorId);
         return map(viewings.saveAndFlush(v));
     }

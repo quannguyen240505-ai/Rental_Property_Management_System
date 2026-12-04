@@ -157,6 +157,9 @@ class ViewingServiceTest {
 
     @Test
     void finishSavesNoShow() {
+        service = new ViewingService(viewings, rooms, assignments, actorLocks,
+                Clock.fixed(end.plusSeconds(1).atZone(clock.getZone()).toInstant(),
+                        clock.getZone()));
         Room r=publishedRoom(); ViewingAppointment v=requested(r); v.claim(staffId);
         when(viewings.findForUpdate(viewingId)).thenReturn(Optional.of(v));
         when(viewings.saveAndFlush(v)).thenReturn(v);
@@ -214,5 +217,61 @@ class ViewingServiceTest {
                 .thenReturn(List.of(requested(publishedRoom())));
         assertEquals(1, service.available(false,List.of(propertyId)).size());
         verify(viewings, never()).findByStatusOrderByStartAtAsc(any());
+    }
+
+    private void verifyFinishTime(
+            LocalDateTime current,
+            ViewingStatus result,
+            boolean allowed) {
+
+        service = new ViewingService(viewings, rooms, assignments, actorLocks,
+                Clock.fixed(current.atZone(clock.getZone()).toInstant(),
+                        clock.getZone()));
+
+        ViewingAppointment v = requested(publishedRoom());
+        v.claim(staffId);
+
+        when(viewings.findForUpdate(viewingId))
+                .thenReturn(Optional.of(v));
+
+        if (allowed) {
+            when(viewings.saveAndFlush(v)).thenReturn(v);
+
+            assertEquals(result,
+                    service.finish(viewingId, staffId, false, result, "QA").status());
+
+            verify(viewings).saveAndFlush(v);
+        } else {
+            status(409, () ->
+                    service.finish(viewingId, staffId, false, result, "QA"));
+
+            assertEquals(ViewingStatus.CONFIRMED, v.getStatus());
+            verify(viewings, never()).saveAndFlush(any());
+        }
+    }
+
+    @Test
+    void completedBeforeStartIsRejected() {
+        verifyFinishTime(start.minusSeconds(1), ViewingStatus.COMPLETED, false);
+    }
+
+    @Test
+    void completedAtStartIsAllowed() {
+        verifyFinishTime(start, ViewingStatus.COMPLETED, true);
+    }
+
+    @Test
+    void completedDuringViewingIsAllowed() {
+        verifyFinishTime(start.plusMinutes(15), ViewingStatus.COMPLETED, true);
+    }
+
+    @Test
+    void noShowBeforeEndIsRejected() {
+        verifyFinishTime(end.minusSeconds(1), ViewingStatus.NO_SHOW, false);
+    }
+
+    @Test
+    void noShowAtEndIsAllowed() {
+        verifyFinishTime(end, ViewingStatus.NO_SHOW, true);
     }
 }
