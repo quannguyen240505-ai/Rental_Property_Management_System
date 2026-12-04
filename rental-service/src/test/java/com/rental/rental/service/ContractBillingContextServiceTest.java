@@ -83,6 +83,86 @@ class ContractBillingContextServiceTest {
     }
 
     @Test
+    void preservesOldSnapshotAfterExtensionAndContinuesPeriodNumbering() {
+        RentalContract c = contract();
+        // Only the contract end changes on extension. The original anchor stays fixed.
+        c.setEndDate(LocalDate.of(2027, 6, 30));
+        when(contracts.findById(contractId)).thenReturn(Optional.of(c));
+        when(rooms.verifiedPropertyId(roomId)).thenReturn(propertyId);
+
+        BillingPeriodSnapshot oldTerms = new BillingPeriodSnapshot();
+        oldTerms.setPeriodNumber(2);
+        oldTerms.setRentAmount(2_000_000L);
+        oldTerms.setTermsVersion(1);
+        oldTerms.setOccupancyCertified(true);
+        BillingPeriodSnapshot newTerms = new BillingPeriodSnapshot();
+        newTerms.setPeriodNumber(13);
+        newTerms.setRentAmount(2_500_000L);
+        newTerms.setTermsVersion(2);
+        newTerms.setOccupancyCertified(true);
+        when(snapshots.findByContract_IdAndPeriodNumber(contractId, 2))
+                .thenReturn(Optional.of(oldTerms));
+        when(snapshots.findByContract_IdAndPeriodNumber(contractId, 13))
+                .thenReturn(Optional.of(newTerms));
+        when(settlements.findByContract_Id(contractId)).thenReturn(Optional.empty());
+
+        ContractOccupancyInterval primary = new ContractOccupancyInterval();
+        primary.setOccupantId(tenantId);
+        primary.setPrimary(true);
+        primary.setOccupiedFrom(c.getStartDate());
+        when(occupancy.findByContract_IdOrderByOccupiedFromAsc(contractId))
+                .thenReturn(List.of(primary));
+
+        ContractBillingContextResponse historic = service.get(contractId, 2);
+        ContractBillingContextResponse extended = service.get(contractId, 13);
+        assertEquals(2_000_000L, historic.rentAmount());
+        assertEquals(1, historic.termsVersion());
+        assertEquals(LocalDate.of(2026, 2, 28), historic.periodStart());
+        assertEquals(LocalDate.of(2026, 3, 31), historic.periodEndExclusive());
+        assertEquals(2_500_000L, extended.rentAmount());
+        assertEquals(2, extended.termsVersion());
+        assertEquals(13, extended.periodNumber());
+        assertEquals(LocalDate.of(2027, 1, 31), extended.periodStart());
+        assertEquals(LocalDate.of(2027, 2, 28), extended.periodEndExclusive());
+        assertEquals(tenantId, historic.occupants().get(0).occupantId());
+        assertEquals(tenantId, extended.occupants().get(0).occupantId());
+        verify(snapshots).findByContract_IdAndPeriodNumber(contractId, 2);
+        verify(snapshots).findByContract_IdAndPeriodNumber(contractId, 13);
+    }
+
+    @Test
+    void rejectsOverlappingHistoryRatherThanDoubleCounting() {
+        RentalContract c = contract();
+        when(contracts.findById(contractId)).thenReturn(Optional.of(c));
+        when(rooms.verifiedPropertyId(roomId)).thenReturn(propertyId);
+        BillingPeriodSnapshot snapshot = new BillingPeriodSnapshot();
+        snapshot.setRentAmount(2_000_000L);
+        snapshot.setTermsVersion(1);
+        snapshot.setOccupancyCertified(true);
+        when(snapshots.findByContract_IdAndPeriodNumber(contractId, 2))
+                .thenReturn(Optional.of(snapshot));
+        when(settlements.findByContract_Id(contractId)).thenReturn(Optional.empty());
+
+        ContractOccupancyInterval first = new ContractOccupancyInterval();
+        first.setOccupantId(tenantId);
+        first.setPrimary(true);
+        first.setOccupiedFrom(LocalDate.of(2026, 1, 31));
+        first.setOccupiedToExclusive(LocalDate.of(2026, 3, 15));
+        ContractOccupancyInterval overlap = new ContractOccupancyInterval();
+        overlap.setOccupantId(tenantId);
+        overlap.setPrimary(true);
+        overlap.setOccupiedFrom(LocalDate.of(2026, 3, 1));
+        overlap.setOccupiedToExclusive(LocalDate.of(2026, 4, 1));
+        when(occupancy.findByContract_IdOrderByOccupiedFromAsc(contractId))
+                .thenReturn(List.of(first, overlap));
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> service.get(contractId, 2));
+        assertEquals(409, error.getStatusCode().value());
+        assertTrue(error.getReason().contains("Overlapping"));
+    }
+
+    @Test
     void includesPrimaryAndCoOccupantAndAnchorsMonthlyPeriod() {
         RentalContract c = contract();
         when(contracts.findById(contractId)).thenReturn(Optional.of(c));

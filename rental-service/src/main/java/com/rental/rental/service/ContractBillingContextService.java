@@ -56,10 +56,11 @@ public class ContractBillingContextService {
         if (contract.getStatus() == ContractStatus.DRAFT || contract.getStatus() == ContractStatus.CANCELLED) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Contract is not billable");
         }
-        // Monthly boundaries are always anchored to the original contract start date.
-        // plusMonths(n) is evaluated from the original date to avoid cumulative clamping drift.
-        LocalDate periodStart = contract.getStartDate().plusMonths(periodNumber - 1L);
-        LocalDate periodEndExclusive = contract.getStartDate().plusMonths(periodNumber);
+        // Recalculate each boundary from the ORIGINAL anchor, never from the
+        // previous (possibly clamped) month. Extension changes the allowed
+        // horizon, not the numbering of any existing billing period.
+        LocalDate periodStart = BillingPeriodCalendar.boundary(contract.getStartDate(), periodNumber - 1L);
+        LocalDate periodEndExclusive = BillingPeriodCalendar.boundary(contract.getStartDate(), periodNumber);
         if (!periodStart.isBefore(contract.getEndDate())) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Billing period is outside contract term");
         }
