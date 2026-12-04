@@ -22,8 +22,10 @@ public class InvoiceAccountService {
     private final InvoiceRepository invoices;
     private final InvoiceLineRepository lines;
     private final JdbcTemplate jdbc;
-    public InvoiceAccountService(InvoiceRepository invoices,InvoiceLineRepository lines,JdbcTemplate jdbc) {
+    private final MeterPropertyVerifier property;
+    public InvoiceAccountService(InvoiceRepository invoices,InvoiceLineRepository lines,JdbcTemplate jdbc, MeterPropertyVerifier property) {
         this.invoices=invoices;this.lines=lines;this.jdbc=jdbc;
+        this.property = property;
     }
     @Transactional(readOnly=true)
     public Page mine(int page,int size,Authentication auth) {
@@ -38,7 +40,7 @@ public class InvoiceAccountService {
         BillingAccess.user(auth);
         var invoice = invoices.findById(invoiceId.toString())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "INVOICE_NOT_FOUND"));
-        BillingAccess.requireInvoiceRead(invoice, auth);
+        BillingAccess.requireInvoiceRead(invoice, auth, property);
         String referenceColumn = BillingAccess.role(auth, "OWNER") ? "manual_reference" : "NULL";
         return jdbc.query("""
                 SELECT id, amount, manual_method, %s AS permitted_reference, applied_at
@@ -55,19 +57,30 @@ public class InvoiceAccountService {
 
     @Transactional(readOnly=true)
     public DebtSummary debts(Authentication auth,boolean mine) {
-        String user=mine?BillingAccess.tenant(auth):BillingAccess.owner(auth);
+        String tenant = mine ? BillingAccess.tenant(auth) : null;
+        boolean staff = !mine && BillingAccess.staffOperator(auth);
+        List<Object> parameters = new ArrayList<>();
+        parameters.add(LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")));
         String sql="""
             SELECT COUNT(*) AS invoice_count,COALESCE(SUM(total_amount),0) AS total_amount,
                 COALESCE(SUM(paid_amount),0) AS paid_amount,COALESCE(SUM(total_amount-paid_amount),0) AS outstanding_amount,
                 COALESCE(SUM(CASE WHEN due_date < ? THEN total_amount-paid_amount ELSE 0 END),0) AS overdue_amount
             FROM invoices WHERE status IN ('ISSUED','PARTIALLY_PAID','PAID','OVERDUE')
-            """ + (mine?" AND tenant_user_id=?":"");
-        Object[] args=mine?new Object[]{LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")),user}
-                :new Object[]{LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"))};
+            """;
+        if (mine) {
+            sql += " AND tenant_user_id = ?";
+            parameters.add(tenant);
+        }
+        if (staff) {
+            var propertyIds = property.assignedProperties();
+            if (propertyIds.isEmpty()) return new DebtSummary(0, 0, 0, 0, 0);
+            sql += " AND property_id IN (" + String.join(",", Collections.nCopies(propertyIds.size(), "?")) + ")";
+            parameters.addAll(propertyIds);
+        }
         try {
             return jdbc.queryForObject(sql,(r,n)->new DebtSummary(r.getLong("invoice_count"),
                     r.getBigDecimal("total_amount").longValueExact(),r.getBigDecimal("paid_amount").longValueExact(),
-                    r.getBigDecimal("outstanding_amount").longValueExact(),r.getBigDecimal("overdue_amount").longValueExact()),args);
+                    r.getBigDecimal("outstanding_amount").longValueExact(),r.getBigDecimal("overdue_amount").longValueExact()),parameters.toArray());
         } catch(ArithmeticException ex) { throw new ResponseStatusException(HttpStatus.CONFLICT,"DEBT_SUMMARY_OVERFLOW"); }
     }
 }

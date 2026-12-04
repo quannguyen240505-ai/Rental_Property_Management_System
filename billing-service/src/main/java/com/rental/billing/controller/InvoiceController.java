@@ -30,9 +30,15 @@ public class InvoiceController {
 
     @GetMapping
     public java.util.List<InvoiceResponse> list(
-            @org.springframework.web.bind.annotation.RequestParam UUID contractId,
+            @org.springframework.web.bind.annotation.RequestParam(required = false) UUID contractId,
+            @org.springframework.web.bind.annotation.RequestParam(required = false) UUID roomId,
             @org.springframework.web.bind.annotation.RequestParam String period, Authentication authentication) {
-        return service.list(contractId, period, authentication);
+        if ((contractId == null) == (roomId == null)) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "CONTRACT_OR_ROOM_REQUIRED");
+        }
+        return roomId != null ? service.listByRoom(roomId, period, authentication)
+                : service.list(contractId, period, authentication);
     }
 
     @PostMapping

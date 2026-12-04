@@ -20,8 +20,9 @@ class InvoiceAccountAccessTest {
     private final InvoiceRepository invoices=mock(InvoiceRepository.class);
     private final InvoiceLineRepository lines=mock(InvoiceLineRepository.class);
     private final JdbcTemplate jdbc=mock(JdbcTemplate.class);
-    private final InvoiceAccountService accounts=new InvoiceAccountService(invoices,lines,jdbc);
-    private final InvoiceService service=new InvoiceService(invoices,lines,mock(InvoiceContractVerifier.class));
+    private final MeterPropertyVerifier property = mock(MeterPropertyVerifier.class);
+    private final InvoiceAccountService accounts=new InvoiceAccountService(invoices,lines,jdbc,property);
+    private final InvoiceService service=new InvoiceService(invoices,lines,mock(InvoiceContractVerifier.class),property);
     private final String tenant=UUID.randomUUID().toString();
 
     @Test void tenantListAlwaysUsesAuthenticatedSubjectAndExcludesDrafts() {
@@ -70,9 +71,10 @@ class InvoiceAccountAccessTest {
 
         assertHistoryStatus(403, UUID.fromString(ownDraft.getId()), auth(tenant, "TENANT"));
         assertHistoryStatus(403, UUID.fromString(foreign.getId()), auth(tenant, "TENANT"));
-        for (String role : List.of("STAFF", "CUSTOMER")) {
-            assertHistoryStatus(403, UUID.fromString(foreign.getId()), auth(tenant, role));
-        }
+        assertHistoryStatus(403, UUID.fromString(foreign.getId()), auth(tenant, "CUSTOMER"));
+        doThrow(new ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN))
+                .when(property).verify(foreign.getRoomId(), foreign.getPropertyId());
+        assertHistoryStatus(403, UUID.fromString(foreign.getId()), auth(tenant, "STAFF"));
         assertHistoryStatus(401, UUID.fromString(foreign.getId()), null);
         assertHistoryStatus(404, UUID.randomUUID(), auth(tenant, "OWNER"));
         verifyNoInteractions(jdbc);

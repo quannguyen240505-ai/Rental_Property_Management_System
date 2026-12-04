@@ -40,13 +40,20 @@ public class MeterReadingService {
             String period,
             Authentication authentication) {
 
-        requireOwner(authentication);
+        boolean staff = BillingAccess.staffOperator(authentication);
         validateQuery(roomId, period);
 
-        return repository
-                .findByRoomIdAndBillingPeriodOrderByUtilityTypeAsc(
-                        roomId, period)
-                .stream()
+        String roomKey = UUID.fromString(roomId).toString();
+        List<UtilityReading> readings;
+        if (staff) {
+            String propertyId = propertyVerifier.propertyForRoom(roomKey);
+            propertyVerifier.requireProperty(propertyId);
+            readings = repository.findByRoomIdAndPropertyIdAndBillingPeriodOrderByUtilityTypeAsc(
+                    roomKey, propertyId, period);
+        } else {
+            readings = repository.findByRoomIdAndBillingPeriodOrderByUtilityTypeAsc(roomKey, period);
+        }
+        return readings.stream()
                 .map(MeterReadingResponse::fromEntity)
                 .toList();
     }
@@ -55,7 +62,7 @@ public class MeterReadingService {
             MeterReadingRequest request,
             Authentication authentication) {
 
-        requireOwner(authentication);
+        BillingAccess.staffOperator(authentication);
         validateQuery(request.roomId(), request.billingPeriod());
 
         String recordedBy = authentication.getName();
@@ -148,20 +155,6 @@ public class MeterReadingService {
             throw ex;
         }
     }
-    private void requireOwner(Authentication authentication) {
-        boolean owner = authentication != null
-                && authentication.getAuthorities().stream()
-                        .anyMatch(authority ->
-                                "ROLE_OWNER".equals(
-                                        authority.getAuthority()));
-
-        if (!owner) {
-            throw new ResponseStatusException(
-                    HttpStatus.FORBIDDEN,
-                    "API này hiện chỉ cho phép OWNER");
-        }
-    }
-
     private void validateQuery(String roomId, String period) {
         try {
             UUID parsed = UUID.fromString(roomId);

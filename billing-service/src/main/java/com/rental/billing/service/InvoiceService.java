@@ -25,13 +25,17 @@ public class InvoiceService {
     private final InvoiceLineRepository lineRepository;
     private final InvoiceContractVerifier contractVerifier;
 
+    private final MeterPropertyVerifier property;
+
     public InvoiceService(
             InvoiceRepository invoiceRepository,
-            InvoiceLineRepository lineRepository, InvoiceContractVerifier contractVerifier) {
+            InvoiceLineRepository lineRepository, InvoiceContractVerifier contractVerifier,
+            MeterPropertyVerifier property) {
 
         this.invoiceRepository = invoiceRepository;
         this.lineRepository = lineRepository;
         this.contractVerifier = contractVerifier;
+        this.property = property;
     }
 
     @Transactional
@@ -141,7 +145,7 @@ public class InvoiceService {
                         HttpStatus.NOT_FOUND,
                         "Không tìm thấy hóa đơn"));
 
-        BillingAccess.requireInvoiceRead(invoice, authentication);
+        BillingAccess.requireInvoiceRead(invoice, authentication, property);
 
         List<InvoiceLine> lines =
                 lineRepository.findByInvoice_IdOrderByIdAsc(
@@ -191,12 +195,40 @@ public class InvoiceService {
     }
     @Transactional(readOnly = true)
     public List<InvoiceResponse> list(UUID contractId, String period, Authentication authentication) {
-        requireOwner(authentication);
-        if (period == null || !period.matches("[0-9]{4}-(0[1-9]|1[0-2])"))
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid billing period");
-        return invoiceRepository.findByContractIdAndBillingPeriodOrderByCreatedAtDesc(contractId.toString(), period)
-                .stream().map(i -> InvoiceResponse.fromEntity(i, lineRepository.findByInvoice_IdOrderByIdAsc(i.getId())))
+        boolean staff = BillingAccess.staffOperator(authentication);
+        validatePeriod(period);
+        List<Invoice> invoices;
+        if (staff) {
+            var propertyIds = property.assignedProperties();
+            if (propertyIds.isEmpty()) return List.of();
+            invoices = invoiceRepository.findByContractIdAndBillingPeriodAndPropertyIdInOrderByCreatedAtDesc(
+                    contractId.toString(), period, propertyIds);
+        } else {
+            invoices = invoiceRepository.findByContractIdAndBillingPeriodOrderByCreatedAtDesc(contractId.toString(), period);
+        }
+        return responses(invoices);
+    }
+
+    @Transactional(readOnly = true)
+    public List<InvoiceResponse> listByRoom(UUID roomId, String period, Authentication authentication) {
+        BillingAccess.staffOperator(authentication);
+        validatePeriod(period);
+        String propertyId = property.propertyForRoom(roomId.toString());
+        property.requireProperty(propertyId);
+        return responses(invoiceRepository.findByRoomIdAndBillingPeriodAndPropertyIdOrderByCreatedAtDesc(
+                roomId.toString(), period, propertyId));
+    }
+
+    private List<InvoiceResponse> responses(List<Invoice> invoices) {
+        return invoices.stream()
+                .map(invoice -> InvoiceResponse.fromEntity(invoice, lineRepository.findByInvoice_IdOrderByIdAsc(invoice.getId())))
                 .toList();
+    }
+
+    private void validatePeriod(String period) {
+        if (period == null || !period.matches("[0-9]{4}-(0[1-9]|1[0-2])")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "INVALID_BILLING_PERIOD");
+        }
     }
 
     private void requireOwner(Authentication authentication) {

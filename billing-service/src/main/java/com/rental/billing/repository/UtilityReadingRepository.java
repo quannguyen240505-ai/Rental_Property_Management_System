@@ -10,7 +10,10 @@ import com.rental.billing.entity.UtilityType;
 
 public interface UtilityReadingRepository
         extends JpaRepository<UtilityReading, String> {
-    boolean existsByEvidenceUrl(String evidenceUrl);
+    Optional<UtilityReading> findByEvidenceUrl(String evidenceUrl);
+
+    List<UtilityReading> findByRoomIdAndPropertyIdAndBillingPeriodOrderByUtilityTypeAsc(
+            String roomId, String propertyId, String billingPeriod);
 
 
     boolean existsByRoomIdAndBillingPeriodAndUtilityType(

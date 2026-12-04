@@ -39,15 +39,18 @@ public class MeterEvidenceService {
 
     private final MeterReadingService readings;
     private final UtilityReadingRepository repository;
+    private final MeterPropertyVerifier property;
     private final Path root;
     private final long maxBytes;
     private final Semaphore imageWork = new Semaphore(1);
 
     public MeterEvidenceService(MeterReadingService readings, UtilityReadingRepository repository,
+            MeterPropertyVerifier property,
             @Value("${billing.evidence.directory:./billing-evidence}") String directory,
             @Value("${spring.servlet.multipart.max-file-size:5MB}") DataSize maxSize) {
         this.readings = readings;
         this.repository = repository;
+        this.property = property;
         this.root = Path.of(directory).toAbsolutePath().normalize();
         this.maxBytes = maxSize.toBytes();
     }
@@ -70,7 +73,7 @@ public class MeterEvidenceService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public MeterReadingResponse create(MeterReadingRequest request, MultipartFile image, Authentication actor) {
-        BillingAccess.owner(actor);
+        BillingAccess.staffOperator(actor);
         if (request.evidenceUrl() != null && !request.evidenceUrl().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "SUPPLY_IMAGE_ONLY");
         }
@@ -97,13 +100,16 @@ public class MeterEvidenceService {
 
     @Transactional(readOnly = true)
     public EvidenceImage read(UUID id, Authentication actor) {
-        BillingAccess.owner(actor);
-        if (repository.existsByEvidenceUrl(PREFIX + id)) {
-            for (Format format : Format.values()) {
-                Path file = path(id, format);
-                if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
-                    return new EvidenceImage(new FileSystemResource(file), format.type);
-                }
+        boolean staff = BillingAccess.staffOperator(actor);
+        var reading = repository.findByEvidenceUrl(PREFIX + id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "METER_EVIDENCE_NOT_FOUND"));
+        if (staff) {
+            property.verify(reading.getRoomId(), reading.getPropertyId());
+        }
+        for (Format format : Format.values()) {
+            Path file = path(id, format);
+            if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+                return new EvidenceImage(new FileSystemResource(file), format.type);
             }
         }
         throw new ResponseStatusException(HttpStatus.NOT_FOUND, "METER_EVIDENCE_NOT_FOUND");

@@ -26,9 +26,29 @@ public class MeterPropertyVerifier {
     public record Property(UUID id) {}
     public record Room(UUID id, UUID propertyId) {}
 
-    public void verify(String roomId, String propertyId) {
+    public java.util.List<String> assignedProperties() {
+        Property[] properties = get("/api/properties", Property[].class, bearerRequest());
+        if (properties == null || java.util.Arrays.stream(properties)
+                .anyMatch(property -> property == null || property.id() == null)) {
+            throw unavailable();
+        }
+        return java.util.Arrays.stream(properties).map(property -> property.id().toString()).distinct().toList();
+    }
+
+    public String propertyForRoom(String roomId) {
         UUID roomKey = UUID.fromString(roomId);
-        UUID propertyKey = UUID.fromString(propertyId);
+        Room room = get("/api/rooms/" + roomKey, Room.class, bearerRequest());
+        if (room == null || !roomKey.equals(room.id()) || room.propertyId() == null) {
+            throw unavailable();
+        }
+        return room.propertyId().toString();
+    }
+
+    public void requireProperty(String propertyId) {
+        requireProperty(UUID.fromString(propertyId), bearerRequest());
+    }
+
+    private HttpEntity<Void> bearerRequest() {
         var attributes = RequestContextHolder.getRequestAttributes();
         if (!(attributes instanceof ServletRequestAttributes servlet)) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "BEARER_REQUIRED");
@@ -39,17 +59,22 @@ public class MeterPropertyVerifier {
         }
         var headers = new HttpHeaders();
         headers.set(HttpHeaders.AUTHORIZATION, bearer);
-        var request = new HttpEntity<Void>(headers);
-        Room room = get("/api/rooms/" + roomKey, Room.class, request);
-        if (room == null || !roomKey.equals(room.id()) || room.propertyId() == null) {
-            throw unavailable();
+        return new HttpEntity<>(headers);
+    }
+
+    public void verify(String roomId, String propertyId) {
+        UUID propertyKey = UUID.fromString(propertyId);
+        String actualProperty = propertyForRoom(roomId);
+        requireProperty(propertyKey, bearerRequest());
+        if (!propertyKey.toString().equals(actualProperty)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "ROOM_PROPERTY_MISMATCH");
         }
+    }
+
+    private void requireProperty(UUID propertyKey, HttpEntity<Void> request) {
         Property property = get("/api/properties/" + propertyKey, Property.class, request);
         if (property == null || !propertyKey.equals(property.id())) {
             throw unavailable();
-        }
-        if (!propertyKey.equals(room.propertyId())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "ROOM_PROPERTY_MISMATCH");
         }
     }
 

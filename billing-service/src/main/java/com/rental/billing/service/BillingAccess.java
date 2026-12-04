@@ -18,9 +18,19 @@ public final class BillingAccess {
         catch(IllegalArgumentException ex) { throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"UNAUTHORIZED"); }
     }
     public static String owner(Authentication auth) { return require(auth,"OWNER"); }
+    public static boolean staffOperator(Authentication auth) {
+        user(auth);
+        if (role(auth, "OWNER")) return false;
+        if (role(auth, "STAFF")) return true;
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "FORBIDDEN");
+    }
     public static String tenant(Authentication auth) { return require(auth,"TENANT"); }
-    public static void requireInvoiceRead(Invoice invoice, Authentication auth) {
+    public static void requireInvoiceRead(Invoice invoice, Authentication auth, MeterPropertyVerifier property) {
         String subject = user(auth);
+        if (!role(auth, "OWNER") && role(auth, "STAFF")) {
+            property.verify(invoice.getRoomId(), invoice.getPropertyId());
+            return;
+        }
         boolean ownPublishedInvoice = role(auth, "TENANT")
                 && subject.equals(invoice.getTenantUserId())
                 && invoice.getStatus() != InvoiceStatus.DRAFT;

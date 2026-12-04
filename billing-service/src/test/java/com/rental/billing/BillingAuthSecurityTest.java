@@ -192,8 +192,12 @@ class BillingAuthSecurityTest {
     }
 
     @Test
-    void staffReturns403BeforeAnyWrite() throws Exception {
+    void deniedStaffPropertyReturns403BeforeAnyWrite() throws Exception {
         activeUser("STAFF");
+        org.mockito.Mockito.doThrow(new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.FORBIDDEN))
+                .when(context.getBean(com.rental.billing.service.MeterPropertyVerifier.class))
+                .verify(ROOM_ID, USER_ID);
 
         postReading(403);
         verifyNoInteractions(repository, meterLocks);
@@ -345,11 +349,16 @@ class BillingAuthSecurityTest {
         }
 
         @Bean
+        com.rental.billing.service.MeterPropertyVerifier propertyVerifier() {
+            return mock(com.rental.billing.service.MeterPropertyVerifier.class);
+        }
+
+        @Bean
         MeterReadingService service(
                 UtilityReadingRepository repository,
-                UtilityMeterLockRepository meterLocks) {
-            return new MeterReadingService(repository, meterLocks,
-                    mock(com.rental.billing.service.MeterPropertyVerifier.class));
+                UtilityMeterLockRepository meterLocks,
+                com.rental.billing.service.MeterPropertyVerifier propertyVerifier) {
+            return new MeterReadingService(repository, meterLocks, propertyVerifier);
         }
 
         @Bean
