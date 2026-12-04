@@ -348,7 +348,8 @@ class BillingAuthSecurityTest {
         MeterReadingService service(
                 UtilityReadingRepository repository,
                 UtilityMeterLockRepository meterLocks) {
-            return new MeterReadingService(repository, meterLocks);
+            return new MeterReadingService(repository, meterLocks,
+                    mock(com.rental.billing.service.MeterPropertyVerifier.class));
         }
 
         @Bean

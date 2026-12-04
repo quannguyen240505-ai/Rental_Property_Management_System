@@ -23,12 +23,15 @@ public class MeterReadingService {
 
     private final UtilityReadingRepository repository;
     private final UtilityMeterLockRepository meterLocks;
+    private final MeterPropertyVerifier propertyVerifier;
 
     public MeterReadingService(
             UtilityReadingRepository repository,
-            UtilityMeterLockRepository meterLocks) {
+            UtilityMeterLockRepository meterLocks,
+            MeterPropertyVerifier propertyVerifier) {
         this.repository = repository;
         this.meterLocks = meterLocks;
+        this.propertyVerifier = propertyVerifier;
     }
 
     @Transactional(readOnly = true)
@@ -64,6 +67,8 @@ public class MeterReadingService {
                     HttpStatus.UNAUTHORIZED,
                     "Token phải có sub là UUID người dùng");
         }
+
+        propertyVerifier.verify(request.roomId(), request.propertyId());
 
         // Serialize all periods, including the first reading of a meter.
         // The lock is held by the same transaction until commit/rollback.

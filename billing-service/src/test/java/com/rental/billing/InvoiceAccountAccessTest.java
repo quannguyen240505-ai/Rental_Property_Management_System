@@ -61,6 +61,28 @@ class InvoiceAccountAccessTest {
         assertEquals(403,assertThrows(ResponseStatusException.class,()->accounts.debts(auth(tenant,"OWNER"),true)).getStatusCode().value());
         verifyNoInteractions(jdbc);
     }
+    @Test void historyRejectsForeignTenantDraftAndNonFinanceRolesBeforeLedgerQuery() {
+        var ownDraft = invoice(tenant);
+        var foreign = invoice(UUID.randomUUID().toString());
+        foreign.issue(LocalDate.now());
+        when(invoices.findById(ownDraft.getId())).thenReturn(Optional.of(ownDraft));
+        when(invoices.findById(foreign.getId())).thenReturn(Optional.of(foreign));
+
+        assertHistoryStatus(403, UUID.fromString(ownDraft.getId()), auth(tenant, "TENANT"));
+        assertHistoryStatus(403, UUID.fromString(foreign.getId()), auth(tenant, "TENANT"));
+        for (String role : List.of("STAFF", "CUSTOMER")) {
+            assertHistoryStatus(403, UUID.fromString(foreign.getId()), auth(tenant, role));
+        }
+        assertHistoryStatus(401, UUID.fromString(foreign.getId()), null);
+        assertHistoryStatus(404, UUID.randomUUID(), auth(tenant, "OWNER"));
+        verifyNoInteractions(jdbc);
+    }
+
+    private void assertHistoryStatus(int status, UUID id, Authentication actor) {
+        var error = assertThrows(ResponseStatusException.class, () -> accounts.paymentHistory(id, actor));
+        assertEquals(status, error.getStatusCode().value());
+    }
+
     private Invoice invoice(String user) {
         return new Invoice(UUID.randomUUID().toString(),UUID.randomUUID().toString(),UUID.randomUUID().toString(),user,"2026-12",LocalDate.now().plusDays(10),1000000L,UUID.randomUUID().toString());
     }

@@ -59,6 +59,34 @@ class ManualInvoicePaymentMySqlIT extends MySqlIntegrationTestSupport {
         assertEquals(0,accounts.mine(0,20,other).totalElements());
         assertEquals(1,accounts.mine(0,20,tenant).totalElements());
     }
+    @Test void historyUsesLedgerOrderAndKeepsReferencesPrivate() {
+        var tenant = new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                tenantId.toString(), null, List.of(
+                new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_TENANT")));
+        assertTrue(accounts.paymentHistory(invoiceId, owner).isEmpty());
+        assertTrue(accounts.paymentHistory(invoiceId, tenant).isEmpty());
+        manual.apply(invoiceId, request(250000, UUID.randomUUID(), "cash-receipt"), owner);
+        manual.apply(invoiceId, new ManualInvoicePaymentService.Request(
+                400000L, ManualInvoicePaymentService.Method.BANK_TRANSFER, "bank-ref", UUID.randomUUID()), owner);
+        jdbc.update("UPDATE payment_applications SET applied_at='2026-12-01 12:00:00' WHERE invoice_id=?",
+                invoiceId.toString());
+
+        var ownerRows = accounts.paymentHistory(invoiceId, owner);
+        var tenantRows = accounts.paymentHistory(invoiceId, tenant);
+        var ids = ownerRows.stream().map(row -> row.id().toString()).toList();
+        assertEquals(ids.stream().sorted(Comparator.reverseOrder()).toList(), ids);
+        assertEquals(ownerRows.stream().map(row -> row.id()).toList(),
+                tenantRows.stream().map(row -> row.id()).toList());
+        assertEquals(Set.of("cash-receipt", "bank-ref"),
+                Set.copyOf(ownerRows.stream().map(row -> row.reference()).toList()));
+        assertEquals(Set.of("CASH", "BANK_TRANSFER"),
+                Set.copyOf(tenantRows.stream().map(row -> row.paymentMethod()).toList()));
+        assertTrue(tenantRows.stream().allMatch(row -> row.reference() == null));
+        assertEquals(650000L, tenantRows.stream().mapToLong(row -> row.amount()).sum());
+        assertEquals(2L, count("SELECT COUNT(*) FROM payment_applications WHERE invoice_id=?", invoiceId.toString()));
+        assertEquals(650000L, invoices.findById(invoiceId, owner).paidAmount());
+    }
+
     private ManualInvoicePaymentService.Request request(long amount,UUID key,String reference) {
         return new ManualInvoicePaymentService.Request(amount,ManualInvoicePaymentService.Method.CASH,reference,key);
     }

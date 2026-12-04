@@ -17,6 +17,8 @@ import com.rental.billing.repository.*;
 public class InvoiceAccountService {
     public record Page(List<InvoiceResponse> content,int page,int size,long totalElements,int totalPages) {}
     public record DebtSummary(long invoiceCount,long totalAmount,long paidAmount,long outstandingAmount,long overdueAmount) {}
+    public record PaymentHistoryEntry(UUID id, long amount, String paymentMethod,
+            String reference, LocalDateTime appliedAt) {}
     private final InvoiceRepository invoices;
     private final InvoiceLineRepository lines;
     private final JdbcTemplate jdbc;
@@ -31,6 +33,26 @@ public class InvoiceAccountService {
         return new Page(found.stream().map(i->InvoiceResponse.fromEntity(i,lines.findByInvoice_IdOrderByIdAsc(i.getId()))).toList(),
                 page,size,found.getTotalElements(),found.getTotalPages());
     }
+    @Transactional(readOnly=true)
+    public List<PaymentHistoryEntry> paymentHistory(UUID invoiceId, Authentication auth) {
+        BillingAccess.user(auth);
+        var invoice = invoices.findById(invoiceId.toString())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "INVOICE_NOT_FOUND"));
+        BillingAccess.requireInvoiceRead(invoice, auth);
+        String referenceColumn = BillingAccess.role(auth, "OWNER") ? "manual_reference" : "NULL";
+        return jdbc.query("""
+                SELECT id, amount, manual_method, %s AS permitted_reference, applied_at
+                FROM payment_applications
+                WHERE invoice_id = ?
+                ORDER BY applied_at DESC, id DESC
+                """.formatted(referenceColumn),
+                (row, index) -> new PaymentHistoryEntry(
+                        UUID.fromString(row.getString("id")),
+                        row.getBigDecimal("amount").longValueExact(),
+                        row.getString("manual_method"), row.getString("permitted_reference"),
+                        row.getObject("applied_at", LocalDateTime.class)), invoiceId.toString());
+    }
+
     @Transactional(readOnly=true)
     public DebtSummary debts(Authentication auth,boolean mine) {
         String user=mine?BillingAccess.tenant(auth):BillingAccess.owner(auth);

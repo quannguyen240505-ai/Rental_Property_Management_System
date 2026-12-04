@@ -134,16 +134,14 @@ public class InvoiceService {
             UUID id,
             Authentication authentication) {
 
-        String user = BillingAccess.user(authentication);
+        BillingAccess.user(authentication);
 
         Invoice invoice = invoiceRepository.findById(id.toString())
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND,
                         "Không tìm thấy hóa đơn"));
 
-        if (!BillingAccess.role(authentication,"OWNER") && !(BillingAccess.role(authentication,"TENANT")
-                && user.equals(invoice.getTenantUserId()) && invoice.getStatus() != com.rental.billing.entity.InvoiceStatus.DRAFT))
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN,"FORBIDDEN");
+        BillingAccess.requireInvoiceRead(invoice, authentication);
 
         List<InvoiceLine> lines =
                 lineRepository.findByInvoice_IdOrderByIdAsc(

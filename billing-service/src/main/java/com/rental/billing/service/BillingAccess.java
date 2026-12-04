@@ -4,6 +4,8 @@ import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.server.ResponseStatusException;
+import com.rental.billing.entity.Invoice;
+import com.rental.billing.entity.InvoiceStatus;
 
 public final class BillingAccess {
     private BillingAccess() {}
@@ -17,6 +19,15 @@ public final class BillingAccess {
     }
     public static String owner(Authentication auth) { return require(auth,"OWNER"); }
     public static String tenant(Authentication auth) { return require(auth,"TENANT"); }
+    public static void requireInvoiceRead(Invoice invoice, Authentication auth) {
+        String subject = user(auth);
+        boolean ownPublishedInvoice = role(auth, "TENANT")
+                && subject.equals(invoice.getTenantUserId())
+                && invoice.getStatus() != InvoiceStatus.DRAFT;
+        if (!role(auth, "OWNER") && !ownPublishedInvoice) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "FORBIDDEN");
+        }
+    }
     private static String require(Authentication auth,String role) {
         String user=user(auth);
         if(!role(auth,role)) throw new ResponseStatusException(HttpStatus.FORBIDDEN,"FORBIDDEN");

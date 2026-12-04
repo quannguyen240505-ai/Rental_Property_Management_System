@@ -46,6 +46,8 @@ abstract class MySqlIntegrationTestSupport {
 
     @org.springframework.test.context.bean.override.mockito.MockitoBean
     protected com.rental.billing.service.InvoiceContractVerifier contractVerifier;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    protected com.rental.billing.service.MeterPropertyVerifier meterPropertyVerifier;
     protected JdbcTemplate jdbc;
     @Autowired protected DataSource dataSource;
     @Autowired protected PlatformTransactionManager transactionManager;
@@ -63,8 +65,8 @@ abstract class MySqlIntegrationTestSupport {
         try (Connection connection = dataSource.getConnection()) {
             assertEquals("MySQL", connection.getMetaData().getDatabaseProductName());
         }
-        assertTrue(jdbc.queryForObject("SELECT DATABASE()", String.class)
-                .startsWith("rental_billing_it_"));
+        assertEquals(DatabaseGuard.schema(System.getenv("BILLING_IT_DB_URL")),
+                jdbc.queryForObject("SELECT DATABASE()", String.class));
 
         propertyId = UUID.randomUUID().toString();
         roomId = UUID.randomUUID().toString();
@@ -124,12 +126,17 @@ abstract class MySqlIntegrationTestSupport {
         public void initialize(ConfigurableApplicationContext context) {
             String url = context.getEnvironment()
                     .getRequiredProperty("spring.datasource.url");
-            if (!url.matches("^jdbc:mysql://(localhost|127\\.0\\.0\\.1)"
-                    + "(:[0-9]+)?/rental_billing_it_[a-z0-9_]+(\\?.*)?$")) {
+            schema(url);
+        }
+
+        static String schema(String url) {
+            if (url == null || !url.matches("^jdbc:mysql://(localhost|127\\.0\\.0\\.1)"
+                    + "(:[0-9]+)?/(rental_billing_it_[a-z0-9_]+|soa_qa_[a-f0-9]+_billing_it)(\\?.*)?$")) {
                 throw new IllegalStateException(
-                        "Integration tests require a LOCAL database named rental_billing_it_..."
+                        "Integration tests require a LOCAL Billing integration schema"
                         + " supplied through BILLING_IT_DB_URL");
             }
+            return java.net.URI.create(url.substring("jdbc:".length())).getPath().substring(1);
         }
     }
 }

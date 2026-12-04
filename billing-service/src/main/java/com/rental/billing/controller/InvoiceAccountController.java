@@ -1,5 +1,6 @@
 package com.rental.billing.controller;
 
+import java.util.List;
 import java.util.UUID;
 import jakarta.validation.Valid;
 import org.springframework.security.core.Authentication;
@@ -23,6 +24,11 @@ public class InvoiceAccountController {
     @GetMapping("/api/invoices/me")
     public InvoiceAccountService.Page mine(@RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="20") int size,Authentication auth) {
         return accounts.mine(page,size,auth);
+    }
+    @GetMapping("/api/invoices/{id}/payment-history")
+    public List<InvoiceAccountService.PaymentHistoryEntry> paymentHistory(
+            @PathVariable UUID id, Authentication auth) {
+        return accounts.paymentHistory(id, auth);
     }
     @GetMapping("/api/debts")
     public InvoiceAccountService.DebtSummary debts(Authentication auth) {return accounts.debts(auth,false);}
