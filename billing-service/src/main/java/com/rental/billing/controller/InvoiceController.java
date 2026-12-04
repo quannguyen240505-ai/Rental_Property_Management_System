@@ -57,6 +57,16 @@ public class InvoiceController {
 
         return service.findById(id, authentication);
     }
+    public record CancellationRequest(
+            @jakarta.validation.constraints.NotBlank
+            @jakarta.validation.constraints.Size(max = 500) String reason) {}
+
+    @PostMapping("/{id}/cancel")
+    public InvoiceResponse cancel(@PathVariable UUID id, @Valid @RequestBody CancellationRequest request,
+            Authentication authentication) {
+        return service.cancel(id, request.reason(), authentication);
+    }
+
     @PostMapping("/{id}/issue")
     public InvoiceResponse issue(
             @PathVariable("id") UUID id,

@@ -26,11 +26,11 @@ class InvoiceAccountAccessTest {
     private final String tenant=UUID.randomUUID().toString();
 
     @Test void tenantListAlwaysUsesAuthenticatedSubjectAndExcludesDrafts() {
-        when(invoices.findByTenantUserIdAndStatusNotOrderByCreatedAtDescIdDesc(tenant,InvoiceStatus.DRAFT,PageRequest.of(1,20)))
+        when(invoices.findByTenantUserIdAndStatusNotInOrderByCreatedAtDescIdDesc(tenant,List.of(InvoiceStatus.DRAFT, InvoiceStatus.CANCELLED),PageRequest.of(1,20)))
                 .thenReturn(new PageImpl<>(List.of(),PageRequest.of(1,20),21));
         var page=accounts.mine(1,20,auth(tenant,"TENANT"));
         assertEquals(21,page.totalElements());assertEquals(2,page.totalPages());
-        verify(invoices).findByTenantUserIdAndStatusNotOrderByCreatedAtDescIdDesc(tenant,InvoiceStatus.DRAFT,PageRequest.of(1,20));
+        verify(invoices).findByTenantUserIdAndStatusNotInOrderByCreatedAtDescIdDesc(tenant,List.of(InvoiceStatus.DRAFT, InvoiceStatus.CANCELLED),PageRequest.of(1,20));
     }
     @Test void customerStaffAndOwnerCannotUseTenantList() {
         for(String role:List.of("CUSTOMER","STAFF","OWNER")) {

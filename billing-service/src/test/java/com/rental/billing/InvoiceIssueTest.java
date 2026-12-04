@@ -91,4 +91,23 @@ class InvoiceIssueTest {
         assertEquals(InvoiceStatus.DRAFT, invoice.getStatus());
         assertNull(invoice.getIssueDate());
     }
+
+    @Test
+    void pastDueDateDoesNotMakeDraftCancelledPaidOrZeroBalanceInvoiceOverdue() {
+        LocalDate today = issueDate.plusDays(1);
+        Invoice pending = draft(issueDate);
+        assertEquals(InvoiceStatus.DRAFT, pending.statusOn(today));
+        pending.cancel(pending.getCreatedBy(), "Invalid draft");
+        assertEquals(InvoiceStatus.CANCELLED, pending.statusOn(today));
+
+        Invoice settled = draft(issueDate);
+        settled.issue(issueDate);
+        settled.applyManualPayment(settled.getTotalAmount());
+        assertEquals(InvoiceStatus.PAID, settled.statusOn(today));
+
+        Invoice zeroBalance = new Invoice("property", "room", "contract", "tenant", "2026-11",
+                issueDate, 0L, "owner");
+        zeroBalance.issue(issueDate);
+        assertEquals(InvoiceStatus.ISSUED, zeroBalance.statusOn(today));
+    }
 }

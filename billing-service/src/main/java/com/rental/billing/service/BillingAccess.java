@@ -33,7 +33,8 @@ public final class BillingAccess {
         }
         boolean ownPublishedInvoice = role(auth, "TENANT")
                 && subject.equals(invoice.getTenantUserId())
-                && invoice.getStatus() != InvoiceStatus.DRAFT;
+                && invoice.getStatus() != InvoiceStatus.DRAFT
+                && invoice.getStatus() != InvoiceStatus.CANCELLED;
         if (!role(auth, "OWNER") && !ownPublishedInvoice) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "FORBIDDEN");
         }

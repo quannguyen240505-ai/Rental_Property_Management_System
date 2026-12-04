@@ -15,6 +15,7 @@ import com.rental.billing.dto.InvoiceRequest;
 import com.rental.billing.dto.InvoiceResponse;
 import com.rental.billing.entity.Invoice;
 import com.rental.billing.entity.InvoiceLine;
+import com.rental.billing.entity.InvoiceStatus;
 import com.rental.billing.repository.InvoiceLineRepository;
 import com.rental.billing.repository.InvoiceRepository;
 
@@ -153,6 +154,44 @@ public class InvoiceService {
 
         return InvoiceResponse.fromEntity(invoice, lines);
     }
+    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public InvoiceResponse cancel(UUID id, String reason, Authentication authentication) {
+        String actor = BillingAccess.owner(authentication);
+        if (reason == null || reason.isBlank() || reason.length() > 500) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "INVALID_CANCELLATION_REASON");
+        }
+        String normalizedReason = reason.strip();
+        Invoice invoice = lockInvoice(id);
+        if (invoice.getStatus() == InvoiceStatus.CANCELLED) {
+            if (!actor.equals(invoice.getCancelledBy()) || !normalizedReason.equals(invoice.getCancellationReason())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "INVOICE_ALREADY_CANCELLED");
+            }
+        } else {
+            requireDraft(invoice, "INVOICE_NOT_CANCELLABLE");
+            if (invoiceRepository.countPaymentApplications(invoice.getId()) > 0) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "INVOICE_HAS_PAYMENTS");
+            }
+            try {
+                invoice.cancel(actor, normalizedReason);
+            } catch (IllegalStateException ex) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, ex.getMessage(), ex);
+            }
+            invoiceRepository.flush();
+        }
+        return InvoiceResponse.fromEntity(invoice, lineRepository.findByInvoice_IdOrderByIdAsc(invoice.getId()));
+    }
+
+    private Invoice lockInvoice(UUID id) {
+        return invoiceRepository.findByIdForUpdate(id.toString())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "INVOICE_NOT_FOUND"));
+    }
+
+    private void requireDraft(Invoice invoice, String error) {
+        if (invoice.getStatus() != InvoiceStatus.DRAFT) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, error);
+        }
+    }
+
     @Transactional
     public InvoiceResponse issue(
             UUID id,
@@ -160,11 +199,8 @@ public class InvoiceService {
 
         requireOwner(authentication);
 
-        Invoice invoice = invoiceRepository
-                .findByIdForUpdate(id.toString())
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND,
-                        "Không tìm thấy hóa đơn"));
+        Invoice invoice = lockInvoice(id);
+        requireDraft(invoice, "INVOICE_NOT_ISSUABLE");
 
         List<InvoiceLine> lines =
                 lineRepository.findByInvoice_IdOrderByIdAsc(
@@ -179,8 +215,7 @@ public class InvoiceService {
         contractVerifier.verify(invoice);
 
         try {
-            invoice.issue(java.time.LocalDate.now(
-                    java.time.ZoneId.of("Asia/Ho_Chi_Minh")));
+            invoice.issue(Invoice.businessDate());
         } catch (IllegalStateException ex) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT, ex.getMessage(), ex);

@@ -40,6 +40,9 @@ public class ManualInvoicePaymentService {
             throw error(HttpStatus.BAD_REQUEST,"INVALID_MANUAL_PAYMENT");
         String reference=request.reference().trim();
         var invoice=invoices.findByIdForUpdate(invoiceId.toString()).orElseThrow(()->error(HttpStatus.NOT_FOUND,"INVOICE_NOT_FOUND"));
+        if (invoice.getStatus() == com.rental.billing.entity.InvoiceStatus.CANCELLED) {
+            throw error(HttpStatus.CONFLICT, "INVOICE_NOT_PAYABLE");
+        }
         var previous=jdbc.queryForList("SELECT invoice_id,amount,manual_method,manual_reference,applied_by FROM payment_applications WHERE idempotency_key=?",
                 request.idempotencyKey().toString());
         if(!previous.isEmpty()) {

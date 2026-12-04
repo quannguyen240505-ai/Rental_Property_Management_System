@@ -23,6 +23,9 @@ public record InvoiceResponse(
         Long outstandingAmount,
         String createdBy,
         LocalDateTime createdAt,
+        String cancelledBy,
+        java.time.Instant cancelledAt,
+        String cancellationReason,
         List<InvoiceLineResponse> lines
 ) {
 
@@ -37,14 +40,17 @@ public record InvoiceResponse(
                 invoice.getContractId(),
                 invoice.getTenantUserId(),
                 invoice.getBillingPeriod(),
-                invoice.getStatus(),
+                invoice.statusOn(Invoice.businessDate()),
                 invoice.getIssueDate(),
                 invoice.getDueDate(),
                 invoice.getTotalAmount(),
                 invoice.getPaidAmount(),
-                invoice.getTotalAmount() - invoice.getPaidAmount(),
+                invoice.getStatus() == InvoiceStatus.CANCELLED ? 0L : invoice.getTotalAmount() - invoice.getPaidAmount(),
                 invoice.getCreatedBy(),
                 invoice.getCreatedAt(),
+                invoice.getCancelledBy(),
+                invoice.getCancelledAt() == null ? null : invoice.getCancelledAt().toInstant(java.time.ZoneOffset.UTC),
+                invoice.getCancellationReason(),
                 lines.stream()
                         .map(InvoiceLineResponse::fromEntity)
                         .toList());

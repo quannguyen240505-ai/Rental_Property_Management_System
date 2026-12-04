@@ -1,7 +1,10 @@
 package com.rental.billing.entity;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.UUID;
 
 import jakarta.persistence.*;
@@ -15,6 +18,14 @@ import jakarta.persistence.*;
     )
 )
 public class Invoice {
+
+    public static LocalDate businessDate() {
+        return businessDate(Instant.now());
+    }
+
+    public static LocalDate businessDate(Instant instant) {
+        return instant.atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toLocalDate();
+    }
 
     @Id
     @Column(length = 36)
@@ -45,6 +56,15 @@ public class Invoice {
 
     @Column(name = "due_date")
     private LocalDate dueDate;
+
+    @Column(name = "cancelled_by", length = 36)
+    private String cancelledBy;
+
+    @Column(name = "cancelled_at")
+    private LocalDateTime cancelledAt;
+
+    @Column(name = "cancellation_reason", length = 500)
+    private String cancellationReason;
 
     @Column(name = "total_amount", nullable = false)
     private Long totalAmount = 0L;
@@ -109,6 +129,24 @@ public class Invoice {
         this.issueDate = date;
     }
 
+    public void cancel(String actor, String reason) {
+        if (status != InvoiceStatus.DRAFT || issueDate != null || paidAmount != 0) {
+            throw new IllegalStateException("INVOICE_NOT_CANCELLABLE");
+        }
+        status = InvoiceStatus.CANCELLED;
+        cancelledBy = actor;
+        cancelledAt = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        cancellationReason = reason;
+    }
+
+    public InvoiceStatus statusOn(LocalDate date) {
+        if ((status == InvoiceStatus.ISSUED || status == InvoiceStatus.PARTIALLY_PAID)
+                && paidAmount < totalAmount && dueDate != null && dueDate.isBefore(date)) {
+            return InvoiceStatus.OVERDUE;
+        }
+        return status;
+    }
+
     public void applyManualPayment(long amount) {
         if (status != InvoiceStatus.ISSUED && status != InvoiceStatus.PARTIALLY_PAID && status != InvoiceStatus.OVERDUE)
             throw new IllegalStateException("INVOICE_NOT_PAYABLE");
@@ -157,6 +195,12 @@ public class Invoice {
     public InvoiceStatus getStatus() {
         return status;
     }
+
+    public String getCancelledBy() { return cancelledBy; }
+
+    public LocalDateTime getCancelledAt() { return cancelledAt; }
+
+    public String getCancellationReason() { return cancellationReason; }
 
     public LocalDate getIssueDate() {
         return issueDate;

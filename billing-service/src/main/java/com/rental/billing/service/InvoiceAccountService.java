@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import com.rental.billing.dto.InvoiceResponse;
+import com.rental.billing.entity.Invoice;
 import com.rental.billing.entity.InvoiceStatus;
 import com.rental.billing.repository.*;
 
@@ -31,7 +32,8 @@ public class InvoiceAccountService {
     public Page mine(int page,int size,Authentication auth) {
         String tenant=BillingAccess.tenant(auth);
         if(page<0 || size<1 || size>100) throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"INVALID_PAGE");
-        var found=invoices.findByTenantUserIdAndStatusNotOrderByCreatedAtDescIdDesc(tenant,InvoiceStatus.DRAFT,PageRequest.of(page,size));
+        var found=invoices.findByTenantUserIdAndStatusNotInOrderByCreatedAtDescIdDesc(
+                tenant, List.of(InvoiceStatus.DRAFT, InvoiceStatus.CANCELLED), PageRequest.of(page,size));
         return new Page(found.stream().map(i->InvoiceResponse.fromEntity(i,lines.findByInvoice_IdOrderByIdAsc(i.getId()))).toList(),
                 page,size,found.getTotalElements(),found.getTotalPages());
     }
@@ -60,7 +62,7 @@ public class InvoiceAccountService {
         String tenant = mine ? BillingAccess.tenant(auth) : null;
         boolean staff = !mine && BillingAccess.staffOperator(auth);
         List<Object> parameters = new ArrayList<>();
-        parameters.add(LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")));
+        parameters.add(Invoice.businessDate());
         String sql="""
             SELECT COUNT(*) AS invoice_count,COALESCE(SUM(total_amount),0) AS total_amount,
                 COALESCE(SUM(paid_amount),0) AS paid_amount,COALESCE(SUM(total_amount-paid_amount),0) AS outstanding_amount,

@@ -75,7 +75,7 @@ public class SecurityConfig {
                         .permitAll()
                         .requestMatchers("/api/meter-readings", "/api/meter-readings/evidence/*")
                         .hasAnyRole("OWNER", "STAFF")
-                        .requestMatchers(HttpMethod.POST, "/api/invoices/*/manual-payments", "/api/invoices", "/api/invoices/*/issue")
+                        .requestMatchers(HttpMethod.POST, "/api/invoices/*/manual-payments", "/api/invoices", "/api/invoices/*/issue", "/api/invoices/*/cancel")
                         .hasRole("OWNER")
                         .requestMatchers(HttpMethod.GET, "/api/invoices/*/manual-payments/*").hasRole("OWNER")
                         .requestMatchers(HttpMethod.GET, "/api/invoices/me", "/api/debts/me").hasRole("TENANT")

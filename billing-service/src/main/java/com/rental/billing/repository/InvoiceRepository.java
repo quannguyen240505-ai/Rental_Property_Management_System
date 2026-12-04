@@ -22,12 +22,15 @@ public interface InvoiceRepository
     java.util.List<Invoice> findByRoomIdAndBillingPeriodAndPropertyIdOrderByCreatedAtDesc(
             String roomId, String billingPeriod, String propertyId);
 
-    org.springframework.data.domain.Page<Invoice> findByTenantUserIdAndStatusNotOrderByCreatedAtDescIdDesc(
-            String tenantUserId, com.rental.billing.entity.InvoiceStatus status, org.springframework.data.domain.Pageable pageable);
+    org.springframework.data.domain.Page<Invoice> findByTenantUserIdAndStatusNotInOrderByCreatedAtDescIdDesc(
+            String tenantUserId, java.util.Collection<com.rental.billing.entity.InvoiceStatus> statuses, org.springframework.data.domain.Pageable pageable);
 
     boolean existsByContractIdAndBillingPeriod(
             String contractId,
             String billingPeriod);
+
+    @Query(value = "SELECT COUNT(*) FROM payment_applications WHERE invoice_id = :id", nativeQuery = true)
+    long countPaymentApplications(@Param("id") String id);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select i from Invoice i where i.id = :id")
