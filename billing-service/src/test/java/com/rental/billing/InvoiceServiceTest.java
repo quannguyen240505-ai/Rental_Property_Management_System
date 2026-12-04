@@ -113,9 +113,9 @@ class InvoiceServiceTest {
 
     @Test
     void rejectsDuplicateContractAndPeriodBeforeSaving() {
-        when(invoiceRepository.existsByContractIdAndBillingPeriod(
+        when(invoiceRepository.existsByContractIdAndBillingPeriodAndStatusNot(
                 "66666666-6666-4666-8666-666666666666",
-                "2026-11"))
+                "2026-11", InvoiceStatus.CANCELLED))
                 .thenReturn(true);
 
         var error = assertThrows(

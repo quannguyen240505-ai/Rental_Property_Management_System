@@ -95,7 +95,14 @@ abstract class MySqlIntegrationTestSupport {
                     WHERE i.property_id = ?
                     """, propertyId);
             jdbc.update("DELETE FROM payment_applications WHERE invoice_id IN (SELECT id FROM invoices WHERE property_id=?)", propertyId);
-            jdbc.update("DELETE FROM invoices WHERE property_id = ?", propertyId);
+            // Remove replacement leaves first to satisfy the invoice self-reference.
+            while (jdbc.update("""
+                    DELETE i FROM invoices i
+                    LEFT JOIN invoices child ON child.replaces_invoice_id = i.id
+                    WHERE i.property_id = ? AND child.id IS NULL
+                    """, propertyId) > 0) {
+                // Each pass can expose another cancelled predecessor.
+            }
             jdbc.update("DELETE FROM utility_readings WHERE property_id = ?", propertyId);
             jdbc.update("DELETE FROM utility_meter_write_locks WHERE room_id = ?", roomId);
         }

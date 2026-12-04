@@ -14,7 +14,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 class PaymentExtensionMigrationMySqlIT {
     @Test
-    void v4ToV5PreservesIssuedDatesBalancesLinesAndLedger() {
+    void upgradesV4ThroughV6AndPreservesInvoiceHistory() {
         String url = System.getenv("BILLING_IT_MIGRATION_DB_URL");
         assumeTrue(url != null, "Requires a separate empty local MySQL migration schema");
         String schema = MySqlIntegrationTestSupport.DatabaseGuard.schema(url);
@@ -60,7 +60,7 @@ class PaymentExtensionMigrationMySqlIT {
         var beforeLines = jdbc.queryForList("SELECT * FROM invoice_lines ORDER BY id");
         var beforeLedger = jdbc.queryForList("SELECT * FROM payment_applications ORDER BY id");
 
-        assertEquals(1, Flyway.configure().dataSource(dataSource).load().migrate().migrationsExecuted);
+        assertEquals(1, Flyway.configure().dataSource(dataSource).target("5").load().migrate().migrationsExecuted);
         assertEquals(beforeInvoices, jdbc.queryForList(invoiceProjection));
         assertEquals(beforeLines, jdbc.queryForList("SELECT * FROM invoice_lines ORDER BY id"));
         assertEquals(beforeLedger, jdbc.queryForList("SELECT * FROM payment_applications ORDER BY id"));
@@ -73,6 +73,60 @@ class PaymentExtensionMigrationMySqlIT {
                     AND due_date IS NULL AND original_due_date IS NULL
                 """, Integer.class));
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM invoice_payment_extensions", Integer.class));
+
+        // Seed decision history and cancellation audit as persisted on V5, before applying V6.
+        jdbc.update("""
+                INSERT INTO invoice_payment_extensions
+                    (id, invoice_id, tenant_user_id, reason, requested_due_date, due_date_before_request, status,
+                     created_at, reviewed_at, reviewed_by, review_reason)
+                SELECT ?, id, tenant_user_id, 'Historical extension', '2025-12-30', due_date, 'APPROVED',
+                    '2025-12-07 08:00:00', '2025-12-08 08:00:00', created_by, 'Agreed'
+                FROM invoices WHERE status='PARTIALLY_PAID'
+                """, uuid());
+        jdbc.update("UPDATE invoices SET due_date='2025-12-30' WHERE status='PARTIALLY_PAID'");
+        jdbc.update("""
+                UPDATE invoices SET cancelled_at='2025-12-04 08:00:00', cancelled_by=created_by,
+                    cancellation_reason='Incorrect draft' WHERE status='CANCELLED'
+                """);
+        String historicalProjection = """
+                SELECT id, property_id, room_id, contract_id, tenant_user_id, billing_period, status, issue_date,
+                    due_date, original_due_date, total_amount, paid_amount, created_by, created_at, updated_at,
+                    cancelled_by, cancelled_at, cancellation_reason FROM invoices ORDER BY id
+                """;
+        var v5Invoices = jdbc.queryForList(historicalProjection);
+        var v5Extensions = jdbc.queryForList("SELECT * FROM invoice_payment_extensions ORDER BY id");
+        assertEquals(1, Flyway.configure().dataSource(dataSource).load().migrate().migrationsExecuted);
+        assertEquals(v5Invoices, jdbc.queryForList(historicalProjection));
+        assertEquals(v5Extensions, jdbc.queryForList("SELECT * FROM invoice_payment_extensions ORDER BY id"));
+        assertEquals(beforeLines, jdbc.queryForList("SELECT * FROM invoice_lines ORDER BY id"));
+        assertEquals(beforeLedger, jdbc.queryForList("SELECT * FROM payment_applications ORDER BY id"));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM invoices WHERE replaces_invoice_id IS NOT NULL", Integer.class));
+    }
+
+    @Test
+    void v6PreflightRejectsInconsistentCancelledInvoiceBeforeAlteringInvoices() {
+        String url = System.getenv("BILLING_IT_INVALID_MIGRATION_DB_URL");
+        assumeTrue(url != null, "Requires a separate empty local MySQL schema for invalid V5 fixtures");
+        String schema = MySqlIntegrationTestSupport.DatabaseGuard.schema(url);
+        var dataSource = new DriverManagerDataSource(url, System.getenv("MYSQL_USER"), System.getenv("MYSQL_PASSWORD"));
+        var jdbc = new JdbcTemplate(dataSource);
+        assertEquals(schema, jdbc.queryForObject("SELECT DATABASE()", String.class));
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()", Integer.class));
+        Flyway.configure().dataSource(dataSource).target("5").load().migrate();
+        jdbc.update("""
+                INSERT INTO invoices (id, property_id, room_id, contract_id, tenant_user_id, billing_period,
+                    status, issue_date, total_amount, paid_amount, created_by)
+                VALUES (?, ?, ?, ?, ?, '2025-11', 'CANCELLED', '2025-12-04', 100, 0, ?)
+                """, uuid(), uuid(), uuid(), uuid(), uuid(), uuid());
+        var error = assertThrows(org.flywaydb.core.api.FlywayException.class,
+                () -> Flyway.configure().dataSource(dataSource).load().migrate());
+        assertTrue(error.getMessage().contains("v6_cancelled_invoice_was_issued_or_has_payments"), error::getMessage);
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM invoices WHERE status='CANCELLED'", Integer.class));
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE()
+                    AND table_name='invoices' AND column_name='replaces_invoice_id'
+                """, Integer.class));
     }
 
     private static String uuid() { return UUID.randomUUID().toString(); }

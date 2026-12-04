@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import com.rental.billing.entity.Invoice;
+import com.rental.billing.entity.InvoiceStatus;
 
 import jakarta.persistence.LockModeType;
 
@@ -28,6 +29,10 @@ public interface InvoiceRepository
     boolean existsByContractIdAndBillingPeriod(
             String contractId,
             String billingPeriod);
+
+    boolean existsByContractIdAndBillingPeriodAndStatusNot(String contractId, String billingPeriod, InvoiceStatus status);
+
+    boolean existsByReplacesInvoiceId(String replacesInvoiceId);
 
     @Query(value = "SELECT COUNT(*) FROM payment_applications WHERE invoice_id = :id", nativeQuery = true)
     long countPaymentApplications(@Param("id") String id);

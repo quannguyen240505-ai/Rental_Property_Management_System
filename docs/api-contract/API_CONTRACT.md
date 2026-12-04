@@ -300,11 +300,11 @@ Không có endpoint `POST /api/public/viewing-appointments` hoặc endpoint `res
 |---|---|---|---|---|
 | `POST` | `/api/meter-readings` | OWNER/STAFF theo khu | Ghi điện/nước theo kỳ, kèm ảnh minh chứng | DESIGN |
 | `GET` | `/api/meter-readings?roomId={id}&period={yyyy-MM}` | OWNER/STAFF theo khu; TENANT có hợp đồng liên quan | Tra cứu chỉ số theo kỳ | DESIGN |
-| `POST` | `/api/invoices` | OWNER/STAFF theo khu | Lập hóa đơn `DRAFT` theo kỳ, lưu giá snapshot | DESIGN |
+| `POST` | `/api/invoices` | OWNER | Lập hóa đơn `DRAFT` theo kỳ hoặc thay bản nháp đã hủy bằng `replacesInvoiceId` | IMPLEMENTED |
 | `GET` | `/api/invoices` | OWNER/STAFF theo khu | Danh sách hóa đơn/phân trang | DESIGN |
 | `GET` | `/api/invoices/{id}` | OWNER/STAFF theo khu; TENANT sở hữu | Chi tiết hóa đơn | DESIGN |
 | `GET` | `/api/invoices/me` | TENANT | Danh sách hóa đơn của tôi | DESIGN |
-| `POST` | `/api/invoices/{id}/issue` | OWNER/STAFF theo khu được phép | Phát hành hóa đơn `ISSUED` | DESIGN |
+| `POST` | `/api/invoices/{id}/issue` | OWNER | Phát hành hóa đơn `ISSUED` | IMPLEMENTED |
 | `POST` | `/api/invoices/{id}/manual-payments` | OWNER/STAFF theo khu | Ghi nhận tiền mặt/chuyển khoản đã xác nhận | DESIGN |
 | `GET` | `/api/debts` | OWNER/STAFF theo khu | Tổng hợp công nợ theo quyền | DESIGN |
 | `GET` | `/api/debts/me` | TENANT | Công nợ của tôi | DESIGN |
@@ -313,9 +313,9 @@ Không có endpoint `POST /api/public/viewing-appointments` hoặc endpoint `res
 | `POST` | `/api/invoices/{id}/payment-extensions/{requestId}/approve` | OWNER | Chấp thuận và cập nhật hạn hiệu lực | IMPLEMENTED |
 | `POST` | `/api/invoices/{id}/payment-extensions/{requestId}/reject` | OWNER | Từ chối và giữ nguyên hạn | IMPLEMENTED |
 
-Chi tiết hợp đồng gia hạn, quyền và lỗi API được ghi trong [Invoice lifecycle](INVOICE_LIFECYCLE.md#payment-extensions). Quyền STAFF lập và phát hành hóa đơn trong bảng là thiết kế đang chờ Rental Billing Context. Hai thao tác này cùng ghi nhận thanh toán thủ công hiện vẫn dành cho OWNER.
+Chi tiết hợp đồng gia hạn, quyền và lỗi API được ghi trong [Invoice lifecycle](INVOICE_LIFECYCLE.md#payment-extensions). Quyền STAFF lập và phát hành hóa đơn đang chờ Rental Billing Context. Hai thao tác này cùng ghi nhận thanh toán thủ công hiện vẫn dành cho OWNER.
 
-**Quy tắc:** Chỉ số mới không nhỏ hơn kỳ trước; không có hai chỉ số cùng loại/phòng/kỳ. Không phát hành trùng hóa đơn cùng hợp đồng/kỳ. Hóa đơn `DRAFT → ISSUED → PARTIALLY_PAID/PAID` (và `OVERDUE`, `CANCELLED` theo điều kiện). Không điều chỉnh số tiền hóa đơn đã phát hành dựa trên thay đổi bảng giá sau đó.
+**Quy tắc:** Chỉ số mới không nhỏ hơn kỳ trước; không có hai chỉ số cùng loại/phòng/kỳ. Mỗi hợp đồng/kỳ có tối đa một hóa đơn chưa hủy. OWNER có thể lập bản thay thế có liên kết với bản nháp đã hủy theo [Invoice lifecycle](INVOICE_LIFECYCLE.md#replacing-a-cancelled-draft). Hóa đơn `DRAFT → ISSUED → PARTIALLY_PAID/PAID` (và `OVERDUE`, `CANCELLED` theo điều kiện). Không điều chỉnh số tiền hóa đơn đã phát hành dựa trên thay đổi bảng giá sau đó.
 
 ## 7. Payment — Quốc (`payment-service`)
 

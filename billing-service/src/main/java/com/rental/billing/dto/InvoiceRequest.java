@@ -32,8 +32,14 @@ public record InvoiceRequest(
                 message = "billingPeriod phải có dạng yyyy-MM")
         String billingPeriod,
 
+        UUID replacesInvoiceId,
+
         @NotNull
         @Size(min = 1, max = 100)
         List<@NotNull @Valid InvoiceLineRequest> lines
 ) {
+    public InvoiceRequest(UUID propertyId, UUID roomId, UUID contractId, UUID tenantUserId,
+            String billingPeriod, List<InvoiceLineRequest> lines) {
+        this(propertyId, roomId, contractId, tenantUserId, billingPeriod, null, lines);
+    }
 }

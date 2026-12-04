@@ -10,13 +10,7 @@ import java.util.UUID;
 import jakarta.persistence.*;
 
 @Entity
-@Table(
-    name = "invoices",
-    uniqueConstraints = @UniqueConstraint(
-        name = "uk_invoice_contract_period",
-        columnNames = {"contract_id", "billing_period"}
-    )
-)
+@Table(name = "invoices")
 public class Invoice {
 
     private static final int PAYMENT_TERM_DAYS = 5;
@@ -48,6 +42,9 @@ public class Invoice {
     @Column(name = "billing_period", nullable = false,
             columnDefinition = "CHAR(7)")
     private String billingPeriod;
+
+    @Column(name = "replaces_invoice_id", length = 36, updatable = false)
+    private String replacesInvoiceId;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
@@ -97,6 +94,11 @@ public class Invoice {
             String billingPeriod,
             Long totalAmount,
             String createdBy) {
+        this(propertyId, roomId, contractId, tenantUserId, billingPeriod, totalAmount, createdBy, null);
+    }
+
+    public Invoice(String propertyId, String roomId, String contractId, String tenantUserId,
+            String billingPeriod, Long totalAmount, String createdBy, String replacesInvoiceId) {
 
         if (totalAmount == null || totalAmount < 0) {
             throw new IllegalArgumentException(
@@ -111,6 +113,11 @@ public class Invoice {
         this.billingPeriod = billingPeriod;
         this.totalAmount = totalAmount;
         this.createdBy = createdBy;
+        this.replacesInvoiceId = replacesInvoiceId;
+    }
+
+    public String getReplacesInvoiceId() {
+        return replacesInvoiceId;
     }
     public void issue(LocalDate date) {
         if (status != InvoiceStatus.DRAFT) {

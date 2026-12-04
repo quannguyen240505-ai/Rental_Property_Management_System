@@ -8,6 +8,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -39,7 +40,7 @@ public class InvoiceService {
         this.property = property;
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public InvoiceResponse create(
             InvoiceRequest request,
             Authentication authentication) {
@@ -58,10 +59,17 @@ public class InvoiceService {
 
         String contractId = request.contractId().toString();
 
-        if (invoiceRepository.existsByContractIdAndBillingPeriod(
-                contractId, request.billingPeriod())) {
-
+        UUID replacementSource = request.replacesInvoiceId();
+        if (replacementSource != null) {
+            verifyReplacementSource(replacementSource, contractId, request.billingPeriod());
+        }
+        if (invoiceRepository.existsByContractIdAndBillingPeriodAndStatusNot(
+                contractId, request.billingPeriod(), InvoiceStatus.CANCELLED)) {
             throw duplicateInvoice();
+        }
+        if (replacementSource == null
+                && invoiceRepository.existsByContractIdAndBillingPeriod(contractId, request.billingPeriod())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "REPLACEMENT_SOURCE_REQUIRED");
         }
 
         contractVerifier.verify(request);
@@ -88,7 +96,8 @@ public class InvoiceService {
                     request.tenantUserId().toString(),
                     request.billingPeriod(),
                     totalAmount,
-                    createdBy);
+                    createdBy,
+                    replacementSource == null ? null : replacementSource.toString());
 
             lines = request.lines().stream()
                     .map(line -> new InvoiceLine(
@@ -117,11 +126,13 @@ public class InvoiceService {
             while (cause != null) {
                 if (cause instanceof SQLException sql
                         && sql.getErrorCode() == 1062
-                        && sql.getMessage() != null
-                        && sql.getMessage().contains(
-                                "uk_invoice_contract_period")) {
-
-                    throw duplicateInvoice();
+                        && sql.getMessage() != null) {
+                    if (sql.getMessage().contains("uk_invoice_active_contract_period")) {
+                        throw duplicateInvoice();
+                    }
+                    if (sql.getMessage().contains("uk_invoice_replaces")) {
+                        throw new ResponseStatusException(HttpStatus.CONFLICT, "REPLACEMENT_SOURCE_ALREADY_USED", ex);
+                    }
                 }
 
                 cause = cause.getCause();
@@ -131,6 +142,20 @@ public class InvoiceService {
         }
 
         return InvoiceResponse.fromEntity(invoice, lines);
+    }
+
+    private void verifyReplacementSource(UUID id, String contractId, String period) {
+        Invoice source = lockInvoice(id);
+        if (!contractId.equals(source.getContractId()) || !period.equals(source.getBillingPeriod())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "REPLACEMENT_SOURCE_MISMATCH");
+        }
+        if (source.getStatus() != InvoiceStatus.CANCELLED || source.getIssueDate() != null
+                || source.getPaidAmount() != 0 || invoiceRepository.countPaymentApplications(source.getId()) > 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "REPLACEMENT_SOURCE_NOT_ELIGIBLE");
+        }
+        if (invoiceRepository.existsByReplacesInvoiceId(source.getId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "REPLACEMENT_SOURCE_ALREADY_USED");
+        }
     }
 
     @Transactional(readOnly = true)
