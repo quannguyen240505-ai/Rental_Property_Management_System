@@ -1,6 +1,5 @@
 package com.rental.billing;
 
-import java.time.LocalDate;
 import java.util.*;
 import com.rental.billing.dto.InvoiceRequest;
 import com.rental.billing.service.InvoiceContractVerifier;
@@ -30,7 +29,7 @@ class InvoiceContractVerifierTest {
     }
     @AfterEach void close(){RequestContextHolder.resetRequestAttributes();server.verify();}
     InvoiceRequest request(UUID roomId,UUID propertyId,UUID tenantUserId,String period){
-        return new InvoiceRequest(propertyId,roomId,contract,tenantUserId,period,LocalDate.of(2026,12,31),List.of());
+        return new InvoiceRequest(propertyId,roomId,contract,tenantUserId,period,List.of());
     }
     String contractJson(String status){return """
         {"id":"%s","roomId":"%s","tenantProfileId":"%s","status":"%s","startDate":"2026-12-01","endDate":"2027-11-30"}

@@ -42,7 +42,7 @@ public record InvoiceResponse(
                 invoice.getBillingPeriod(),
                 invoice.statusOn(Invoice.businessDate()),
                 invoice.getIssueDate(),
-                invoice.getDueDate(),
+                invoice.getStatus() == InvoiceStatus.DRAFT ? null : invoice.getDueDate(),
                 invoice.getTotalAmount(),
                 invoice.getPaidAmount(),
                 invoice.getStatus() == InvoiceStatus.CANCELLED ? 0L : invoice.getTotalAmount() - invoice.getPaidAmount(),

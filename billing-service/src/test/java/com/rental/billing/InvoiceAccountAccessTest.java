@@ -86,7 +86,7 @@ class InvoiceAccountAccessTest {
     }
 
     private Invoice invoice(String user) {
-        return new Invoice(UUID.randomUUID().toString(),UUID.randomUUID().toString(),UUID.randomUUID().toString(),user,"2026-12",LocalDate.now().plusDays(10),1000000L,UUID.randomUUID().toString());
+        return new Invoice(UUID.randomUUID().toString(),UUID.randomUUID().toString(),UUID.randomUUID().toString(),user,"2026-12",1000000L,UUID.randomUUID().toString());
     }
     private Authentication auth(String user,String role) {
         return new UsernamePasswordAuthenticationToken(user,null,List.of(new SimpleGrantedAuthority("ROLE_"+role)));

@@ -87,7 +87,6 @@ public class InvoiceService {
                     contractId,
                     request.tenantUserId().toString(),
                     request.billingPeriod(),
-                    request.dueDate(),
                     totalAmount,
                     createdBy);
 
@@ -219,9 +218,6 @@ public class InvoiceService {
         } catch (IllegalStateException ex) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT, ex.getMessage(), ex);
-        } catch (IllegalArgumentException ex) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST, ex.getMessage(), ex);
         }
 
         invoiceRepository.flush();

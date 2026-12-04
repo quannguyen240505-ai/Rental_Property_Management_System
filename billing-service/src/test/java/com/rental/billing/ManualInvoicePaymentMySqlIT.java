@@ -1,7 +1,6 @@
 package com.rental.billing;
 
 import java.math.BigDecimal;
-import java.time.LocalDate;
 import java.util.*;
 import java.util.concurrent.*;
 import org.junit.jupiter.api.*;
@@ -21,7 +20,7 @@ class ManualInvoicePaymentMySqlIT extends MySqlIntegrationTestSupport {
     @BeforeEach void invoiceFixture() {
         tenantId=UUID.randomUUID();
         var request=new InvoiceRequest(UUID.fromString(propertyId),UUID.fromString(roomId),UUID.randomUUID(),tenantId,
-                "2026-12",LocalDate.now().plusDays(30),List.of(new InvoiceLineRequest(InvoiceLineType.RENT,"IT rent",BigDecimal.ONE,1000000L)));
+                "2026-12",List.of(new InvoiceLineRequest(InvoiceLineType.RENT,"IT rent",BigDecimal.ONE,1000000L)));
         invoiceId=UUID.fromString(invoices.create(request,owner).id());invoices.issue(invoiceId,owner);
     }
     @Test void concurrentSameKeyAppliesMoneyOnlyOnce() throws Exception {

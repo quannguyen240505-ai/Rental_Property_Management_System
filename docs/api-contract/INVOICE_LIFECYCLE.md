@@ -6,7 +6,11 @@ OWNER can call POST /api/invoices/{id}/cancel with {"reason":"Incorrect draft"}.
 
 Billing V4 adds three nullable cancellation columns. Cancellation preserves the invoice and lines, presents zero outstanding, and excludes that draft from tenant views and debt. The contract-period unique key still includes cancelled rows. Replacement requires an agreed revision, numbering, and publication policy.
 
-Issuance requires a due date on or after the issue day in Asia/Ho_Chi_Minh. Billing projects OVERDUE for ISSUED or PARTIALLY_PAID invoices with positive balance after the local due day. No row or ledger update occurs on read. A partial payment leaves the effective status OVERDUE while a balance remains. Full payment returns PAID. No penalty or interest is applied.
+Since SOA-11D.1, POST /api/invoices does not require dueDate. Billing ignores that field if a legacy client sends it. A DRAFT response has null issueDate and dueDate. POST /api/invoices/{id}/issue stores the issue date in Asia/Ho_Chi_Minh and the due date five calendar days later in the same transaction. A repeated issue returns 409 and preserves both dates.
+
+Billing projects OVERDUE for ISSUED or PARTIALLY_PAID invoices with positive balance starting the day after the due date in Asia/Ho_Chi_Minh. The due date itself is still on time. A partial payment leaves the effective status OVERDUE while a balance remains. Full payment returns PAID. Reads leave the balance and ledger intact, and Billing adds no penalty or interest.
+
+Billing V4 already allows null due_date. Existing issued invoices keep their stored due dates. An old DRAFT may still have a requested date in storage; the API hides it and replaces it only on successful issue. The stored due_date is the original and currently effective deadline for newly issued invoices. A future extension workflow can preserve that value and track the effective deadline independently.
 
 ## Pricing contracts
 

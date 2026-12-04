@@ -24,7 +24,7 @@ class ManualInvoicePaymentServiceTest {
         invoices=mock(InvoiceRepository.class);lines=mock(InvoiceLineRepository.class);jdbc=mock(JdbcTemplate.class);
         service=new ManualInvoicePaymentService(invoices,lines,jdbc);key=UUID.randomUUID();owner=UUID.randomUUID();
         invoice=new Invoice(UUID.randomUUID().toString(),UUID.randomUUID().toString(),UUID.randomUUID().toString(),
-                UUID.randomUUID().toString(),"2026-12",LocalDate.now().plusDays(30),2550000L,owner.toString());
+                UUID.randomUUID().toString(),"2026-12",2550000L,owner.toString());
         invoice.issue(LocalDate.now());id=UUID.fromString(invoice.getId());
         when(invoices.findByIdForUpdate(id.toString())).thenReturn(Optional.of(invoice));
         when(lines.findByInvoice_IdOrderByIdAsc(id.toString())).thenReturn(List.of());
@@ -53,7 +53,7 @@ class ManualInvoicePaymentServiceTest {
     @Test void cannotOverpayOrPayADraft(){
         assertThrows(ResponseStatusException.class,()->service.apply(id,request(2550001),auth("OWNER")));
         assertEquals(0L,invoice.getPaidAmount());
-        var draft=new Invoice("p","r","c","t","2026-12",LocalDate.now(),100L,owner.toString());
+        var draft=new Invoice("p","r","c","t","2026-12",100L,owner.toString());
         when(invoices.findByIdForUpdate(id.toString())).thenReturn(Optional.of(draft));
         assertEquals("INVOICE_NOT_PAYABLE",assertThrows(ResponseStatusException.class,()->service.apply(id,request(1),auth("OWNER"))).getReason());
     }

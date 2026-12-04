@@ -5,7 +5,6 @@ import com.rental.billing.dto.InvoiceRequest;
 import com.rental.billing.entity.InvoiceLineType;
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -124,6 +123,48 @@ class InvoiceMySqlIT extends MySqlIntegrationTestSupport {
         var saved = invoices.findById(id, owner);
         assertEquals(issued == 200 ? "ISSUED" : "CANCELLED", saved.status().name());
         assertEquals(1, saved.lines().size());
+        if (issued == 200) {
+            assertEquals(saved.issueDate().plusDays(5), saved.dueDate());
+        } else {
+            assertNull(saved.dueDate());
+        }
+    }
+
+    @Test
+    void issuesAnExistingDraftUsingTheActualIssueDateAndKeepsItOnRetry() {
+        var draft = invoices.create(invoiceRequest("Existing draft"), owner);
+        assertNull(draft.issueDate());
+        assertNull(draft.dueDate());
+        assertNull(jdbc.queryForObject("SELECT due_date FROM invoices WHERE id = ?", LocalDate.class, draft.id()));
+        jdbc.update("UPDATE invoices SET created_at = ?, due_date = ? WHERE id = ?",
+                LocalDate.of(2026, 10, 1).atStartOfDay(), LocalDate.of(2026, 10, 6), draft.id());
+
+        UUID id = UUID.fromString(draft.id());
+        assertNull(invoices.findById(id, owner).dueDate());
+        var issued = invoices.issue(id, owner);
+        assertEquals(issued.issueDate().plusDays(5), issued.dueDate());
+        assertEquals(409, status(() -> invoices.issue(id, owner)));
+        assertEquals(issued.dueDate(), invoices.findById(id, owner).dueDate());
+    }
+
+    @Test
+    void historicalInvoiceKeepsItsStoredDueDateAndLedger() {
+        UUID id = UUID.fromString(invoices.create(invoiceRequest("Historical invoice"), owner).id());
+        var issued = invoices.issue(id, owner);
+        payments.apply(id, payment(40L), owner);
+        LocalDate historicalDue = issued.issueDate().minusDays(1);
+        jdbc.update("UPDATE invoices SET due_date = ? WHERE id = ?", historicalDue, id.toString());
+
+        var historical = invoices.findById(id, owner);
+        assertEquals("OVERDUE", historical.status().name());
+        assertEquals(historicalDue, historical.dueDate());
+        assertEquals(issued.issueDate(), historical.issueDate());
+        assertEquals(issued.lines(), historical.lines());
+        assertEquals(issued.totalAmount(), historical.totalAmount());
+        assertEquals(40L, historical.paidAmount());
+        assertEquals(409, status(() -> invoices.issue(id, owner)));
+        assertEquals(historicalDue, invoices.findById(id, owner).dueDate());
+        assertEquals(40L, count("SELECT SUM(amount) FROM payment_applications WHERE invoice_id = ?", id.toString()));
     }
 
     @Test
@@ -134,9 +175,9 @@ class InvoiceMySqlIT extends MySqlIntegrationTestSupport {
                 java.time.Instant.parse("2026-12-04T17:00:00Z")));
         var due = com.rental.billing.entity.Invoice.businessDate().minusDays(1);
         var invoice = new com.rental.billing.entity.Invoice(propertyId, roomId,
-                UUID.randomUUID().toString(), UUID.randomUUID().toString(), "2026-11", due, 100L, owner.getName());
+                UUID.randomUUID().toString(), UUID.randomUUID().toString(), "2026-11", 100L, owner.getName());
         assertEquals("DRAFT", invoice.statusOn(due.plusDays(1)).name());
-        invoice.issue(due.minusDays(1));
+        invoice.issue(due.minusDays(5));
         assertEquals("ISSUED", invoice.statusOn(due).name());
         assertEquals("OVERDUE", invoice.statusOn(due.plusDays(1)).name());
         invoiceRows.saveAndFlush(invoice);
@@ -185,7 +226,6 @@ class InvoiceMySqlIT extends MySqlIntegrationTestSupport {
         return new InvoiceRequest(
                 UUID.fromString(propertyId), UUID.fromString(roomId),
                 UUID.randomUUID(), UUID.randomUUID(), "2026-11",
-                LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(14),
                 List.of(new InvoiceLineRequest(
                         InvoiceLineType.RENT, description,
                         BigDecimal.ONE, 2500000L)));

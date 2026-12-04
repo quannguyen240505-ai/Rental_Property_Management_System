@@ -5,7 +5,6 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import java.math.BigDecimal;
-import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
@@ -61,7 +60,6 @@ class InvoiceServiceTest {
                 UUID.fromString(
                         "55555555-5555-4555-8555-555555555555"),
                 "2026-11",
-                LocalDate.of(2026, 11, 30),
                 List.of(
                         new InvoiceLineRequest(
                                 InvoiceLineType.RENT,
@@ -86,6 +84,8 @@ class InvoiceServiceTest {
                 request(), authentication("ROLE_OWNER"));
 
         assertEquals(InvoiceStatus.DRAFT, response.status());
+        assertNull(response.issueDate());
+        assertNull(response.dueDate());
         assertEquals(2250000L, response.totalAmount().longValue());
         assertEquals(0L, response.paidAmount().longValue());
         assertEquals(
@@ -128,6 +128,18 @@ class InvoiceServiceTest {
         verify(invoiceRepository, never())
                 .saveAndFlush(any(Invoice.class));
         verifyNoInteractions(lineRepository);
+    }
+
+    @Test
+    void ignoresCallerDueDateForLegacyApiClients() {
+        var mapper = tools.jackson.databind.json.JsonMapper.builder().build();
+        var json = mapper.valueToTree(request());
+        for (String suppliedDate : List.of("2099-12-31", "not-a-date")) {
+            ((tools.jackson.databind.node.ObjectNode) json).put("dueDate", suppliedDate);
+            var response = service.create(mapper.treeToValue(json, InvoiceRequest.class),
+                    authentication("ROLE_OWNER"));
+            assertNull(response.dueDate());
+        }
     }
 
     @Test

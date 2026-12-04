@@ -19,6 +19,8 @@ import jakarta.persistence.*;
 )
 public class Invoice {
 
+    private static final int PAYMENT_TERM_DAYS = 5;
+
     public static LocalDate businessDate() {
         return businessDate(Instant.now());
     }
@@ -90,7 +92,6 @@ public class Invoice {
             String contractId,
             String tenantUserId,
             String billingPeriod,
-            LocalDate dueDate,
             Long totalAmount,
             String createdBy) {
 
@@ -105,7 +106,6 @@ public class Invoice {
         this.contractId = contractId;
         this.tenantUserId = tenantUserId;
         this.billingPeriod = billingPeriod;
-        this.dueDate = dueDate;
         this.totalAmount = totalAmount;
         this.createdBy = createdBy;
     }
@@ -120,13 +120,9 @@ public class Invoice {
                     "Ngày phát hành không được để trống");
         }
 
-        if (dueDate == null || dueDate.isBefore(date)) {
-            throw new IllegalArgumentException(
-                    "Hạn thanh toán phải từ ngày phát hành trở đi");
-        }
-
-        this.status = InvoiceStatus.ISSUED;
+        this.dueDate = date.plusDays(PAYMENT_TERM_DAYS);
         this.issueDate = date;
+        this.status = InvoiceStatus.ISSUED;
     }
 
     public void cancel(String actor, String reason) {
