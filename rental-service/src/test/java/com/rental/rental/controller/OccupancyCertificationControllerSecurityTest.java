@@ -78,6 +78,7 @@ class OccupancyCertificationControllerSecurityTest {
         verifyNoInteractions(service);
     }
 
+
     @Test
     void owner_confirmed_returns200() throws Exception {
         mockRole("owner-token", "OWNER");
@@ -92,22 +93,36 @@ class OccupancyCertificationControllerSecurityTest {
                 LocalDate.of(2027, 1, 1));
         snapshot.setOccupancyCertified(true);
 
-        when(service.certify(contractId, 1, true))
-                .thenReturn(snapshot);
+        when(service.certify(
+                contractId,
+                1,
+                true,
+                "Verified records"
+        )).thenReturn(snapshot);
 
         mvc.perform(post(url())
                         .header(
                                 "Authorization",
                                 "Bearer owner-token")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"confirmed\":true}"))
+                        .content("""
+                            {
+                              "confirmed": true,
+                              "certificationNote": "Verified records"
+                            }
+                            """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.periodNumber").value(1))
                 .andExpect(jsonPath("$.occupancyCertified")
                         .value(true));
 
-        verify(service).certify(contractId, 1, true);
+        verify(service).certify(
+                contractId,
+                1,
+                true,
+                "Verified records");
     }
+
 
     @Test
     void owner_notConfirmed_returns400() throws Exception {

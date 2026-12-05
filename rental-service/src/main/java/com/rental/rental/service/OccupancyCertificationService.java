@@ -10,10 +10,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.time.LocalDate;
 import java.util.*;
 import java.time.Clock;
+import java.time.LocalDateTime;
+
 
 @Service
 public class OccupancyCertificationService {
@@ -60,7 +64,8 @@ public class OccupancyCertificationService {
     public BillingPeriodSnapshot certify(
             UUID contractId,
             int periodNumber,
-            boolean confirmed) {
+            boolean confirmed,
+            String certificationNote) {
 
         if (periodNumber < 1 || periodNumber > 1200) {
             throw badRequest("Invalid period number");
@@ -70,6 +75,17 @@ public class OccupancyCertificationService {
             throw badRequest(
                     "Explicit occupancy confirmation is required");
         }
+
+
+        if (certificationNote == null ||
+                certificationNote.isBlank() ||
+                certificationNote.length() > 1000) {
+            throw badRequest(
+                    "Certification note is required (1..1000 characters)");
+        }
+
+        String verifiedNote = certificationNote.trim();
+
 
         RentalContract contract = contracts
                 .findByIdForUpdate(contractId)
@@ -203,9 +219,48 @@ public class OccupancyCertificationService {
             }
         }
 
+
+// Actor must come from authenticated SecurityContext,
+// never from caller-provided JSON.
+        Authentication authentication =
+                SecurityContextHolder.getContext().getAuthentication();
+
+        if (authentication == null ||
+                !authentication.isAuthenticated()) {
+            throw new ResponseStatusException(
+                    HttpStatus.UNAUTHORIZED,
+                    "Authentication required");
+        }
+
+        boolean isOwner = authentication.getAuthorities()
+                .stream()
+                .anyMatch(a -> "ROLE_OWNER".equals(a.getAuthority()));
+
+        if (!isOwner) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "OWNER permission required");
+        }
+
+        UUID certifiedBy;
+
+        try {
+            certifiedBy = UUID.fromString(authentication.getName());
+        } catch (IllegalArgumentException ex) {
+            throw new ResponseStatusException(
+                    HttpStatus.UNAUTHORIZED,
+                    "Invalid authenticated user ID");
+        }
+
+        // All audit values are persisted in the same transaction.
+        snapshot.setCertifiedBy(certifiedBy);
+        snapshot.setCertifiedAt(
+                LocalDateTime.ofInstant(clock.instant(), java.time.ZoneOffset.UTC));
+        snapshot.setCertificationNote(verifiedNote);
         snapshot.setOccupancyCertified(true);
 
         return snapshots.save(snapshot);
+
     }
 
     private static ResponseStatusException conflict(

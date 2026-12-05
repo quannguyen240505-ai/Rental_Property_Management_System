@@ -39,7 +39,11 @@ public class OccupancyCertificationController {
         }
 
         BillingPeriodSnapshot snapshot =
-                service.certify(contractId, periodNumber, true);
+                service.certify(
+                        contractId,
+                        periodNumber,
+                        true,
+                        request.certificationNote());
 
         return ResponseEntity.ok(
                 new OccupancyCertificationResponse(

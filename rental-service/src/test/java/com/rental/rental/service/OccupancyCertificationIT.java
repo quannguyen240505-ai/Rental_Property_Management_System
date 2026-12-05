@@ -13,7 +13,11 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 
+import java.util.List;
 import java.nio.ByteBuffer;
 import java.sql.Date;
 import java.time.LocalDate;
@@ -42,6 +46,7 @@ class OccupancyCertificationIT {
     private UUID contractId;
     private UUID tenantProfileId;
     private UUID tenantUserId;
+    private UUID ownerId;
 
     private byte[] bytes(UUID id) {
         return ByteBuffer.allocate(16)
@@ -52,6 +57,17 @@ class OccupancyCertificationIT {
 
     @BeforeEach
     void setUp() {
+
+        ownerId = UUID.randomUUID();
+
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(
+                        ownerId.toString(),
+                        null,
+                        List.of(new SimpleGrantedAuthority("ROLE_OWNER"))
+                )
+        );
+
         String database = jdbc.queryForObject(
                 "SELECT DATABASE()", String.class);
 
@@ -145,7 +161,12 @@ class OccupancyCertificationIT {
                 LocalDate.of(2026, 2, 1));
 
         BillingPeriodSnapshot result =
-                service.certify(contractId, 1, true);
+                service.certify(
+                        contractId,
+                        1,
+                        true,
+                        "Verified occupancy records"
+                );
 
         assertTrue(result.getOccupancyCertified());
         assertTrue(isCertified());
@@ -155,7 +176,12 @@ class OccupancyCertificationIT {
     void rejectsCertificationWithoutOccupancy() {
         assertThrows(
                 ResponseStatusException.class,
-                () -> service.certify(contractId, 1, true));
+                () -> service.certify(
+                        contractId,
+                        1,
+                        true,
+                        "Verified occupancy records"
+                ));
 
         assertFalse(isCertified());
     }
@@ -168,11 +194,21 @@ class OccupancyCertificationIT {
                 LocalDate.of(2026, 1, 1),
                 LocalDate.of(2026, 2, 1));
 
-        service.certify(contractId, 1, true);
+        service.certify(
+                contractId,
+                1,
+                true,
+                "Verified occupancy records"
+        );
 
         assertThrows(
                 ResponseStatusException.class,
-                () -> service.certify(contractId, 1, true));
+                () -> service.certify(
+                        contractId,
+                        1,
+                        true,
+                        "Verified occupancy records"
+                ));
 
         assertTrue(isCertified());
     }
@@ -187,7 +223,12 @@ class OccupancyCertificationIT {
 
         assertThrows(
                 ResponseStatusException.class,
-                () -> service.certify(contractId, 1, true));
+                () -> service.certify(
+                        contractId,
+                        1,
+                        true,
+                        "Verified occupancy records"
+                ));
 
         assertFalse(isCertified());
     }
@@ -201,7 +242,12 @@ class OccupancyCertificationIT {
                 LocalDate.of(2026, 1, 1),
                 LocalDate.of(2026, 2, 1));
 
-        service.certify(contractId, 1, true);
+        service.certify(
+                contractId,
+                1,
+                true,
+                "Verified occupancy records"
+        );
 
         UUID roommateId = UUID.randomUUID();
 
@@ -230,7 +276,12 @@ class OccupancyCertificationIT {
                 LocalDate.of(2026, 1, 1),
                 LocalDate.of(2026, 2, 1));
 
-        service.certify(contractId, 1, true);
+        service.certify(
+                contractId,
+                1,
+                true,
+                "Verified occupancy records"
+        );
 
         UUID roommateId = UUID.randomUUID();
 
@@ -252,6 +303,9 @@ class OccupancyCertificationIT {
 
     @AfterEach
     void cleanUp() {
+
+        SecurityContextHolder.clearContext();
+
         if (contractId == null || tenantProfileId == null) {
             return;
         }

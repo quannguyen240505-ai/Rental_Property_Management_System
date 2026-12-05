@@ -13,7 +13,12 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.junit.jupiter.api.AfterEach;
 
+import java.util.List;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
@@ -47,6 +52,11 @@ class OccupancyCertificationServiceTest {
     RentalContract contract;
     BillingPeriodSnapshot snapshot;
 
+    @AfterEach
+    void tearDown() {
+        SecurityContextHolder.clearContext();
+    }
+
     @BeforeEach
     void setUp() {
 
@@ -63,6 +73,13 @@ class OccupancyCertificationServiceTest {
                 fixedClock
         );
 
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(
+                        UUID.randomUUID().toString(),
+                        null,
+                        List.of(new SimpleGrantedAuthority("ROLE_OWNER"))
+                )
+        );
 
         contractId = UUID.randomUUID();
         tenantId = UUID.randomUUID();
@@ -130,7 +147,7 @@ class OccupancyCertificationServiceTest {
         when(snapshots.save(snapshot)).thenReturn(snapshot);
 
         BillingPeriodSnapshot result =
-                service.certify(contractId, 1, true);
+                service.certify(contractId, 1, true, "Verified occupancy records");
 
         assertTrue(result.getOccupancyCertified());
 
@@ -142,7 +159,12 @@ class OccupancyCertificationServiceTest {
     void rejectsCertificationWithoutConfirmation() {
         ResponseStatusException error = assertThrows(
                 ResponseStatusException.class,
-                () -> service.certify(contractId, 1, false));
+                () -> service.certify(
+                        contractId,
+                        1,
+                        false,
+                        "Verified occupancy records"
+                ));
 
         assertEquals(
                 HttpStatus.BAD_REQUEST,
@@ -161,7 +183,7 @@ class OccupancyCertificationServiceTest {
 
         ResponseStatusException error = assertThrows(
                 ResponseStatusException.class,
-                () -> service.certify(contractId, 1, true));
+                () -> service.certify(contractId, 1, true, "Verified occupancy records"));
 
         assertEquals(
                 HttpStatus.CONFLICT,
@@ -178,7 +200,7 @@ class OccupancyCertificationServiceTest {
 
         ResponseStatusException error = assertThrows(
                 ResponseStatusException.class,
-                () -> service.certify(contractId, 1, true));
+                () -> service.certify(contractId, 1, true, "Verified occupancy records"));
 
         assertEquals(
                 HttpStatus.CONFLICT,
@@ -207,7 +229,7 @@ class OccupancyCertificationServiceTest {
 
         ResponseStatusException error = assertThrows(
                 ResponseStatusException.class,
-                () -> service.certify(contractId, 1, true));
+                () -> service.certify(contractId, 1, true, "Verified occupancy records"));
 
         assertEquals(
                 HttpStatus.CONFLICT,
@@ -235,7 +257,7 @@ class OccupancyCertificationServiceTest {
 
         ResponseStatusException error = assertThrows(
                 ResponseStatusException.class,
-                () -> service.certify(contractId, 1, true));
+                () -> service.certify(contractId, 1, true, "Verified occupancy records"));
 
         assertEquals(
                 HttpStatus.CONFLICT,
@@ -254,7 +276,7 @@ class OccupancyCertificationServiceTest {
 
         ResponseStatusException error = assertThrows(
                 ResponseStatusException.class,
-                () -> service.certify(contractId, 1, true));
+                () -> service.certify(contractId, 1, true, "Verified occupancy records"));
 
         assertEquals(
                 HttpStatus.CONFLICT,
@@ -275,7 +297,7 @@ class OccupancyCertificationServiceTest {
 
         ResponseStatusException error = assertThrows(
                 ResponseStatusException.class,
-                () -> service.certify(contractId, 1, true));
+                () -> service.certify(contractId, 1, true, "Verified occupancy records"));
 
         assertEquals(
                 HttpStatus.FORBIDDEN,
@@ -294,7 +316,7 @@ class OccupancyCertificationServiceTest {
 
         ResponseStatusException error = assertThrows(
                 ResponseStatusException.class,
-                () -> service.certify(contractId, 1, true)
+                () -> service.certify(contractId, 1, true, "Verified occupancy records")
         );
 
         assertEquals(
@@ -305,6 +327,147 @@ class OccupancyCertificationServiceTest {
                 .contains("has not ended"));
 
         verifyNoInteractions(occupancy);
+        verify(snapshots, never()).save(any());
+    }
+
+    @Test
+    void certificationRecordsAuthenticatedOwnerAndAudit() {
+        mockContract();
+        mockSnapshot();
+
+        UUID ownerId = UUID.randomUUID();
+
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(
+                        ownerId.toString(),
+                        null,
+                        List.of(new SimpleGrantedAuthority("ROLE_OWNER"))
+                )
+        );
+
+        when(occupancy.findByContract_IdOrderByOccupiedFromAsc(
+                contractId))
+                .thenReturn(List.of(primaryInterval(
+                        LocalDate.of(2026, 12, 1),
+                        LocalDate.of(2027, 1, 1))));
+
+        when(snapshots.save(snapshot)).thenReturn(snapshot);
+
+        BillingPeriodSnapshot saved = service.certify(
+                contractId,
+                1,
+                true,
+                "  Verified against actual occupancy records  "
+        );
+
+        assertTrue(saved.getOccupancyCertified());
+        assertEquals(ownerId, saved.getCertifiedBy());
+        assertEquals(
+                java.time.LocalDateTime.of(
+                        2027, 1, 2, 0, 0),
+                saved.getCertifiedAt());
+        assertEquals(
+                "Verified against actual occupancy records",
+                saved.getCertificationNote());
+
+        verify(snapshots).save(snapshot);
+    }
+
+    @Test
+    void rejectsBlankCertificationNote() {
+        ResponseStatusException error = assertThrows(
+                ResponseStatusException.class,
+                () -> service.certify(
+                        contractId, 1, true, "   ")
+        );
+
+        assertEquals(
+                HttpStatus.BAD_REQUEST,
+                error.getStatusCode());
+
+        verifyNoInteractions(
+                contracts, snapshots, occupancy, access);
+    }
+
+    @Test
+    void rejectsRecertificationWithoutChangingExistingAudit() {
+        mockContract();
+        mockSnapshot();
+
+        UUID originalOwner = UUID.randomUUID();
+
+        java.time.LocalDateTime originalTime =
+                java.time.LocalDateTime.of(
+                        2027, 1, 1, 10, 30);
+
+        snapshot.setOccupancyCertified(true);
+        snapshot.setCertifiedBy(originalOwner);
+        snapshot.setCertifiedAt(originalTime);
+        snapshot.setCertificationNote("Original verification");
+
+        ResponseStatusException error = assertThrows(
+                ResponseStatusException.class,
+                () -> service.certify(
+                        contractId,
+                        1,
+                        true,
+                        "Modified verification")
+        );
+
+        assertEquals(
+                HttpStatus.CONFLICT,
+                error.getStatusCode());
+
+        assertTrue(snapshot.getOccupancyCertified());
+        assertEquals(originalOwner, snapshot.getCertifiedBy());
+        assertEquals(originalTime, snapshot.getCertifiedAt());
+        assertEquals(
+                "Original verification",
+                snapshot.getCertificationNote());
+
+        verify(snapshots, never()).save(any());
+        verifyNoInteractions(occupancy);
+    }
+
+    @Test
+    void rejectsStaffCertificationWithoutSavingAudit() {
+        mockContract();
+        mockSnapshot();
+
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(
+                        UUID.randomUUID().toString(),
+                        null,
+                        List.of(
+                                new SimpleGrantedAuthority("ROLE_STAFF")
+                        )
+                )
+        );
+
+        when(occupancy.findByContract_IdOrderByOccupiedFromAsc(
+                contractId))
+                .thenReturn(List.of(primaryInterval(
+                        LocalDate.of(2026, 12, 1),
+                        LocalDate.of(2027, 1, 1))));
+
+        ResponseStatusException error = assertThrows(
+                ResponseStatusException.class,
+                () -> service.certify(
+                        contractId,
+                        1,
+                        true,
+                        "Verified occupancy records")
+        );
+
+        assertEquals(
+                HttpStatus.FORBIDDEN,
+                error.getStatusCode());
+
+        assertFalse(snapshot.getOccupancyCertified());
+        assertNull(snapshot.getCertifiedBy());
+        assertNull(snapshot.getCertifiedAt());
+        assertNull(snapshot.getCertificationNote());
+
         verify(snapshots, never()).save(any());
     }
 
