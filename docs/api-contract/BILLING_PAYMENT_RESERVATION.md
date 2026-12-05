@@ -1,0 +1,36 @@
+# SOA-13A Billing payment reservation
+
+Billing locks the invoice using the same pessimistic write lock as `ManualInvoicePaymentService`. It reads the current tenant, status and outstanding balance inside that transaction. The requested integer VND amount must equal the entire outstanding balance, including for a legacy PARTIALLY_PAID invoice. Billing V7 uniquely indexes the Payment transaction UUID and a generated active invoice key. Reservation records leave the invoice, ledger and due date unchanged.
+
+| State | Active | Transition |
+| --- | --- | --- |
+| RESERVED | Yes | Billing accepted the immutable request. Prepare can move it to CHECKOUT_STARTED. Release before prepare records NO_PROVIDER_ATTEMPT. Both operations take the invoice lock. |
+| CHECKOUT_STARTED | Yes | Billing may have authorized Provider I/O. Prepare can replay. Release requires matching trusted terminal inquiry evidence of zero funds and a durable evidence reference. |
+| RELEASED | No | Terminal. Replay returns the existing reservation. A new checkout uses a new transaction UUID and the current full outstanding balance. |
+| REJECTED | No | Terminal record of a business rejection for the original transaction and amount. Reserved amount is zero. A different payload conflicts. |
+| APPLIED | No | Verified checkout was applied to the invoice ledger in the same transaction. The reservation stores the event ID as its resolution evidence. |
+
+Release records resolution time and reason. For provider closure, a trusted reconciliation workflow must establish the terminal link state and zero funds for the same transaction before invoking the domain operation. Adapter status CANCELLED alone is insufficient. A timeout, missing response, missing order or elapsed time never releases an active reservation. Rejected and released records cannot be rearmed. An unmatched tenant is rejected without a decision record.
+
+## Internal API contract
+
+These routes describe the Payment-to-Billing contract. SOA-13A exposes no controller for them, and Billing SecurityConfig explicitly denies their path. User bearer tokens, role headers and caller-supplied service headers cannot authorize any operation. The shared Auth introspection key authorizes access to introspection. It does not give Billing a Payment workload principal or operation-specific grants.
+
+| Method and route | Future authenticated operation |
+| --- | --- |
+| PUT /internal/payment-reservations/{paymentTransactionId} | Reserve idempotently using invoiceId, tenantUserId, amount and currency. Return the immutable request and decision. |
+| GET /internal/payment-reservations/{paymentTransactionId} | Retrieve the reservation/decision by Payment transaction UUID. |
+| POST /internal/payment-reservations/{paymentTransactionId}/prepare | Check reservationId and authorize the provider create attempt idempotently. |
+| POST /internal/payment-reservations/{paymentTransactionId}/release | Check reservationId. Before prepare, release under the invoice lock. After prepare, resolve only against a trusted verified terminal zero-funds evidence record. |
+
+The response includes reservationId, invoiceId, paymentTransactionId, tenantUserId, requested amount, reserved amount, currency, status, createdAt, resolvedAt and resolutionReason. Initial business rejection is a durable REJECTED decision. Payload reuse for an existing transaction conflicts. Tenant mismatch is forbidden. A missing invoice/transaction is 404. A transport failure leaves the outcome unknown. Before exposure, authorize a cryptographically authenticated Payment service identity for reserve, lookup and prepare, and restrict release to the trusted reconciliation workflow. Service credentials and evidence retrieval are a rollout dependency.
+
+## Recovery and manual collection
+
+Payment V7 identifies rows created by the reservation workflow, stores the Billing reservation UUID and records a conditional provider-create claim. Payment commits its UUID, obtains or replays Billing reserve, saves the link, obtains Billing prepare, then claims the single provider create attempt in MySQL. No transaction spans network I/O. Retry the original idempotency key after a lost reserve or prepare ACK. The same Payment UUID recovers the Billing decision and resumes from persisted state. Legacy rows are returned without resuming provider creation.
+
+If a process dies after claiming create, or the provider response is lost, Payment keeps the transaction and Billing keeps the active reservation. Only reconcile the original provider order. A matching Billing release with verified zero-funds evidence lets a retry of the original key close the local transaction. Provider inquiry may recover link ID and status while checkout URL and QR remain unavailable.
+
+Manual apply replays an existing ledger entry first. A new report blocked by reservation, insufficient outstanding balance, or a non-payable invoice retains amount, method, reference, owner, invoice and reason in `manual_payment_reconciliation`. Reservation ID is included when known. A deferred reference cannot be applied using a fresh key on the same invoice. The owner can check the original request through the existing manual payment lookup and receives a conflict indicating reconciliation. No reduction, automatic refund, or workflow that settles the open case is performed here. The approved partial-payment agreement workflow belongs to SOA-10C/D. Manual apply remains OWNER-only.
+
+SOA-13B provides durable Payment evidence and inbox/outbox. SOA-13C.1 provides Billing ledger application and ACK. SOA-13C.2 owns authorized workload transport and Payment acknowledgement. Keep payOS disabled by default and the TENANT checkout gate closed through these dependencies. Controlled real E2E belongs to SOA-15.

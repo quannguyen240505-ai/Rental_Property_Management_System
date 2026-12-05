@@ -71,10 +71,23 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ERROR)
                         .permitAll()
+                        .requestMatchers("/internal/payment-reservations", "/internal/payment-reservations/**",
+                                "/internal/online-payment-applications", "/internal/online-payment-applications/**").denyAll()
                         .requestMatchers(HttpMethod.GET, "/actuator/health")
                         .permitAll()
-                        .requestMatchers("/api/**")
-                        .authenticated()
+                        .requestMatchers("/api/meter-readings", "/api/meter-readings/evidence/*")
+                        .hasAnyRole("OWNER", "STAFF")
+                        .requestMatchers(HttpMethod.POST, "/api/invoices/*/manual-payments", "/api/invoices", "/api/invoices/*/issue", "/api/invoices/*/cancel")
+                        .hasRole("OWNER")
+                        .requestMatchers(HttpMethod.GET, "/api/invoices/*/manual-payments/*").hasRole("OWNER")
+                        .requestMatchers(HttpMethod.POST, "/api/invoices/*/payment-extensions").hasRole("TENANT")
+                        .requestMatchers(HttpMethod.POST, "/api/invoices/*/payment-extensions/*/approve",
+                                "/api/invoices/*/payment-extensions/*/reject").hasRole("OWNER")
+                        .requestMatchers(HttpMethod.GET, "/api/invoices/*/payment-extensions").hasAnyRole("OWNER", "TENANT")
+                        .requestMatchers(HttpMethod.GET, "/api/invoices/me", "/api/debts/me").hasRole("TENANT")
+                        .requestMatchers(HttpMethod.GET, "/api/invoices/*", "/api/invoices/*/payment-history")
+                        .hasAnyRole("OWNER", "STAFF", "TENANT")
+                        .requestMatchers(HttpMethod.GET, "/api/invoices", "/api/debts").hasAnyRole("OWNER", "STAFF")
                         .anyRequest()
                         .denyAll())
                 .addFilterBefore(

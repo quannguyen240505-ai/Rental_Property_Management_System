@@ -28,6 +28,19 @@ public class InvoiceController {
         this.service = service;
     }
 
+    @GetMapping
+    public java.util.List<InvoiceResponse> list(
+            @org.springframework.web.bind.annotation.RequestParam(required = false) UUID contractId,
+            @org.springframework.web.bind.annotation.RequestParam(required = false) UUID roomId,
+            @org.springframework.web.bind.annotation.RequestParam String period, Authentication authentication) {
+        if ((contractId == null) == (roomId == null)) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "CONTRACT_OR_ROOM_REQUIRED");
+        }
+        return roomId != null ? service.listByRoom(roomId, period, authentication)
+                : service.list(contractId, period, authentication);
+    }
+
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public InvoiceResponse create(
@@ -44,6 +57,16 @@ public class InvoiceController {
 
         return service.findById(id, authentication);
     }
+    public record CancellationRequest(
+            @jakarta.validation.constraints.NotBlank
+            @jakarta.validation.constraints.Size(max = 500) String reason) {}
+
+    @PostMapping("/{id}/cancel")
+    public InvoiceResponse cancel(@PathVariable UUID id, @Valid @RequestBody CancellationRequest request,
+            Authentication authentication) {
+        return service.cancel(id, request.reason(), authentication);
+    }
+
     @PostMapping("/{id}/issue")
     public InvoiceResponse issue(
             @PathVariable("id") UUID id,

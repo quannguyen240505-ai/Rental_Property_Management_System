@@ -44,6 +44,12 @@ import static org.junit.jupiter.api.Assertions.*;
 @Timeout(value = 60, unit = TimeUnit.SECONDS)
 abstract class MySqlIntegrationTestSupport {
 
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    protected com.rental.billing.service.InvoiceContractVerifier contractVerifier;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    protected com.rental.billing.service.MeterPropertyVerifier meterPropertyVerifier;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    protected com.rental.billing.service.ManualPaymentOwnerScope manualOwnerScope;
     protected JdbcTemplate jdbc;
     @Autowired protected DataSource dataSource;
     @Autowired protected PlatformTransactionManager transactionManager;
@@ -61,8 +67,8 @@ abstract class MySqlIntegrationTestSupport {
         try (Connection connection = dataSource.getConnection()) {
             assertEquals("MySQL", connection.getMetaData().getDatabaseProductName());
         }
-        assertTrue(jdbc.queryForObject("SELECT DATABASE()", String.class)
-                .startsWith("rental_billing_it_"));
+        assertEquals(DatabaseGuard.schema(System.getenv("BILLING_IT_DB_URL")),
+                jdbc.queryForObject("SELECT DATABASE()", String.class));
 
         propertyId = UUID.randomUUID().toString();
         roomId = UUID.randomUUID().toString();
@@ -70,6 +76,20 @@ abstract class MySqlIntegrationTestSupport {
                 UUID.randomUUID().toString(), null,
                 List.of(new SimpleGrantedAuthority("ROLE_OWNER")));
         workers = Executors.newFixedThreadPool(2);
+    }
+
+    protected void seedHistoricalManualPayment(UUID invoiceId, long amount, String method, String reference) {
+        String id = invoiceId.toString();
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            jdbc.update("""
+                    INSERT INTO payment_applications
+                      (id,invoice_id,source_type,manual_reference,manual_method,amount,idempotency_key,applied_by)
+                    VALUES (?,?,'MANUAL',?,?,?,?,?)
+                    """, UUID.randomUUID().toString(), id, reference, method, amount,
+                    UUID.randomUUID().toString(), owner.getName());
+            jdbc.update("UPDATE invoices SET paid_amount=paid_amount+?, status='PARTIALLY_PAID' WHERE id=?",
+                    amount, id);
+        });
     }
 
     @AfterEach
@@ -80,13 +100,37 @@ abstract class MySqlIntegrationTestSupport {
                     "Worker transaction did not terminate; cleanup stopped");
         }
         if (propertyId != null) {
+            jdbc.update("""
+                    DELETE k FROM manual_payment_request_keys k
+                    JOIN invoices i ON i.id = k.invoice_id WHERE i.property_id = ?
+                    """, propertyId);
             // Delete only this test's UUID fixture, never truncate the database.
+            jdbc.update("""
+                    DELETE r FROM manual_payment_reconciliation r
+                    JOIN invoices i ON i.id = r.invoice_id WHERE i.property_id = ?
+                    """, propertyId);
+            jdbc.update("""
+                    DELETE r FROM invoice_payment_reservations r
+                    JOIN invoices i ON i.id = r.invoice_id WHERE i.property_id = ?
+                    """, propertyId);
+            jdbc.update("""
+                    DELETE e FROM invoice_payment_extensions e
+                    JOIN invoices i ON i.id = e.invoice_id WHERE i.property_id = ?
+                    """, propertyId);
             jdbc.update("""
                     DELETE l FROM invoice_lines l
                     JOIN invoices i ON i.id = l.invoice_id
                     WHERE i.property_id = ?
                     """, propertyId);
-            jdbc.update("DELETE FROM invoices WHERE property_id = ?", propertyId);
+            jdbc.update("DELETE FROM payment_applications WHERE invoice_id IN (SELECT id FROM invoices WHERE property_id=?)", propertyId);
+            // Remove replacement leaves first to satisfy the invoice self-reference.
+            while (jdbc.update("""
+                    DELETE i FROM invoices i
+                    LEFT JOIN invoices child ON child.replaces_invoice_id = i.id
+                    WHERE i.property_id = ? AND child.id IS NULL
+                    """, propertyId) > 0) {
+                // Each pass can expose another cancelled predecessor.
+            }
             jdbc.update("DELETE FROM utility_readings WHERE property_id = ?", propertyId);
             jdbc.update("DELETE FROM utility_meter_write_locks WHERE room_id = ?", roomId);
         }
@@ -121,12 +165,17 @@ abstract class MySqlIntegrationTestSupport {
         public void initialize(ConfigurableApplicationContext context) {
             String url = context.getEnvironment()
                     .getRequiredProperty("spring.datasource.url");
-            if (!url.matches("^jdbc:mysql://(localhost|127\\.0\\.0\\.1)"
-                    + "(:[0-9]+)?/rental_billing_it_[a-z0-9_]+(\\?.*)?$")) {
+            schema(url);
+        }
+
+        static String schema(String url) {
+            if (url == null || !url.matches("^jdbc:mysql://(localhost|127\\.0\\.0\\.1)"
+                    + "(:[0-9]+)?/(rental_billing_it_[a-z0-9_]+|soa_qa_[a-f0-9]+_billing_it)(\\?.*)?$")) {
                 throw new IllegalStateException(
-                        "Integration tests require a LOCAL database named rental_billing_it_..."
+                        "Integration tests require a LOCAL Billing integration schema"
                         + " supplied through BILLING_IT_DB_URL");
             }
+            return java.net.URI.create(url.substring("jdbc:".length())).getPath().substring(1);
         }
     }
 }
