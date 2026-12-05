@@ -98,7 +98,7 @@ class OnlinePaymentServiceTest {
     }
 
     @Test void retriesPriorTransactionAndRejectsMismatchedPayloadWithoutCallingProvider() {
-        var row = new Transaction(UUID.randomUUID(), invoice, 100, "VND", "TEST", "PENDING", null, false);
+        var row = new Transaction(UUID.randomUUID(), invoice, 100, "VND", "TEST", "PENDING", null, null, false);
         when(payments.findByKey(tenant, key.toString())).thenReturn(Optional.of(row));
         when(payments.reservationProgress(row.id())).thenReturn(new ReservationProgress(false, null, false));
         assertEquals(row, service.start(invoice, 100, key, tenantActor));
@@ -116,9 +116,9 @@ class OnlinePaymentServiceTest {
                 URI.create("https://example.invalid/checkout"), "ref"));
         UUID reservationId = UUID.randomUUID();
         when(payments.findById(eq(tenant), any())).thenAnswer(call ->
-                Optional.of(new Transaction(call.getArgument(1), invoice, 100, "VND", "TEST", "PENDING", null, false)))
+                Optional.of(new Transaction(call.getArgument(1), invoice, 100, "VND", "TEST", "PENDING", null, null, false)))
                 .thenAnswer(call -> Optional.of(new Transaction(call.getArgument(1), invoice, 100, "VND", "TEST",
-                        "PENDING", "https://example.invalid/checkout", false)));
+                        "PENDING", "https://example.invalid/checkout", null, false)));
         when(payments.reservationProgress(any())).thenReturn(new ReservationProgress(true, null, false),
                 new ReservationProgress(true, reservationId, false));
         when(payments.claimProviderCreate(any(), eq(reservationId))).thenReturn(true);

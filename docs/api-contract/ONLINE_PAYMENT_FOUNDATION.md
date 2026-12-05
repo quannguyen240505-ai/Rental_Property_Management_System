@@ -20,7 +20,7 @@ Reuse the existing transaction route family. Gateway already forwards /api/payme
 
 | Method and path | Contract |
 |---|---|
-| POST /api/payments/transactions | TENANT only. UUID Idempotency-Key and body containing invoiceId and integer VND amount. Returns 202 with id, invoiceId, amount, currency, provider, status, checkoutUrl and billingApplied. |
+| POST /api/payments/transactions | TENANT only. UUID Idempotency-Key and body containing invoiceId and integer VND amount. Returns 202 with id, invoiceId, amount, currency, provider, status, checkoutUrl, nullable qrPayload and billingApplied. |
 | GET /api/payments/transactions/{id} | TENANT reads a managed transaction belonging to their principal. Unknown, legacy and foreign ids return 404. Replies use Cache-Control no-store. |
 | POST /api/payments/provider/payos/webhook | Disabled by default. HMAC-authenticated callback returns 204 after inbox commit. Browser redirects are informational. |
 | GET /api/payments/me | Deferred until transaction history and pagination policy are agreed. |
@@ -37,6 +37,6 @@ SOA-13B implements [signed webhook, durable inbox/outbox and inquiry](PAYOS_WEBH
 
 ## Frontend and release decisions
 
-The Angular Billing service has typed create/status calls for the proposed contract. Existing TENANT invoices, history, debt and OWNER manual payment renderings are unchanged. A later UI can show redirect when a verified adapter provides checkoutUrl and show separate provider and Billing application states. Browser return or query parameters never mark an invoice PAID.
+Both checkout responses may include qrPayload from the validated payOS checkout mapping for the authenticated TENANT. Payment requires a PENDING transaction, a matching active Billing checkout reservation and no open reconciliation case. When evidence is missing or the reservation cannot be confirmed, qrPayload is null. Angular currently uses the HTTPS checkout link while a local QR renderer is unavailable. Browser return or query parameters never mark an invoice PAID.
 
 Quân approved payOS and the FR-20 change from a sandbox requirement to Mock Adapter for automated tests, Mock Adapter with real MySQL for integration, and controlled low-value real E2E in SOA-15. SOA-12B adds Payment V6, signed payOS checkout and inquiry, and callback verification. The Payment UUID remains the internal identifier. A persistent numeric order code and create claim prevent duplicate POSTs. Link ID, checkout URL and QR payload are retained separately. The provider result is evidence for later reconciliation. SOA-13 owns the public webhook, deduplication and Billing application. SOA-13A owns Billing reservation and serialization with manual collection. See [payOS configuration and release gates](PAYOS_CONFIGURATION.md).

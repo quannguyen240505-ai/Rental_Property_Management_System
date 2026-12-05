@@ -13,6 +13,7 @@ import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.web.server.ResponseStatusException;
+import com.rental.payment.controller.OnlinePaymentController;
 import com.rental.payment.integration.BillingInvoiceClient;
 import com.rental.payment.integration.PaymentProvider;
 import com.rental.payment.integration.BillingReservationClient;
@@ -84,7 +85,7 @@ class OnlinePaymentMySqlIT {
         var billing = mock(BillingInvoiceClient.class);
         when(billing.find(any(), eq(actor))).thenAnswer(call -> new BillingInvoiceClient.Invoice(
                 call.getArgument(0), tenant, property, "ISSUED", 100L));
-        var fake = new FakeProvider();
+        var fake = new FakeProvider(db);
         var factory = new StaticListableBeanFactory(Map.of("synthetic", fake));
         var repository = new OnlinePaymentRepository(db);
         var bills = new FakeBillingReservations();
@@ -132,6 +133,7 @@ class OnlinePaymentMySqlIT {
         assertEquals(BillingReservationClient.Status.CHECKOUT_STARTED, bills.rows.get(pending.id()).status());
         assertEquals("PENDING", pending.status());
         assertNull(pending.checkoutUrl());
+        assertNull(pending.qrPayload());
         assertFalse(pending.billingApplied());
         assertEquals(pending, service.start(uncertain, 100, retryKey, actor));
         assertEquals(3, fake.calls.get());
@@ -151,7 +153,31 @@ class OnlinePaymentMySqlIT {
         assertEquals(3, fake.calls.get());
         assertFalse(repository.hasUnresolved(uncertain));
         fake.timeout = false;
-        assertNotEquals(pending.id(), restarted.start(uncertain, 100, UUID.randomUUID(), actor).id());
+        var controller = new OnlinePaymentController(restarted);
+        var reopened = controller.start(UUID.randomUUID(), new OnlinePaymentController.Create(uncertain, 100L), actor).getBody();
+        assertNotEquals(pending.id(), reopened.id());
+        assertEquals(FakeProvider.QR, reopened.qrPayload());
+        assertEquals(FakeProvider.QR, controller.find(reopened.id(), actor).getBody().qrPayload());
+        assertEquals(404, assertThrows(ResponseStatusException.class, () -> controller.find(reopened.id(),
+                OnlinePaymentServiceTest.actor(UUID.randomUUID(), "TENANT"))).getStatusCode().value());
+
+        var withoutTransport = new OnlinePaymentService(billing, repository, factory.getBeanProvider(PaymentProvider.class),
+                Optional.empty());
+        assertNull(withoutTransport.find(reopened.id(), actor).qrPayload());
+
+        var active = bills.rows.get(reopened.id());
+        bills.rows.put(reopened.id(), new BillingReservationClient.Reservation(active.reservationId(), active.request(),
+                BillingReservationClient.Status.RELEASED, null));
+        assertNull(controller.find(reopened.id(), actor).getBody().qrPayload());
+        bills.rows.put(reopened.id(), active);
+        db.update("""
+                INSERT INTO payment_reconciliation_cases(id,payment_transaction_id,reason,observation_key)
+                VALUES (?,?,'UNDERPAID','fixture')
+                """, UUID.randomUUID().toString(), reopened.id().toString());
+        assertNull(controller.find(reopened.id(), actor).getBody().qrPayload());
+        db.update("DELETE FROM payment_reconciliation_cases WHERE payment_transaction_id=?", reopened.id().toString());
+        db.update("UPDATE payment_transactions SET status='SUCCESS' WHERE id=?", reopened.id().toString());
+        assertNull(controller.find(reopened.id(), actor).getBody().qrPayload());
     }
 
     private String tryStart(OnlinePaymentService service, UUID invoice, org.springframework.security.core.Authentication actor) {
@@ -210,12 +236,22 @@ class OnlinePaymentMySqlIT {
         private final AtomicInteger calls = new AtomicInteger();
         private volatile boolean timeout;
 
-        @Override public String name() { return "TEST"; }
+        static final String QR = "synthetic-verified-provider-payload";
+        private final JdbcTemplate db;
+
+        FakeProvider(JdbcTemplate db) { this.db = db; }
+
+        @Override public String name() { return "PAYOS"; }
 
         @Override public Checkout createCheckout(CheckoutRequest request) {
             calls.incrementAndGet();
             if (timeout) throw new Unavailable();
-            return new Checkout(URI.create("https://example.invalid/checkout"), request.transactionId().toString());
+            String linkId = request.transactionId().toString();
+            db.update("""
+                    INSERT INTO payos_checkout_mapping(transaction_id, create_attempted, payment_link_id, checkout_url, qr_payload)
+                    VALUES (?, TRUE, ?, 'https://example.invalid/checkout', ?)
+                    """, request.transactionId().toString(), linkId, QR);
+            return new Checkout(URI.create("https://example.invalid/checkout"), linkId);
         }
 
         @Override public VerifiedResult verifyCallback(Map<String, List<String>> headers, byte[] body) {

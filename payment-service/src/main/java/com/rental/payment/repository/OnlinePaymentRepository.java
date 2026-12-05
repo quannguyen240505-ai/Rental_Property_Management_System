@@ -14,7 +14,12 @@ public class OnlinePaymentRepository {
     }
 
     public record Transaction(UUID id, UUID invoiceId, long amount, String currency,
-                              String provider, String status, String checkoutUrl, boolean billingApplied) {}
+                              String provider, String status, String checkoutUrl, String qrPayload, boolean billingApplied) {
+        public Transaction withoutQr() {
+            return qrPayload == null ? this :
+                    new Transaction(id, invoiceId, amount, currency, provider, status, checkoutUrl, null, billingApplied);
+        }
+    }
 
     public Optional<Transaction> findByKey(UUID tenant, String key) {
         return find("idempotency_key", tenant, key);
@@ -26,13 +31,25 @@ public class OnlinePaymentRepository {
 
     private Optional<Transaction> find(String column, UUID tenant, String value) {
         return jdbc.query("""
-                SELECT id, invoice_id, amount, currency, provider_name, status, checkout_url, billing_applied_at
-                FROM payment_transactions WHERE tenant_user_id = ? AND %s = ? AND foundation_managed
+                SELECT p.id, p.invoice_id, p.amount, p.currency, p.provider_name, p.status, p.checkout_url,
+                       p.billing_applied_at,
+                       CASE WHEN p.status = 'PENDING' AND p.billing_applied_at IS NULL AND p.provider_name = 'PAYOS'
+                            AND p.reservation_managed AND p.provider_create_claimed AND p.billing_reservation_id IS NOT NULL
+                            AND m.create_attempted AND m.payment_link_id IS NOT NULL AND m.checkout_url IS NOT NULL
+                            AND NULLIF(TRIM(m.qr_payload), '') IS NOT NULL AND CHAR_LENGTH(m.qr_payload) <= 4096
+                            AND NOT EXISTS (
+                                SELECT 1 FROM payment_reconciliation_cases c
+                                WHERE c.payment_transaction_id = p.id AND c.status = 'OPEN'
+                            )
+                       THEN m.qr_payload END AS qr_payload
+                FROM payment_transactions p LEFT JOIN payos_checkout_mapping m ON m.transaction_id = p.id
+                WHERE p.tenant_user_id = ? AND p.%s = ? AND p.foundation_managed
                 """.formatted(column),
                 (row, index) -> new Transaction(UUID.fromString(row.getString("id")),
                         UUID.fromString(row.getString("invoice_id")), row.getLong("amount"),
                         row.getString("currency"), row.getString("provider_name"),
-                        row.getString("status"), row.getString("checkout_url"), row.getTimestamp("billing_applied_at") != null), tenant.toString(), value)
+                        row.getString("status"), row.getString("checkout_url"), row.getString("qr_payload"),
+                        row.getTimestamp("billing_applied_at") != null), tenant.toString(), value)
                 .stream().findFirst();
     }
 
