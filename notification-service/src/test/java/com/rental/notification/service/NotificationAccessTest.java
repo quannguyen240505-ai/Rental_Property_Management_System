@@ -1,0 +1,92 @@
+package com.rental.notification.service;
+
+import com.rental.notification.entity.Notification;
+import com.rental.notification.messaging.NotificationEvent;
+import com.rental.notification.repository.NotificationRepository;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+import static org.mockito.ArgumentMatchers.any;
+
+class NotificationAccessTest {
+    @Test
+    void retrievesOnlyNotificationsOfCurrentUser() {
+        var repo = mock(NotificationRepository.class);
+        var service = new NotificationService(repo);
+        var userId = UUID.randomUUID();
+        var n = new Notification(userId, "Title", "Message", "BILLING");
+        when(repo.findAllByRecipientUserIdOrderByCreatedAtDesc(userId)).thenReturn(List.of(n));
+        var result = service.myNotifications(userId);
+        assertEquals(1, result.size());
+        assertEquals("Title", result.getFirst().title());
+        assertFalse(result.getFirst().read());
+        verify(repo).findAllByRecipientUserIdOrderByCreatedAtDesc(userId);
+        verifyNoMoreInteractions(repo);
+    }
+
+    @Test
+    void otherUsersNotificationReturnsNotFound() {
+        var repo = mock(NotificationRepository.class);
+        var service = new NotificationService(repo);
+        var userId = UUID.randomUUID();
+        var notificationId = UUID.randomUUID();
+        when(repo.findByIdAndRecipientUserId(notificationId, userId)).thenReturn(Optional.empty());
+        var error = assertThrows(ResponseStatusException.class,
+                () -> service.markRead(userId, notificationId));
+        assertEquals(404, error.getStatusCode().value());
+        verify(repo).findByIdAndRecipientUserId(notificationId, userId);
+        verifyNoMoreInteractions(repo);
+    }
+
+    @Test
+    void markingReadTwicePreservesOriginalReadTime() {
+        var repo = mock(NotificationRepository.class);
+        var service = new NotificationService(repo);
+        var userId = UUID.randomUUID();
+        var notificationId = UUID.randomUUID();
+        var n = new Notification(userId, "Title", "Message", "BILLING");
+        when(repo.findByIdAndRecipientUserId(notificationId, userId)).thenReturn(Optional.of(n));
+        var first = service.markRead(userId, notificationId);
+        var second = service.markRead(userId, notificationId);
+        assertTrue(first.read());
+        assertNotNull(first.readAt());
+        assertEquals(first.readAt(), second.readAt());
+    }
+
+    @Test
+    void extensionEventPersistsRecipientAndBillingCategory() {
+        var repo = mock(NotificationRepository.class);
+        var service = new NotificationService(repo);
+        for (String type : List.of("INVOICE_EXTENSION_REQUESTED", "INVOICE_EXTENSION_RESOLVED")) {
+            var e = new NotificationEvent(1, UUID.randomUUID(), type, Instant.now(),
+                    UUID.randomUUID(), UUID.randomUUID(),
+                    new NotificationEvent.Payload("Title", "Message"));
+            service.deliverEvent(e);
+            var captor = ArgumentCaptor.forClass(Notification.class);
+            verify(repo).saveAndFlush(captor.capture());
+            assertEquals(e.eventId(), captor.getValue().getSourceEventId());
+            assertEquals(e.recipientUserId(), captor.getValue().getRecipientUserId());
+            assertEquals("BILLING", captor.getValue().getCategory());
+            clearInvocations(repo);
+        }
+    }
+
+    @Test
+    void extensionRedeliveryDoesNotCreateAnotherNotification() {
+        var repo = mock(NotificationRepository.class);
+        var service = new NotificationService(repo);
+        var e = new NotificationEvent(1, UUID.randomUUID(), "INVOICE_EXTENSION_RESOLVED", Instant.now(),
+                UUID.randomUUID(), UUID.randomUUID(), new NotificationEvent.Payload("Title", "Message"));
+        when(repo.existsBySourceEventId(e.eventId())).thenReturn(true);
+        service.deliverEvent(e);
+        verify(repo, never()).saveAndFlush(any(Notification.class));
+    }
+}

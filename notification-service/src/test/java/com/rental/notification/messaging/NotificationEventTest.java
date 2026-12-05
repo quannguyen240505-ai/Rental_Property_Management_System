@@ -3,6 +3,7 @@ package com.rental.notification.messaging;
 import static org.junit.jupiter.api.Assertions.*;
 import java.time.Instant;
 import java.util.UUID;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class NotificationEventTest {
@@ -20,6 +21,33 @@ class NotificationEventTest {
         assertEquals("PROPERTY", valid("VIEWING_ASSIGNED").category());
         assertEquals("PAYMENT", valid("PAYMENT_SUCCEEDED").category());
         assertEquals("SYSTEM", valid("SYSTEM_NOTICE").category());
+    }
+
+    @Test
+    void acceptsExtensionRequestAndResolutionAsBillingEvents() {
+        for (String type : Set.of("INVOICE_EXTENSION_REQUESTED", "INVOICE_EXTENSION_RESOLVED")) {
+            var event = valid(type);
+            assertDoesNotThrow(event::validate);
+            assertEquals("BILLING", event.category());
+        }
+    }
+
+    @Test
+    void requiresEntityIdForExtensionEvents() {
+        for (String type : Set.of("INVOICE_EXTENSION_REQUESTED", "INVOICE_EXTENSION_RESOLVED")) {
+            var event = valid(type);
+            var invalid = new NotificationEvent(1, event.eventId(), type, event.occurredAt(),
+                    event.recipientUserId(), null, event.payload());
+            assertThrows(IllegalArgumentException.class, invalid::validate);
+        }
+    }
+
+    @Test
+    void rejectsNullTypeAsInvalidEvent() {
+        var event = valid("SYSTEM_NOTICE");
+        var invalid = new NotificationEvent(1, event.eventId(), null, event.occurredAt(),
+                event.recipientUserId(), event.entityId(), event.payload());
+        assertThrows(IllegalArgumentException.class, invalid::validate);
     }
 
     @Test
