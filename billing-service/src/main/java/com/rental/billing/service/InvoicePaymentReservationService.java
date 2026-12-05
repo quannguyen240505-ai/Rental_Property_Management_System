@@ -16,7 +16,7 @@ import org.springframework.web.server.ResponseStatusException;
 /** Domain entry points for a trusted Payment workload. The HTTP routes are locked in SOA-13A. */
 @Service
 public class InvoicePaymentReservationService {
-    public enum Status { RESERVED, CHECKOUT_STARTED, RELEASED, REJECTED }
+    public enum Status { RESERVED, CHECKOUT_STARTED, RELEASED, REJECTED, APPLIED }
 
     public record Request(UUID invoiceId, UUID paymentTransactionId, UUID tenantUserId, long amount, String currency) {}
 
@@ -119,6 +119,16 @@ public class InvoicePaymentReservationService {
     static Optional<String> activeReservation(JdbcTemplate jdbc, String invoiceId) {
         return jdbc.query("SELECT id FROM invoice_payment_reservations WHERE active_invoice_id = ?",
                 (row, index) -> row.getString(1), invoiceId).stream().findFirst();
+    }
+
+    // The online ledger holds the invoice lock and commits this transition with the ledger application.
+    void completeUnderInvoiceLock(UUID transactionId, UUID reservationId, UUID eventId) {
+        int updated = jdbc.update("""
+                UPDATE invoice_payment_reservations SET status = 'APPLIED', resolved_at = CURRENT_TIMESTAMP(6),
+                    resolution_reason = 'ONLINE_LEDGER_APPLIED', resolution_evidence_reference = ?
+                WHERE id = ? AND payment_transaction_id = ? AND status = 'CHECKOUT_STARTED'
+                """, eventId.toString(), reservationId.toString(), transactionId.toString());
+        if (updated != 1) throw new IllegalStateException("Reservation changed during online ledger application");
     }
 
     private String rejectionReason(Invoice invoice, long amount) {

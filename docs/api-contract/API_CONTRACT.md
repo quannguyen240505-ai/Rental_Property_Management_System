@@ -321,7 +321,7 @@ Chi tiết hợp đồng gia hạn, quyền và lỗi API được ghi trong [In
 
 [Online payment foundation](ONLINE_PAYMENT_FOUNDATION.md) and [payOS configuration](PAYOS_CONFIGURATION.md) describe the SOA-12B adapter, access scope and FR-20 decision. TENANT pays the full outstanding VND amount. Manual partial payment requires OWNER approval. STAFF cannot authorize it.
 
-SOA-13A adds [Billing payment reservation](BILLING_PAYMENT_RESERVATION.md), including the internal reserve, lookup, prepare and release contract. Its routes remain locked pending Payment workload authentication. New TENANT checkout with payOS still returns 503. Return and cancel URLs are informational. SOA-13B implements webhook verification, durable deduplication, inquiry and a Payment outbox. Billing apply and authenticated delivery belong to SOA-13C. Adapter evidence and provider QR metadata are internal. See [payOS webhook and reconciliation](PAYOS_WEBHOOK_RECONCILIATION.md).
+SOA-13A adds [Billing payment reservation](BILLING_PAYMENT_RESERVATION.md), including the internal reserve, lookup, prepare and release contract. Its routes remain locked pending Payment workload authentication. New TENANT checkout with payOS still returns 503. Return and cancel URLs are informational. SOA-13B implements webhook verification, durable deduplication, inquiry and a Payment outbox. SOA-13C.1 adds Billing ledger apply and durable ACK in the domain. Authenticated delivery belongs to SOA-13C.2. Adapter evidence and provider QR metadata are internal. See [payOS webhook and reconciliation](PAYOS_WEBHOOK_RECONCILIATION.md).
 
 If an active reservation blocks OWNER manual payment, Billing retains the reported collection and returns 409 with `MANUAL_PAYMENT_RECONCILIATION_REQUIRED`. The same reason is available through the existing manual payment lookup with the original key. The deferred report is outside the invoice ledger.
 
@@ -344,6 +344,17 @@ Content-Type: application/json
 
 {"invoiceId":"<uuid>","amount":2200000}
 ```
+
+### Billing online ledger ACK
+
+SOA-13C.1 consumes the verified `PaymentSucceeded` v1 evidence under the same invoice lock as reservation and manual payment. The Payment workload must establish authenticity before invoking this domain operation. The proposed `POST /internal/online-payment-applications` and `GET /internal/online-payment-applications/{eventId}` are explicitly denied and have no production controller.
+
+The verified event includes eventId, eventType, schemaVersion, paymentTransactionId, invoiceId, propertyId, reservationId, amount, currency, provider, orderCode, paymentLinkId, optional providerReference and verifiedAt. Billing requires PAYOS, VND, a matching CHECKOUT_STARTED reservation, the correct active invoice and entire outstanding amount. Billing obtains tenant identity from the reservation and invoice. It commits the payment application, invoice PAID, reservation APPLIED and pending extension CLOSED_PAID in one transaction.
+
+The ACK includes eventId, paymentTransactionId, applicationId, invoiceId, reservationId, appliedAmount, currency and appliedAt. appliedAt follows Billing ledger timestamp semantics. A retry of identical evidence returns the original application ID and timestamp. A new eventId for identical transaction evidence gets an ACK tied to that delivery and the same application. Both identity bindings are durable. Lookup returns an ACK only for a matching committed application. Business conflict returns a durable reconciliation result and no ACK. A transport implementation should map that result to HTTP 409. A lost ACK can be recovered by replay or lookup.
+
+Billing preserves the original and effective due dates, invoice lines and payment history. Conflicting or unappliable receipts remain OPEN for reconciliation. Workload authorization, dispatcher wiring and Payment's billingApplied update remain SOA-13C.2.
+
 
 ## 8. Notification — Quân (`notification-service`)
 

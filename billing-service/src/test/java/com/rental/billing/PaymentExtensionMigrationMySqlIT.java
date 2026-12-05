@@ -14,7 +14,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 class PaymentExtensionMigrationMySqlIT {
     @Test
-    void upgradesV4ThroughV7AndPreservesInvoiceHistory() {
+    void upgradesV4ThroughV8AndPreservesInvoiceHistory() {
         String url = System.getenv("BILLING_IT_MIGRATION_DB_URL");
         assumeTrue(url != null, "Requires a separate empty local MySQL migration schema");
         String schema = MySqlIntegrationTestSupport.DatabaseGuard.schema(url);
@@ -107,9 +107,28 @@ class PaymentExtensionMigrationMySqlIT {
                     0, created_by, id FROM invoices WHERE status = 'CANCELLED'
                 """, uuid());
         var v6Invoices = jdbc.queryForList("SELECT * FROM invoices ORDER BY id");
-        var migration = Flyway.configure().dataSource(dataSource).load();
+        var migration = Flyway.configure().dataSource(dataSource).target("7").load();
         assertEquals(1, migration.migrate().migrationsExecuted);
         assertEquals("7", migration.info().current().getVersion().getVersion());
+        var reservedInvoice = jdbc.queryForMap("SELECT id, tenant_user_id, created_by FROM invoices WHERE status='PARTIALLY_PAID'");
+        String reservation = uuid();
+        jdbc.update("""
+                INSERT INTO invoice_payment_reservations
+                    (id,invoice_id,payment_transaction_id,tenant_user_id,requested_amount,currency,status)
+                VALUES (?,?,?,?,60,'VND','CHECKOUT_STARTED')
+                """, reservation, reservedInvoice.get("id"), uuid(), reservedInvoice.get("tenant_user_id"));
+        jdbc.update("""
+                INSERT INTO manual_payment_reconciliation
+                    (idempotency_key,invoice_id,reported_by,amount,payment_method,payment_reference,reservation_id,reason)
+                VALUES (?,?,?,20,'CASH','historical-evidence',?,'ONLINE_RESERVATION_ACTIVE')
+                """, uuid(), reservedInvoice.get("id"), reservedInvoice.get("created_by"), reservation);
+        var oldReservations = jdbc.queryForList("SELECT * FROM invoice_payment_reservations ORDER BY id");
+        var oldCases = jdbc.queryForList("SELECT * FROM manual_payment_reconciliation ORDER BY idempotency_key");
+        var finalMigration = Flyway.configure().dataSource(dataSource).load();
+        assertEquals(1, finalMigration.migrate().migrationsExecuted);
+        assertEquals("8", finalMigration.info().current().getVersion().getVersion());
+        assertEquals(oldReservations, jdbc.queryForList("SELECT * FROM invoice_payment_reservations ORDER BY id"));
+        assertEquals(oldCases, jdbc.queryForList("SELECT * FROM manual_payment_reconciliation ORDER BY idempotency_key"));
         assertEquals(v6Invoices, jdbc.queryForList("SELECT * FROM invoices ORDER BY id"));
         assertEquals(v5Extensions, jdbc.queryForList("SELECT * FROM invoice_payment_extensions ORDER BY id"));
         assertEquals(beforeLines, jdbc.queryForList("SELECT * FROM invoice_lines ORDER BY id"));

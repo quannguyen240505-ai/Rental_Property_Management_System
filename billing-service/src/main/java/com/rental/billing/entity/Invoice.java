@@ -154,7 +154,7 @@ public class Invoice {
         return status;
     }
 
-    public void applyManualPayment(long amount) {
+    public void applyPayment(long amount) {
         if (status != InvoiceStatus.ISSUED && status != InvoiceStatus.PARTIALLY_PAID && status != InvoiceStatus.OVERDUE)
             throw new IllegalStateException("INVOICE_NOT_PAYABLE");
         if (amount <= 0 || paidAmount < 0 || paidAmount > totalAmount || amount > totalAmount - paidAmount)

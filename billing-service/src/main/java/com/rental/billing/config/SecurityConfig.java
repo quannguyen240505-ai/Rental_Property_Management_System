@@ -71,7 +71,8 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ERROR)
                         .permitAll()
-                        .requestMatchers("/internal/payment-reservations", "/internal/payment-reservations/**").denyAll()
+                        .requestMatchers("/internal/payment-reservations", "/internal/payment-reservations/**",
+                                "/internal/online-payment-applications", "/internal/online-payment-applications/**").denyAll()
                         .requestMatchers(HttpMethod.GET, "/actuator/health")
                         .permitAll()
                         .requestMatchers("/api/meter-readings", "/api/meter-readings/evidence/*")

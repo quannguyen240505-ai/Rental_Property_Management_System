@@ -8,6 +8,7 @@ Billing locks the invoice using the same pessimistic write lock as `ManualInvoic
 | CHECKOUT_STARTED | Yes | Billing may have authorized Provider I/O. Prepare can replay. Release requires matching trusted terminal inquiry evidence of zero funds and a durable evidence reference. |
 | RELEASED | No | Terminal. Replay returns the existing reservation. A new checkout uses a new transaction UUID and the current full outstanding balance. |
 | REJECTED | No | Terminal record of a business rejection for the original transaction and amount. Reserved amount is zero. A different payload conflicts. |
+| APPLIED | No | Verified checkout was applied to the invoice ledger in the same transaction. The reservation stores the event ID as its resolution evidence. |
 
 Release records resolution time and reason. For provider closure, a trusted reconciliation workflow must establish the terminal link state and zero funds for the same transaction before invoking the domain operation. Adapter status CANCELLED alone is insufficient. A timeout, missing response, missing order or elapsed time never releases an active reservation. Rejected and released records cannot be rearmed. An unmatched tenant is rejected without a decision record.
 
@@ -32,4 +33,4 @@ If a process dies after claiming create, or the provider response is lost, Payme
 
 Manual apply replays an existing ledger entry first. A new report blocked by reservation, insufficient outstanding balance, or a non-payable invoice retains amount, method, reference, owner, invoice and reason in `manual_payment_reconciliation`. Reservation ID is included when known. A deferred reference cannot be applied using a fresh key on the same invoice. The owner can check the original request through the existing manual payment lookup and receives a conflict indicating reconciliation. No reduction, automatic refund, or workflow that settles the open case is performed here. The approved partial-payment agreement workflow belongs to SOA-10C/D. Manual apply remains OWNER-only.
 
-SOA-13B/C must implement public webhook, durable evidence and inbox/outbox, online ledger application, excess funds reconciliation, and the authorized workload transport. Keep payOS disabled by default and the TENANT checkout gate closed through these dependencies. Controlled real E2E belongs to SOA-15.
+SOA-13B provides durable Payment evidence and inbox/outbox. SOA-13C.1 provides Billing ledger application and ACK. SOA-13C.2 owns authorized workload transport and Payment acknowledgement. Keep payOS disabled by default and the TENANT checkout gate closed through these dependencies. Controlled real E2E belongs to SOA-15.

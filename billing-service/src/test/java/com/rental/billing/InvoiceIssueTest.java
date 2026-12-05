@@ -82,10 +82,10 @@ class InvoiceIssueTest {
         issued.issue(issueDate);
         assertEquals(InvoiceStatus.ISSUED, issued.statusOn(dueDate));
         assertEquals(InvoiceStatus.OVERDUE, issued.statusOn(after));
-        issued.applyManualPayment(40L);
+        issued.applyPayment(40L);
         assertEquals(InvoiceStatus.PARTIALLY_PAID, issued.statusOn(dueDate));
         assertEquals(InvoiceStatus.OVERDUE, issued.statusOn(after));
-        issued.applyManualPayment(60L);
+        issued.applyPayment(60L);
         assertEquals(InvoiceStatus.PAID, issued.statusOn(after));
 
         Invoice zeroBalance = draft(0L);

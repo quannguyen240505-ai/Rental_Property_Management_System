@@ -330,6 +330,20 @@ class BillingAuthSecurityTest {
                         .header("X-Service-Identity", "payment-service")).andExpect(status().isUnauthorized());
     }
 
+    @Test
+    void onlineLedgerApplyAndAckRemainLockedForUsersAndClaimedServiceHeaders() throws Exception {
+        String path = "/internal/online-payment-applications";
+        for (String role : List.of("TENANT", "OWNER", "STAFF")) {
+            activeUser(role);
+            mvc.perform(post(path).header("Authorization", "Bearer fixture-user-token")
+                            .header("X-Service-Identity", "payment-service")).andExpect(status().isForbidden());
+            mvc.perform(get(path + "/" + USER_ID).header("Authorization", "Bearer fixture-user-token"))
+                    .andExpect(status().isForbidden());
+        }
+        mvc.perform(post(path).header("X-Service-Key", KEY)
+                        .header("X-Service-Identity", "payment-service")).andExpect(status().isUnauthorized());
+    }
+
     private void activeUser(String role) {
         authBody = """
                 {

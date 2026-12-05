@@ -39,7 +39,7 @@ class ManualInvoicePaymentServiceTest {
         verify(invoices,times(2)).findByIdForUpdate(id.toString());verify(invoices,times(2)).flush();
     }
     @Test void sameRetryReturnsCurrentInvoiceWithoutAddingMoneyAgain(){
-        invoice.applyManualPayment(1000000);
+        invoice.applyPayment(1000000);
         when(jdbc.queryForList(anyString(),eq(key.toString()))).thenReturn(List.of(Map.of(
                 "invoice_id",id.toString(),"amount",1000000L,"manual_method","CASH","manual_reference","cash-receipt-1","applied_by",owner.toString())));
         assertEquals(1000000L,service.apply(id,request(1000000),auth("OWNER")).paidAmount());
@@ -68,7 +68,7 @@ class ManualInvoicePaymentServiceTest {
                 ()->service.apply(id,request(1),auth("OWNER"))).getReason());verify(invoices,never()).flush();
     }
     @Test void lostResponseCanBeReconciledOnlyForTheMatchingInvoice() {
-        invoice.applyManualPayment(1000000);
+        invoice.applyPayment(1000000);
         when(jdbc.queryForList(anyString(),eq(key.toString()))).thenReturn(List.of(Map.of("invoice_id",id.toString())));
         when(invoices.findById(id.toString())).thenReturn(Optional.of(invoice));
         assertEquals(1000000L,service.findApplied(id,key,auth("OWNER")).paidAmount());

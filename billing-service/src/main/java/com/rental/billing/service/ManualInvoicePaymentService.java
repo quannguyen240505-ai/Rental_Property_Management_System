@@ -89,7 +89,7 @@ public class ManualInvoicePaymentService {
         if (!invoice.hasOutstandingPayment()) {
             recordReconciliation(invoiceId, request, owner, reference, null, "INVOICE_NOT_PAYABLE");
         }
-        try { invoice.applyManualPayment(request.amount()); }
+        try { invoice.applyPayment(request.amount()); }
         catch(IllegalArgumentException | IllegalStateException ex) { throw error(HttpStatus.CONFLICT,ex.getMessage()); }
         try {
             jdbc.update("""
