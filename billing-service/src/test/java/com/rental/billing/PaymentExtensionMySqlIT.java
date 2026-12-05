@@ -23,6 +23,8 @@ import com.rental.billing.service.PaymentExtensionService;
 import com.rental.billing.service.PaymentExtensionService.Decision;
 import com.rental.billing.service.PaymentExtensionService.Status;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -36,7 +38,7 @@ class PaymentExtensionMySqlIT extends MySqlIntegrationTestSupport {
     @Autowired ManualInvoicePaymentService payments;
     @Autowired PaymentExtensionController controller;
     private final Authentication tenant = auth("TENANT");
-    private final LocalDate future = Invoice.businessDate().plusDays(30);
+    private final LocalDate future = Invoice.businessDate().plusDays(10);
 
     @Test
     void tenantScopeValidationAndHistory() {
@@ -69,6 +71,7 @@ class PaymentExtensionMySqlIT extends MySqlIntegrationTestSupport {
         assertNull(closed.reviewedBy());
         assertNotNull(closed.reviewedAt());
         assertEquals("INVOICE_PAID", closed.reviewReason());
+        assertEquals(0, extensions.details(id, tenant).approvedCount());
         assertStatus(409, () -> extensions.review(id, row.id(), Decision.APPROVED, "Too late", owner));
 
         UUID cancelled = id(draft());
@@ -83,6 +86,8 @@ class PaymentExtensionMySqlIT extends MySqlIntegrationTestSupport {
         var first = request(id);
         var rejected = extensions.review(id, first.id(), Decision.REJECTED, "Insufficient reason", owner);
         assertEquals(Status.REJECTED, rejected.status());
+        assertEquals(rejected, extensions.review(id, first.id(), Decision.REJECTED, "Insufficient reason", owner));
+        assertEquals(2, extensions.details(id, tenant).remainingApprovals());
         assertEquals(issued.dueDate(), invoices.findById(id, owner).dueDate());
         var second = request(id);
         var approved = extensions.review(id, second.id(), Decision.APPROVED, "Agreed", owner);
@@ -101,6 +106,133 @@ class PaymentExtensionMySqlIT extends MySqlIntegrationTestSupport {
         assertEquals(0, ledgerCount(id));
         assertEquals(2, extensions.history(id, tenant).size());
         assertEquals(issued.dueDate(), extensions.history(id, tenant).getLast().dueDateBeforeRequest());
+    }
+
+    @Test
+    void twoApprovalsReachTheQuotaAndTheOriginalFifteenDayBoundary() throws Exception {
+        var issued = issue();
+        UUID id = id(issued);
+        LocalDate original = issued.originalDueDate();
+        var first = extensions.request(id, "First", original.plusDays(5), tenant);
+        extensions.review(id, first.id(), Decision.APPROVED, "First accepted", owner);
+        var limits = extensions.details(id, tenant);
+        assertEquals(1, limits.approvedCount());
+        assertEquals(1, limits.remainingApprovals());
+        assertEquals(original.plusDays(15), limits.maxDueDate());
+        assertEquals(original.plusDays(6), limits.earliestRequestedDueDate());
+        assertReason("EXTENSION_MAX_DUE_DATE_EXCEEDED", () ->
+                extensions.request(id, "Beyond original limit", original.plusDays(16), tenant));
+        var second = extensions.request(id, "Second", original.plusDays(15), tenant);
+        Runnable approve = () -> extensions.review(id, second.id(), Decision.APPROVED, "Second accepted", owner);
+        assertEquals(List.of(200, 200), race(approve, approve));
+        assertEquals(2, extensions.details(id, tenant).approvedCount());
+        assertEquals(0, extensions.details(id, tenant).remainingApprovals());
+        assertEquals(original.plusDays(15), invoices.findById(id, owner).dueDate());
+        assertReason("EXTENSION_APPROVAL_LIMIT_REACHED", () ->
+                extensions.request(id, "Third", original.plusDays(16), tenant));
+        assertEquals(2, extensions.history(id, tenant).size());
+    }
+
+    @Test
+    void approvalRechecksHistoricPendingDateAndQuotaWithoutChangingHistory() {
+        var issued = issue();
+        UUID id = id(issued);
+        LocalDate original = issued.originalDueDate();
+        var pending = request(id);
+        jdbc.update("UPDATE invoice_payment_extensions SET requested_due_date=? WHERE id=?",
+                original.plusDays(16), pending.id().toString());
+        assertReason("EXTENSION_MAX_DUE_DATE_EXCEEDED", () ->
+                extensions.review(id, pending.id(), Decision.APPROVED, "Would exceed limit", owner));
+        // Simulate imported pre-rule approvals and leave their timestamps and amounts intact.
+        for (int i = 0; i < 3; i++) {
+            jdbc.update("""
+                    INSERT INTO invoice_payment_extensions
+                      (id, invoice_id, tenant_user_id, reason, requested_due_date, due_date_before_request,
+                       status, created_at, reviewed_at, reviewed_by, review_reason)
+                    VALUES (?, ?, ?, 'Legacy', ?, ?, 'APPROVED', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6), ?, 'Legacy')
+                    """, UUID.randomUUID().toString(), id.toString(), tenant.getName(),
+                    original.plusDays(16 + i), original, owner.getName());
+        }
+        assertReason("EXTENSION_APPROVAL_LIMIT_REACHED", () ->
+                extensions.review(id, pending.id(), Decision.APPROVED, "No quota", owner));
+        extensions.review(id, pending.id(), Decision.REJECTED, "Cannot approve", owner);
+        jdbc.update("UPDATE invoices SET due_date=? WHERE id=?", original.plusDays(18), id.toString());
+        var before = extensions.details(id, tenant);
+        assertReason("EXTENSION_APPROVAL_LIMIT_REACHED", () ->
+                extensions.request(id, "No quota", original.plusDays(19), tenant));
+        assertEquals(3, before.approvedCount());
+        assertEquals(original.plusDays(18), before.effectiveDueDate());
+        assertEquals(original, before.originalDueDate());
+        assertEquals(before, extensions.details(id, tenant));
+    }
+
+    @Test
+    void missingOriginalDeadlineDoesNotInventLimitOrAllowApproval() {
+        var issued = issue();
+        UUID id = id(issued);
+        var pending = request(id);
+        jdbc.update("UPDATE invoices SET original_due_date=NULL WHERE id=?", id.toString());
+        var before = extensions.details(id, tenant);
+        assertNull(before.originalDueDate());
+        assertNull(before.maxDueDate());
+        assertEquals(issued.dueDate(), before.effectiveDueDate());
+        assertReason("EXTENSION_INITIAL_DUE_DATE_MISSING", () -> request(id));
+        assertReason("EXTENSION_INITIAL_DUE_DATE_MISSING", () ->
+                extensions.review(id, pending.id(), Decision.APPROVED, "Would invent a deadline", owner));
+        assertEquals(before, extensions.details(id, tenant));
+    }
+
+    @Test
+    void approvalRollsBackWhenInvoiceWriteFails() {
+        var invoice = issue();
+        UUID id = id(invoice);
+        var pending = request(id);
+        jdbc.execute("""
+                CREATE TRIGGER soa11d4_reject_due BEFORE UPDATE ON invoices FOR EACH ROW
+                BEGIN
+                    IF NEW.id = '%s' AND NEW.due_date <> OLD.due_date THEN
+                        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'SOA11D4_DUE_FAILURE';
+                    END IF;
+                END
+                """.formatted(id));
+        try {
+            assertThrows(RuntimeException.class, () -> extensions.review(id, pending.id(), Decision.APPROVED, "Agreed", owner));
+            assertEquals(pending, extensions.history(id, tenant).getFirst());
+            assertEquals(invoice.dueDate(), invoices.findById(id, owner).dueDate());
+        } finally {
+            jdbc.execute("DROP TRIGGER soa11d4_reject_due");
+        }
+        assertEquals(Status.APPROVED, extensions.review(id, pending.id(), Decision.APPROVED, "Agreed", owner).status());
+    }
+
+    @Test
+    void ownerScopeDeniesUnmappedReviewAndDetails() {
+        UUID id = id(issue());
+        var pending = request(id);
+        var scope = new com.rental.billing.service.ManualPaymentOwnerScope(
+                new com.rental.billing.service.ManualPaymentOwnerScope.Assignments(java.util.Map.of()));
+        org.mockito.Mockito.doAnswer(call -> {
+            scope.require(call.getArgument(0), call.getArgument(1));
+            return null;
+        }).when(manualOwnerScope).require(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
+        assertStatus(403, () -> extensions.review(id, pending.id(), Decision.APPROVED, "Agreed", owner));
+        assertStatus(403, () -> extensions.history(id, owner));
+        assertStatus(403, () -> extensions.details(id, owner));
+        assertStatus(403, () -> extensions.details(id, auth("CUSTOMER")));
+        assertStatus(403, () -> extensions.details(id, auth("TENANT")));
+        assertEquals(pending, extensions.details(id, tenant).history().getFirst());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"2027-01-30,2027-02-14", "2027-12-24,2028-01-08", "2028-02-20,2028-03-06"})
+    void fifteenCalendarDaysAcrossBoundaries(LocalDate original, LocalDate max) {
+        UUID id = id(issue());
+        jdbc.update("UPDATE invoices SET due_date=?, original_due_date=? WHERE id=?", original, original, id.toString());
+        assertEquals(max, extensions.details(id, tenant).maxDueDate());
+        var pending = extensions.request(id, "Boundary", max, tenant);
+        assertEquals(Status.APPROVED, extensions.review(id, pending.id(), Decision.APPROVED, "Agreed", owner).status());
+        assertEquals(max, invoices.findById(id, owner).dueDate());
+        assertEquals(original, invoices.findById(id, owner).originalDueDate());
     }
 
     @Test
@@ -213,6 +345,9 @@ class PaymentExtensionMySqlIT extends MySqlIntegrationTestSupport {
                 List.of(new SimpleGrantedAuthority("ROLE_" + role)));
     }
     private static void assertStatus(int code, Runnable action) { assertEquals(code, result(action)); }
+    private static void assertReason(String reason, Runnable action) {
+        assertEquals(reason, assertThrows(ResponseStatusException.class, action::run).getReason());
+    }
     private static int result(Runnable action) {
         try {
             action.run();

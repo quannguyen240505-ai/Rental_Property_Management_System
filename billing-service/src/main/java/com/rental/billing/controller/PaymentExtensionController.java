@@ -35,6 +35,11 @@ public class PaymentExtensionController {
         return service.history(invoiceId, authentication);
     }
 
+    @GetMapping("/details")
+    public PaymentExtensionService.Details details(@PathVariable UUID invoiceId, Authentication authentication) {
+        return service.details(invoiceId, authentication);
+    }
+
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public Extension create(@PathVariable UUID invoiceId, @Valid @RequestBody Request request,

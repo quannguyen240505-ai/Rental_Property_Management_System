@@ -29,13 +29,20 @@ All paths below are relative to `/api/invoices/{invoiceId}/payment-extensions`.
 | Method and suffix | Actor | Body | Success |
 |---|---|---|---|
 | POST | TENANT with own outstanding invoice | `{"reason":"Waiting for salary","requestedDueDate":"YYYY-MM-DD"}` | 201, new PENDING request |
-| GET | OWNER or TENANT with own published invoice | — | 200, newest-first request history |
-| POST `/{requestId}/approve` | OWNER | `{"reviewReason":"Approved after review"}` | 200, approved request |
-| POST `/{requestId}/reject` | OWNER | `{"reviewReason":"Insufficient information"}` | 200, rejected request |
+| GET | Scoped OWNER or TENANT with own published invoice | — | 200, newest-first request history |
+| GET `/details` | Scoped OWNER or TENANT with own published invoice | — | 200, history and current deadline limits |
+| POST `/{requestId}/approve` | Scoped OWNER | `{"reviewReason":"Approved after review"}` | 200, approved request |
+| POST `/{requestId}/reject` | Scoped OWNER | `{"reviewReason":"Insufficient information"}` | 200, rejected request |
 
 Request and review reasons are required and limited to 500 characters. Dates use Asia/Ho_Chi_Minh. The proposed deadline must follow the effective deadline and be today or later. Each history row returns id, invoiceId, tenantUserId, reason, requestedDueDate, dueDateBeforeRequest, status, createdAt, reviewedAt, reviewedBy and reviewReason. Timestamps are UTC. Pending rows have null review fields. Amounts and invoice financial fields are outside the payload contract. Extra body fields are ignored.
 
-An unauthenticated request returns 401. An unauthorized role or a foreign tenant returns 403. Unknown IDs or a request ID outside the selected invoice return 404. Invalid input returns 400. A non-payable invoice, existing pending request, conflicting decision or deadline that has become invalid at approval returns 409. DRAFT and CANCELLED are unavailable to tenant history. OWNER scope follows the existing Billing authorization. STAFF has no access to these routes.
+The default deadline remains five calendar days after issue. An invoice with outstanding debt can be extended at most twice, counting only `APPROVED` rows. The proposed date cannot exceed `originalDueDate.plusDays(15)`, inclusive, even after a previous extension. Billing checks both limits under the invoice lock at submission and approval. An overdue invoice can still qualify when the date window remains open. Rejections and automatic paid closures preserve history without using quota.
+
+The details response combines `originalDueDate`, `effectiveDueDate`, `maxDueDate`, `earliestRequestedDueDate`, `approvedCount`, `remainingApprovals` and `history` in one read snapshot. Calendar dates use `YYYY-MM-DD`. Earliest is the later of tomorrow relative to the effective deadline and today's Vietnam business date. A missing original deadline leaves `maxDueDate` null. Remaining quota is floored at zero.
+
+An unauthenticated request returns 401. An unauthorized role, foreign tenant or unmapped OWNER returns 403. Unknown IDs or a request ID outside the selected invoice return 404. Invalid input returns 400. State conflicts return 409, including `EXTENSION_APPROVAL_LIMIT_REACHED`, `EXTENSION_MAX_DUE_DATE_EXCEEDED` and `EXTENSION_INITIAL_DUE_DATE_MISSING`. DRAFT and CANCELLED are unavailable to tenant history. OWNER scope uses Billing's existing property mapping snapshot and fails closed. Production rollout requires an authoritative source and revocation process. STAFF and CUSTOMER cannot access these routes.
+
+Existing approvals and effective deadlines above the new limits remain intact. New actions still use the original deadline and the full approval history. If the original deadline is missing, details return null for that deadline and the maximum. Billing preserves the effective deadline and history, and refuses otherwise eligible new submissions and approvals with `EXTENSION_INITIAL_DUE_DATE_MISSING`. Billing does not infer an original deadline from the effective one. No schema migration or historical recalculation is required.
 
 | From | Trigger | To | Effective deadline |
 |---|---|---|---|
@@ -44,9 +51,11 @@ An unauthenticated request returns 401. An unauthorized role or a foreign tenant
 | PENDING | OWNER rejects with reason | REJECTED | Same |
 | PENDING | Billing records full payment | CLOSED_PAID | Same |
 
-Terminal states retain their audit data. Repeating the same OWNER decision with the same normalized reason returns the existing row. A different decision, reviewer or reason conflicts. For CLOSED_PAID, reviewedAt records the automatic closure time, reviewedBy is null and reviewReason is INVOICE_PAID. Approval, rejection and full payment share the invoice lock. The unique pending_invoice_id key protects concurrent submissions. Approved extensions update the effective deadline and review history atomically. Invoice reads and debt summaries use dueDate for overdue amounts. Callers refresh the invoice and history after a mutation.
+Terminal states retain their audit data. Repeating the same OWNER decision with the same normalized reason returns the existing row, even when the approval quota is exhausted. A different decision, reviewer or reason conflicts. For CLOSED_PAID, reviewedAt records the automatic closure time, reviewedBy is null and reviewReason is INVOICE_PAID. Partial payment leaves the pending row open while debt remains. Approval, rejection and full payment share the invoice lock. The unique pending_invoice_id key protects concurrent submissions. Approved extensions update the effective deadline and review history atomically. Invoice reads and debt summaries use dueDate for overdue amounts. Callers refresh the invoice and details after a mutation.
 
-Notification requires a cross-service contract for tenant submissions to OWNER and review outcomes to TENANT. Agree on event types, recipient scope, payload privacy, post-commit delivery and deduplication with Quân before enabling notifications. Future Billing payment-application paths must close PENDING extensions in their full-payment transaction, using the same invoice lock.
+Notification requires a cross-service contract for tenant submissions to OWNER and review outcomes to TENANT. No separate notification is needed for CLOSED_PAID. Agree on event types, recipient scope, payload privacy, post-commit delivery and deduplication with Quân before enabling notifications. Future Billing payment-application paths must close PENDING extensions in their full-payment transaction, using the same invoice lock.
+
+Payment–Billing workload transport and live checkout remain locked. Extension endpoints use the OWNER and TENANT authorization described above.
 
 ## Pricing contracts
 

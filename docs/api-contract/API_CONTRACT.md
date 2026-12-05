@@ -312,9 +312,10 @@ Không có endpoint `POST /api/public/viewing-appointments` hoặc endpoint `res
 | `GET` | `/api/debts` | OWNER/STAFF theo khu | Tổng hợp công nợ theo quyền | DESIGN |
 | `GET` | `/api/debts/me` | TENANT | Công nợ của tôi | DESIGN |
 | `POST` | `/api/invoices/{id}/payment-extensions` | TENANT sở hữu hóa đơn còn dư nợ | Gửi yêu cầu xin gia hạn | IMPLEMENTED |
-| `GET` | `/api/invoices/{id}/payment-extensions` | OWNER; TENANT sở hữu hóa đơn đã phát hành | Lịch sử yêu cầu | IMPLEMENTED |
-| `POST` | `/api/invoices/{id}/payment-extensions/{requestId}/approve` | OWNER | Chấp thuận và cập nhật hạn hiệu lực | IMPLEMENTED |
-| `POST` | `/api/invoices/{id}/payment-extensions/{requestId}/reject` | OWNER | Từ chối và giữ nguyên hạn | IMPLEMENTED |
+| `GET` | `/api/invoices/{id}/payment-extensions` | OWNER theo khu; TENANT sở hữu hóa đơn đã phát hành | Lịch sử yêu cầu | IMPLEMENTED |
+| `GET` | `/api/invoices/{id}/payment-extensions/details` | OWNER theo khu; TENANT sở hữu hóa đơn đã phát hành | Hạn gốc, hạn hiệu lực, giới hạn, số lần duyệt và lịch sử | IMPLEMENTED |
+| `POST` | `/api/invoices/{id}/payment-extensions/{requestId}/approve` | OWNER theo khu | Chấp thuận và cập nhật hạn hiệu lực | IMPLEMENTED |
+| `POST` | `/api/invoices/{id}/payment-extensions/{requestId}/reject` | OWNER theo khu | Từ chối và giữ nguyên hạn | IMPLEMENTED |
 
 Chi tiết hợp đồng gia hạn, quyền và lỗi API được ghi trong [Invoice lifecycle](INVOICE_LIFECYCLE.md#payment-extensions). Quyền STAFF lập và phát hành hóa đơn đang chờ Rental Billing Context. Hai thao tác này cùng ghi nhận thanh toán thủ công hiện vẫn dành cho OWNER.
 

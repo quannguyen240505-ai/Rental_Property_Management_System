@@ -215,6 +215,35 @@ class OnlineInvoicePaymentMySqlIT extends MySqlIntegrationTestSupport {
     }
 
     @Test
+    void approvalAndOnlineSettlementHaveOneConsistentDeadlineOutcome() throws Exception {
+        var tenantAuth = new UsernamePasswordAuthenticationToken(tenant.toString(), null,
+                List.of(new SimpleGrantedAuthority("ROLE_TENANT")));
+        var original = invoices.findById(invoice, owner);
+        var requested = original.dueDate().plusDays(1);
+        var pending = extensions.request(invoice, "Awaiting funds", requested, tenantAuth);
+        var event = prepared(invoice, 1000);
+        var outcomes = race(() -> {
+            assertNotNull(online.applyVerified(event).ack());
+            return "PAID";
+        }, () -> {
+            try {
+                return extensions.review(invoice, pending.id(), PaymentExtensionService.Decision.APPROVED, "Agreed", owner)
+                        .status().name();
+            } catch (ResponseStatusException ex) {
+                assertEquals("EXTENSION_ALREADY_RESOLVED", ex.getReason());
+                return "CLOSED_PAID";
+            }
+        });
+        var details = extensions.details(invoice, tenantAuth);
+        assertEquals(outcomes.getLast(), details.history().getFirst().status().name());
+        boolean approved = "APPROVED".equals(outcomes.getLast());
+        assertEquals(approved ? requested : original.dueDate(), details.effectiveDueDate());
+        assertEquals(approved ? 1 : 0, details.approvedCount());
+        assertEquals(original.originalDueDate(), details.originalDueDate());
+        assertEquals(0, invoices.findById(invoice, owner).outstandingAmount());
+    }
+
+    @Test
     void lateDatabaseFailureRollsBackLedgerInvoiceReservationAndExtension() {
         var tenantAuth = new UsernamePasswordAuthenticationToken(tenant.toString(), null,
                 List.of(new SimpleGrantedAuthority("ROLE_TENANT")));

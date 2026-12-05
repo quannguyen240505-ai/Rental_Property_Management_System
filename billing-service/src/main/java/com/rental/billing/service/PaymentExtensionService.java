@@ -23,6 +23,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class PaymentExtensionService {
+    private static final int MAX_APPROVALS = 2;
+    private static final int MAX_EXTENSION_DAYS = 15;
     public enum Status { PENDING, APPROVED, REJECTED, CLOSED_PAID }
     public enum Decision { APPROVED, REJECTED }
 
@@ -30,12 +32,17 @@ public class PaymentExtensionService {
             LocalDate requestedDueDate, LocalDate dueDateBeforeRequest, Status status,
             Instant createdAt, Instant reviewedAt, UUID reviewedBy, String reviewReason) {}
 
+    public record Details(LocalDate originalDueDate, LocalDate effectiveDueDate, LocalDate maxDueDate,
+            LocalDate earliestRequestedDueDate, long approvedCount, long remainingApprovals, List<Extension> history) {}
+
     private final InvoiceRepository invoices;
     private final JdbcTemplate jdbc;
+    private final ManualPaymentOwnerScope ownerScope;
 
-    public PaymentExtensionService(InvoiceRepository invoices, JdbcTemplate jdbc) {
+    public PaymentExtensionService(InvoiceRepository invoices, JdbcTemplate jdbc, ManualPaymentOwnerScope ownerScope) {
         this.invoices = invoices;
         this.jdbc = jdbc;
+        this.ownerScope = ownerScope;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -48,6 +55,7 @@ public class PaymentExtensionService {
         if (!validDate(invoice, requestedDate)) {
             throw error(HttpStatus.BAD_REQUEST, "INVALID_EXTENSION_DATE");
         }
+        requireCapacity(invoice, requestedDate);
         UUID id = UUID.randomUUID();
         try {
             jdbc.update("""
@@ -63,17 +71,37 @@ public class PaymentExtensionService {
 
     @Transactional(readOnly = true)
     public List<Extension> history(UUID invoiceId, Authentication auth) {
+        return readHistory(requireHistoryAccess(invoiceId, auth));
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Details details(UUID invoiceId, Authentication auth) {
+        Invoice invoice = requireHistoryAccess(invoiceId, auth);
+        List<Extension> history = readHistory(invoice);
+        long approved = history.stream().filter(row -> row.status() == Status.APPROVED).count();
+        return new Details(invoice.getOriginalDueDate(), invoice.getDueDate(), maxDueDate(invoice),
+                invoice.getDueDate() == null ? null : earliestDate(invoice), approved,
+                Math.max(0, MAX_APPROVALS - approved), history);
+    }
+
+    private Invoice requireHistoryAccess(UUID invoiceId, Authentication auth) {
         String user = BillingAccess.user(auth);
         boolean owner = BillingAccess.role(auth, "OWNER");
         if (!owner) BillingAccess.tenant(auth);
         Invoice invoice = invoices.findById(invoiceId.toString())
                 .orElseThrow(() -> error(HttpStatus.NOT_FOUND, "INVOICE_NOT_FOUND"));
-        if (!owner) {
+        if (owner) {
+            ownerScope.require(user, invoice.getPropertyId());
+        } else {
             requireTenantInvoice(invoice, user);
             if (invoice.getStatus() == InvoiceStatus.DRAFT || invoice.getStatus() == InvoiceStatus.CANCELLED) {
                 throw error(HttpStatus.FORBIDDEN, "FORBIDDEN");
             }
         }
+        return invoice;
+    }
+
+    private List<Extension> readHistory(Invoice invoice) {
         return jdbc.query("""
                 SELECT * FROM invoice_payment_extensions
                 WHERE invoice_id = ? ORDER BY created_at DESC, id DESC
@@ -85,6 +113,7 @@ public class PaymentExtensionService {
         String owner = BillingAccess.owner(auth);
         String normalized = normalizeReason(reason);
         Invoice invoice = lock(invoiceId);
+        ownerScope.require(owner, invoice.getPropertyId());
         Extension request = find(invoiceId, requestId);
         if (request.status() != Status.PENDING) {
             if (request.status().name().equals(decision.name())
@@ -100,6 +129,7 @@ public class PaymentExtensionService {
                     || !validDate(invoice, request.requestedDueDate())) {
                 throw error(HttpStatus.CONFLICT, "EXTENSION_DATE_NO_LONGER_VALID");
             }
+            requireCapacity(invoice, request.requestedDueDate());
             invoice.extendPaymentDeadline(request.requestedDueDate());
         }
         jdbc.update("""
@@ -145,8 +175,29 @@ public class PaymentExtensionService {
     }
 
     private static boolean validDate(Invoice invoice, LocalDate date) {
-        return date != null && date.getYear() <= 9999 && date.isAfter(invoice.getDueDate())
-                && !date.isBefore(Invoice.businessDate());
+        return date != null && date.getYear() <= 9999 && !date.isBefore(earliestDate(invoice));
+    }
+
+    private static LocalDate earliestDate(Invoice invoice) {
+        LocalDate tomorrowFromDue = invoice.getDueDate().plusDays(1);
+        LocalDate today = Invoice.businessDate();
+        return today.isAfter(tomorrowFromDue) ? today : tomorrowFromDue;
+    }
+
+    private static LocalDate maxDueDate(Invoice invoice) {
+        return invoice.getOriginalDueDate() == null ? null : invoice.getOriginalDueDate().plusDays(MAX_EXTENSION_DAYS);
+    }
+
+    // Both callers hold the same invoice write lock as payment and other extension mutations.
+    private void requireCapacity(Invoice invoice, LocalDate requestedDate) {
+        LocalDate max = maxDueDate(invoice);
+        if (max == null) throw error(HttpStatus.CONFLICT, "EXTENSION_INITIAL_DUE_DATE_MISSING");
+        long approved = java.util.Objects.requireNonNull(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM invoice_payment_extensions
+                WHERE invoice_id = ? AND status = 'APPROVED'
+                """, Long.class, invoice.getId()));
+        if (approved >= MAX_APPROVALS) throw error(HttpStatus.CONFLICT, "EXTENSION_APPROVAL_LIMIT_REACHED");
+        if (requestedDate.isAfter(max)) throw error(HttpStatus.CONFLICT, "EXTENSION_MAX_DUE_DATE_EXCEEDED");
     }
 
     private static String normalizeReason(String reason) {

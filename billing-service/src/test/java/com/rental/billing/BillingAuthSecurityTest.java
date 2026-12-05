@@ -332,6 +332,13 @@ class BillingAuthSecurityTest {
             activeUser(role);
             mvc.perform(get(extensions).header("Authorization", "Bearer test-user"))
                     .andExpect(status().isOk());
+            mvc.perform(get(extensions + "/details").header("Authorization", "Bearer test-user"))
+                    .andExpect(status().isOk());
+        }
+        for (String role : List.of("STAFF", "CUSTOMER")) {
+            activeUser(role);
+            mvc.perform(get(extensions + "/details").header("Authorization", "Bearer test-user"))
+                    .andExpect(status().isForbidden());
         }
     }
 

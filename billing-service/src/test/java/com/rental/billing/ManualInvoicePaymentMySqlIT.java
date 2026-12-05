@@ -120,8 +120,12 @@ class ManualInvoicePaymentMySqlIT extends MySqlIntegrationTestSupport {
                 approvals.approve(invoiceId, first, new PartialPaymentApprovalService.Request(300000L, "Installment agreement"), owner).status());
         assertEquals("APPROVAL_ID_REUSED", assertThrows(ResponseStatusException.class,
                 () -> approvals.approve(invoiceId, first, new PartialPaymentApprovalService.Request(300000L, "Changed agreement"), owner)).getReason());
+        var tenant = new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                tenantId.toString(), null, List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_TENANT")));
+        var extension = extensions.request(invoiceId, "Need time to settle", initial.dueDate().plusDays(3), tenant);
         var receipt = approvedReceipt(300000, first, "first");
         var partial = manual.apply(invoiceId, receipt, owner);
+        assertEquals(PaymentExtensionService.Status.PENDING, extensions.details(invoiceId, tenant).history().getFirst().status());
         assertEquals(InvoiceStatus.PARTIALLY_PAID, partial.status());
         assertEquals(700000, partial.outstandingAmount());
         assertEquals(partial, manual.apply(invoiceId, receipt, owner));
@@ -129,9 +133,6 @@ class ManualInvoicePaymentMySqlIT extends MySqlIntegrationTestSupport {
                 manual.apply(invoiceId, new ManualInvoicePaymentService.Request(
                         receipt.amount(), receipt.paymentMethod(), receipt.reference(), receipt.idempotencyKey(), second), owner)).getReason());
         assertEquals(500000, manual.apply(invoiceId, approvedReceipt(200000, second, "second"), owner).outstandingAmount());
-        var tenant = new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
-                tenantId.toString(), null, List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_TENANT")));
-        var extension = extensions.request(invoiceId, "Need time to settle", initial.dueDate().plusDays(3), tenant);
         var paid = manual.apply(invoiceId, request(500000, UUID.randomUUID(), "final"), owner);
         assertEquals(InvoiceStatus.PAID, paid.status());
         assertEquals(0, paid.outstandingAmount());
