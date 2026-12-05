@@ -2,6 +2,7 @@ package com.rental.rental.entity;
 
 import jakarta.persistence.*;
 import java.util.UUID;
+import java.time.LocalDate;
 
 @Entity
 @Table(name = "billing_period_snapshots", uniqueConstraints =
@@ -27,6 +28,30 @@ public class BillingPeriodSnapshot {
     @Column(name = "occupancy_certified", nullable = false)
     private Boolean occupancyCertified;
 
+
+    @Column(name = "period_start")
+    private LocalDate periodStart;
+
+    @Column(name = "period_end_exclusive")
+    private LocalDate periodEndExclusive;
+
+    public LocalDate getPeriodStart() {
+        return periodStart;
+    }
+
+    public void setPeriodStart(LocalDate periodStart) {
+        this.periodStart = periodStart;
+    }
+
+    public LocalDate getPeriodEndExclusive() {
+        return periodEndExclusive;
+    }
+
+    public void setPeriodEndExclusive(LocalDate periodEndExclusive) {
+        this.periodEndExclusive = periodEndExclusive;
+    }
+
+
     public UUID getId() { return id; }
     public RentalContract getContract() { return contract; }
     public void setContract(RentalContract contract) { this.contract = contract; }
@@ -38,4 +63,5 @@ public class BillingPeriodSnapshot {
     public void setTermsVersion(Integer termsVersion) { this.termsVersion = termsVersion; }
     public Boolean getOccupancyCertified() { return occupancyCertified; }
     public void setOccupancyCertified(Boolean occupancyCertified) { this.occupancyCertified = occupancyCertified; }
+
 }

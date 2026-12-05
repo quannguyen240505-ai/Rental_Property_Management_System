@@ -95,11 +95,15 @@ class ContractBillingContextServiceTest {
         oldTerms.setRentAmount(2_000_000L);
         oldTerms.setTermsVersion(1);
         oldTerms.setOccupancyCertified(true);
+        oldTerms.setPeriodStart(BillingPeriodCalendar.boundary(c.getStartDate(), 1L));
+        oldTerms.setPeriodEndExclusive(BillingPeriodCalendar.boundary(c.getStartDate(), 2L));
         BillingPeriodSnapshot newTerms = new BillingPeriodSnapshot();
         newTerms.setPeriodNumber(13);
         newTerms.setRentAmount(2_500_000L);
         newTerms.setTermsVersion(2);
         newTerms.setOccupancyCertified(true);
+        newTerms.setPeriodStart(BillingPeriodCalendar.boundary(c.getStartDate(), 12L));
+        newTerms.setPeriodEndExclusive(BillingPeriodCalendar.boundary(c.getStartDate(), 13L));
         when(snapshots.findByContract_IdAndPeriodNumber(contractId, 2))
                 .thenReturn(Optional.of(oldTerms));
         when(snapshots.findByContract_IdAndPeriodNumber(contractId, 13))
@@ -139,6 +143,9 @@ class ContractBillingContextServiceTest {
         snapshot.setRentAmount(2_000_000L);
         snapshot.setTermsVersion(1);
         snapshot.setOccupancyCertified(true);
+        snapshot.setPeriodNumber(2);
+        snapshot.setPeriodStart(BillingPeriodCalendar.boundary(c.getStartDate(), 1L));
+        snapshot.setPeriodEndExclusive(BillingPeriodCalendar.boundary(c.getStartDate(), 2L));
         when(snapshots.findByContract_IdAndPeriodNumber(contractId, 2))
                 .thenReturn(Optional.of(snapshot));
         when(settlements.findByContract_Id(contractId)).thenReturn(Optional.empty());
@@ -163,6 +170,26 @@ class ContractBillingContextServiceTest {
     }
 
     @Test
+    void rejectsMissingHistoricalPeriodDates() {
+        RentalContract c = contract();
+        when(contracts.findById(contractId)).thenReturn(Optional.of(c));
+        when(rooms.verifiedPropertyId(roomId)).thenReturn(propertyId);
+        BillingPeriodSnapshot snapshot = new BillingPeriodSnapshot();
+        snapshot.setPeriodNumber(2);
+        snapshot.setRentAmount(2_000_000L);
+        snapshot.setTermsVersion(1);
+        snapshot.setOccupancyCertified(true);
+        when(snapshots.findByContract_IdAndPeriodNumber(contractId, 2))
+                .thenReturn(Optional.of(snapshot));
+
+        ResponseStatusException error = assertThrows(ResponseStatusException.class,
+                () -> service.get(contractId, 2));
+        assertEquals(409, error.getStatusCode().value());
+        assertTrue(error.getReason().contains("period dates are missing"));
+        verifyNoInteractions(occupancy, settlements);
+    }
+
+    @Test
     void includesPrimaryAndCoOccupantAndAnchorsMonthlyPeriod() {
         RentalContract c = contract();
         when(contracts.findById(contractId)).thenReturn(Optional.of(c));
@@ -172,6 +199,8 @@ class ContractBillingContextServiceTest {
         snapshot.setRentAmount(2000000L);
         snapshot.setTermsVersion(3);
         snapshot.setOccupancyCertified(true);
+        snapshot.setPeriodStart(BillingPeriodCalendar.boundary(c.getStartDate(), 1L));
+        snapshot.setPeriodEndExclusive(BillingPeriodCalendar.boundary(c.getStartDate(), 2L));
         when(snapshots.findByContract_IdAndPeriodNumber(contractId, 2))
                 .thenReturn(Optional.of(snapshot));
         when(settlements.findByContract_Id(contractId)).thenReturn(Optional.empty());
