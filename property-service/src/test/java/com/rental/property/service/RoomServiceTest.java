@@ -35,6 +35,7 @@ class RoomServiceTest {
         roomId = UUID.randomUUID();
         Property property = new Property();
         property.setName("Khu tro Minh Quan");
+        property.setAddress("22 Bien Cuong");
 
         room = new Room();
         room.setProperty(property);
@@ -51,6 +52,16 @@ class RoomServiceTest {
         var response = roomService.getPublicRoomById(roomId);
         assertEquals("P101", response.code());
         assertEquals("Phong 101", response.title());
+        assertEquals("22 Bien Cuong", response.propertyAddress());
+    }
+
+    @Test
+    void publicRoomList_includesAddressOfPublishedAvailableRoom() {
+        when(roomRepository.findByPublishedTrueAndStatusOrderByCodeAsc(RoomStatus.AVAILABLE))
+                .thenReturn(java.util.List.of(room));
+        var response = roomService.getPublicRooms();
+        assertEquals(1, response.size());
+        assertEquals("22 Bien Cuong", response.get(0).propertyAddress());
     }
 
     @Test

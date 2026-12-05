@@ -277,7 +277,8 @@ public class RoomService {
                 room.getFloorNumber(),
                 room.getAreaM2(),
                 room.getMonthlyRent(),
-                property.getContactPhone()
+                property.getContactPhone(),
+                property.getAddress()
         );
     }
 
