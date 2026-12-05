@@ -319,14 +319,16 @@ Chi tiết hợp đồng gia hạn, quyền và lỗi API được ghi trong [In
 
 ## 7. Payment — Quốc (`payment-service`)
 
-[SOA-12A online payment foundation](ONLINE_PAYMENT_FOUNDATION.md) describes the proposed runtime contract, access scope and pending sandbox decisions.
+[Online payment foundation](ONLINE_PAYMENT_FOUNDATION.md) and [payOS configuration](PAYOS_CONFIGURATION.md) describe the SOA-12B adapter, access scope and FR-20 decision. TENANT pays the full outstanding VND amount. Manual partial payment requires OWNER approval. STAFF cannot authorize it.
+
+In SOA-12B, configured payOS still returns 503 for new TENANT checkout pending SOA-13A Billing reservation. Return and cancel URLs are informational. Public callback handling, durable deduplication and Billing application belong to SOA-13. Adapter evidence and provider QR metadata are internal.
 
 | Method | Path | Quyền | Nội dung | Trạng thái |
 |---|---|---|---|---|
 | `POST` | `/api/payments/transactions` | TENANT sở hữu hóa đơn còn nợ | Khởi tạo PENDING với adapter được cấu hình, header UUID `Idempotency-Key` | SOA-12A foundation |
 | `GET` | `/api/payments/transactions/{id}` | TENANT sở hữu | Trạng thái giao dịch và xác nhận đã áp vào Billing | SOA-12A foundation |
 | `GET` | `/api/payments/me` | TENANT | Lịch sử thanh toán của tôi | DESIGN |
-| `POST` | `/api/payments/provider/callback` | Payment Provider (xác thực webhook) | Nhận/cập nhật kết quả mô phỏng, không dùng JWT người dùng | DESIGN |
+| `POST` | `/api/payments/provider/callback` | Payment Provider | Public webhook, durable deduplication and Billing application | SOA-13 deferred |
 
 **Quy tắc:** `PENDING`/`FAILED`/`CANCELLED`/timeout **không giảm công nợ**. Chỉ `SUCCESS` đã xác minh mới ghi nhận vào Billing Service **đúng một lần**; không tạo thanh toán kép khi callback lặp. `Idempotency-Key`, mã giao dịch phía provider, chữ ký/xác thực callback, timeout và retry phải được thống nhất trước khi tích hợp thật. Thao tác thanh toán thủ công thuộc Billing, **không** tự gắn `SUCCESS` cho giao dịch provider.
 

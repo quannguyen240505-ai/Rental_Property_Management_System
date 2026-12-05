@@ -75,6 +75,15 @@ class OnlinePaymentServiceTest {
         verify(payments, never()).insert(any(), any(), any(), any(), anyLong(), anyString(), anyString());
     }
 
+    @Test void configuredPayOSCannotCreateTenantCheckoutBeforeBillingReservation() {
+        invoice(tenant, "OVERDUE", 100L);
+        when(providers.getIfUnique()).thenReturn(provider);
+        when(provider.supportsTenantCheckout()).thenReturn(false);
+        rejected(503, () -> service.start(invoice, 100, key, tenantActor));
+        verify(payments, never()).insert(any(), any(), any(), any(), anyLong(), anyString(), anyString());
+        verify(provider, never()).createCheckout(any());
+    }
+
     @Test void retriesPriorTransactionAndRejectsMismatchedPayloadWithoutCallingProvider() {
         var row = new Transaction(UUID.randomUUID(), invoice, 100, "VND", "TEST", "PENDING", null, false);
         when(payments.findByKey(tenant, key.toString())).thenReturn(Optional.of(row));
@@ -88,6 +97,7 @@ class OnlinePaymentServiceTest {
         invoice(tenant, "PARTIALLY_PAID", 100L);
         when(providers.getIfUnique()).thenReturn(provider);
         when(provider.name()).thenReturn("TEST");
+        when(provider.supportsTenantCheckout()).thenReturn(true);
         when(provider.createCheckout(any())).thenReturn(new PaymentProvider.Checkout(
                 URI.create("https://example.invalid/checkout"), "ref"));
         when(payments.findById(eq(tenant), any())).thenAnswer(call ->

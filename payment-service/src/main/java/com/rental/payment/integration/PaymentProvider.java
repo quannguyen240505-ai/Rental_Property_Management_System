@@ -8,6 +8,8 @@ import java.util.UUID;
 public interface PaymentProvider {
     String name();
 
+    default boolean supportsTenantCheckout() { return true; }
+
     // Implementations use transactionId as the stable merchant reference / provider retry key.
     Checkout createCheckout(CheckoutRequest request) throws Unavailable;
 
@@ -25,5 +27,21 @@ public interface PaymentProvider {
                           String currency, Status status) {}
 
     class InvalidCallback extends RuntimeException {}
-    class Unavailable extends RuntimeException {}
+    enum Failure {
+        UNKNOWN, INVALID_REQUEST, UNKNOWN_TRANSACTION, TIMEOUT, CONNECTION, RATE_LIMITED, REJECTED,
+        UPSTREAM, INVALID_RESPONSE, CHECKOUT_DETAILS_UNAVAILABLE, PAYMENT_NOT_CONFIRMED
+    }
+
+    class Unavailable extends RuntimeException {
+        private final Failure failure;
+
+        public Unavailable() { this(Failure.UNKNOWN); }
+
+        public Unavailable(Failure failure) {
+            super(failure.name());
+            this.failure = failure;
+        }
+
+        public Failure failure() { return failure; }
+    }
 }

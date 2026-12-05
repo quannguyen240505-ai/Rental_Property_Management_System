@@ -48,9 +48,21 @@ class OnlinePaymentMySqlIT {
                     VALUES (?,?,?,?,100,?)
                     """,UUID.randomUUID().toString(),fixtureId,fixtureId,fixtureId,UUID.randomUUID().toString());
         }
+        Flyway.configure().dataSource(source).target("5").cleanDisabled(true).load().migrate();
+        UUID v5 = UUID.randomUUID();
+        db.update("""
+                INSERT INTO payment_transactions(id,invoice_id,tenant_user_id,property_id,amount,
+                    idempotency_key, status, foundation_managed, checkout_url, provider_transaction_id)
+                VALUES (?,?,?,?,100,?,'SUCCESS',TRUE,'https://example.invalid/history','legacy-link')
+                """, v5.toString(), UUID.randomUUID().toString(), fixtureId, fixtureId, v5.toString());
         var flyway = Flyway.configure().dataSource(source).cleanDisabled(true).load();
         flyway.migrate();
-        assertEquals("5", flyway.info().current().getVersion().getVersion());
+        assertEquals("6", flyway.info().current().getVersion().getVersion());
+        assertEquals("legacy-link", db.queryForObject(
+                "SELECT provider_transaction_id FROM payment_transactions WHERE id=? AND status='SUCCESS'", String.class,
+                v5.toString()));
+        assertEquals("https://example.invalid/history", db.queryForObject(
+                "SELECT checkout_url FROM payment_transactions WHERE id=?", String.class, v5.toString()));
         assertEquals(123456L, db.queryForObject("SELECT amount FROM deposit_receipts WHERE id=?", Long.class,receipt.toString()));
         assertEquals(1L, db.queryForObject("SELECT COUNT(*) FROM deposit_receipt_audit_logs WHERE receipt_id=?",Long.class,receipt.toString()));
         assertEquals(2L, db.queryForObject("SELECT COUNT(*) FROM payment_transactions WHERE invoice_id=? AND NOT foundation_managed", Long.class,fixtureId));

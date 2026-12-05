@@ -56,7 +56,7 @@ public class OnlinePaymentService {
             throw reject(HttpStatus.CONFLICT, "PAYMENT_AMOUNT_MUST_MATCH_OUTSTANDING");
         }
         PaymentProvider provider = providers.getIfUnique();
-        if (provider == null) {
+        if (provider == null || !provider.supportsTenantCheckout()) {
             throw reject(HttpStatus.SERVICE_UNAVAILABLE, "PAYMENT_PROVIDER_UNAVAILABLE");
         }
         if (payments.hasUnresolved(invoiceId)) {
