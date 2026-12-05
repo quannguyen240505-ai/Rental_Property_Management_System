@@ -113,6 +113,12 @@ public class SecurityConfig {
                                 "/api/contracts/*/billing-context/*/certify"
                         ).        hasRole("OWNER")
 
+                        // Create subsequent billing periods: OWNER only
+                        .requestMatchers(
+                                HttpMethod.POST,
+                                "/api/contracts/*/billing-periods"
+                        ).hasRole("OWNER")
+
                         // Deny all other API requests
                         .anyRequest().denyAll()
                 )

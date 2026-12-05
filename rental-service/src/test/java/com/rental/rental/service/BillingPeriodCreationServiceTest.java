@@ -288,4 +288,48 @@ class BillingPeriodCreationServiceTest {
 
         verifyNoInteractions(snapshots);
     }
+
+    @Test
+    void createsNextPeriodUsingPersistedTerms() {
+        mockContract();
+        mockPrevious(1, 2_000_000L, 1);
+
+        service.createNextPeriod(contractId, 2);
+
+        ArgumentCaptor<BillingPeriodSnapshot> captor =
+                ArgumentCaptor.forClass(
+                        BillingPeriodSnapshot.class);
+
+        verify(snapshots).save(captor.capture());
+
+        BillingPeriodSnapshot saved = captor.getValue();
+
+        assertEquals(2, saved.getPeriodNumber());
+        assertEquals(2_000_000L, saved.getRentAmount());
+        assertEquals(1, saved.getTermsVersion());
+        assertFalse(saved.getOccupancyCertified());
+        verify(contracts, times(1))
+                .findByIdForUpdate(contractId);
+
+        verify(access, times(1))
+                .requireContractAccess(contract);
+    }
+
+    @Test
+    void rejectsMissingContractWithoutSavingPeriod() {
+        when(contracts.findByIdForUpdate(contractId))
+                .thenReturn(Optional.empty());
+
+        ResponseStatusException error = assertThrows(
+                ResponseStatusException.class,
+                () -> service.createNextPeriod(contractId, 2)
+        );
+
+        assertEquals(
+                HttpStatus.NOT_FOUND,
+                error.getStatusCode());
+
+        verifyNoInteractions(snapshots, access);
+    }
+
 }

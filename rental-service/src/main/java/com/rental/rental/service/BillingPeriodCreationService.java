@@ -32,6 +32,22 @@ public class BillingPeriodCreationService {
         this.access = access;
     }
 
+    // Public API: no financial terms supplied by client.
+    @Transactional
+    public BillingPeriodSnapshot createNextPeriod(
+            UUID contractId,
+            int periodNumber) {
+
+        validateParameters(contractId, periodNumber);
+
+        RentalContract contract = loadAccessibleContract(contractId);
+
+        return createForLockedContract(
+                contract, periodNumber, null, null);
+    }
+
+    // Compatibility method: validates supplied terms
+    // against the previous persisted snapshot.
     @Transactional
     public BillingPeriodSnapshot createNextPeriod(
             UUID contractId,
@@ -39,12 +55,20 @@ public class BillingPeriodCreationService {
             Long rentAmount,
             Integer termsVersion) {
 
-        if (contractId == null ||
-                periodNumber < 2 || periodNumber > 1200 ||
-                rentAmount == null || rentAmount < 0 ||
+        validateParameters(contractId, periodNumber);
+
+        if (rentAmount == null || rentAmount < 0 ||
                 termsVersion == null || termsVersion < 1) {
-            throw badRequest("Invalid billing period parameters");
+            throw badRequest("Invalid billing terms");
         }
+
+        RentalContract contract = loadAccessibleContract(contractId);
+
+        return createForLockedContract(
+                contract, periodNumber, rentAmount, termsVersion);
+    }
+
+    private RentalContract loadAccessibleContract(UUID contractId) {
 
         RentalContract contract = contracts
                 .findByIdForUpdate(contractId)
@@ -54,10 +78,21 @@ public class BillingPeriodCreationService {
 
         access.requireContractAccess(contract);
 
+        return contract;
+    }
+
+    private BillingPeriodSnapshot createForLockedContract(
+            RentalContract contract,
+            int periodNumber,
+            Long requestedRent,
+            Integer requestedVersion) {
+
         if (contract.getStatus() != ContractStatus.ACTIVE) {
-            throw conflict("Only ACTIVE contracts can create new periods");
+            throw conflict(
+                    "Only ACTIVE contracts can create new periods");
         }
 
+        UUID contractId = contract.getId();
         LocalDate originalStart = contract.getStartDate();
         LocalDate contractEnd = contract.getEndDate();
 
@@ -75,14 +110,17 @@ public class BillingPeriodCreationService {
 
         if (!start.isBefore(end) ||
                 !start.isBefore(contractEnd)) {
-            throw conflict("Billing period is outside contract term");
+            throw conflict(
+                    "Billing period is outside contract term");
         }
 
+        // The current period must not already exist.
         if (snapshots.findByContract_IdAndPeriodNumber(
                 contractId, periodNumber).isPresent()) {
             throw conflict("Billing period already exists");
         }
 
+        // Only sequential period creation is allowed.
         BillingPeriodSnapshot previous = snapshots
                 .findByContract_IdAndPeriodNumber(
                         contractId, periodNumber - 1)
@@ -97,35 +135,32 @@ public class BillingPeriodCreationService {
                 previous.getPeriodStart()) ||
                 !start.equals(
                         previous.getPeriodEndExclusive())) {
-            throw conflict("Invalid previous billing period boundaries");
+            throw conflict(
+                    "Invalid previous billing period boundaries");
         }
 
-        Long previousRent = previous.getRentAmount();
-        Integer previousVersion = previous.getTermsVersion();
+        Long approvedRent = previous.getRentAmount();
+        Integer approvedVersion = previous.getTermsVersion();
 
-        if (previousRent == null || previousRent < 0 ||
-                previousVersion == null || previousVersion < 1) {
-            throw conflict("Invalid historical billing terms");
+        if (approvedRent == null || approvedRent < 0 ||
+                approvedVersion == null || approvedVersion < 1) {
+            throw conflict(
+                    "Invalid historical billing terms");
         }
 
-
-        /*
-         * Until approved contract amendments are persisted,
-         * new billing periods must retain the previous terms.
-         *
-         * Do not accept arbitrary rent or termsVersion changes
-         * supplied by callers.
-         */
-        if (!termsVersion.equals(previousVersion)) {
+        // If terms were explicitly supplied, they must
+        // match the previous persisted snapshot.
+        if (requestedVersion != null &&
+                !requestedVersion.equals(approvedVersion)) {
             throw conflict(
                     "Terms version changes require an approved amendment");
         }
 
-        if (!rentAmount.equals(previousRent)) {
+        if (requestedRent != null &&
+                !requestedRent.equals(approvedRent)) {
             throw conflict(
                     "Rent amount must match the previous approved period");
         }
-
 
         BillingPeriodSnapshot snapshot =
                 new BillingPeriodSnapshot();
@@ -134,19 +169,34 @@ public class BillingPeriodCreationService {
         snapshot.setPeriodNumber(periodNumber);
         snapshot.setPeriodStart(start);
         snapshot.setPeriodEndExclusive(end);
-        snapshot.setRentAmount(rentAmount);
-        snapshot.setTermsVersion(termsVersion);
+
+        // Financial terms always come from persisted history.
+        snapshot.setRentAmount(approvedRent);
+        snapshot.setTermsVersion(approvedVersion);
+
         snapshot.setOccupancyCertified(false);
 
         return snapshots.save(snapshot);
     }
 
-    private static ResponseStatusException conflict(String message) {
+    private static void validateParameters(
+            UUID contractId, int periodNumber) {
+
+        if (contractId == null ||
+                periodNumber < 2 || periodNumber > 1200) {
+            throw badRequest(
+                    "Invalid billing period parameters");
+        }
+    }
+
+    private static ResponseStatusException conflict(
+            String message) {
         return new ResponseStatusException(
                 HttpStatus.CONFLICT, message);
     }
 
-    private static ResponseStatusException badRequest(String message) {
+    private static ResponseStatusException badRequest(
+            String message) {
         return new ResponseStatusException(
                 HttpStatus.BAD_REQUEST, message);
     }
