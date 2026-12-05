@@ -150,7 +150,7 @@ class OnlineInvoicePaymentMySqlIT extends MySqlIntegrationTestSupport {
 
     @Test
     void rejectsOverpaymentAndSettlesOnlyTheRemainingPartialBalance() {
-        manual.apply(invoice, manualRequest(300), owner);
+        seedHistoricalManualPayment(invoice, 300, "CASH", "historical-partial");
         var remaining = prepared(invoice, 700);
         assertRejected(variant(remaining, remaining.eventId(), remaining.paymentTransactionId(), invoice,
                 remaining.reservationId(), 701, "VND"), "OUTSTANDING_OR_RESERVATION_AMOUNT_MISMATCH");
@@ -158,7 +158,7 @@ class OnlineInvoicePaymentMySqlIT extends MySqlIntegrationTestSupport {
         assertEquals(CHECKOUT_STARTED, reservations.find(remaining.paymentTransactionId()).orElseThrow().status());
 
         UUID other = createIssuedInvoice();
-        manual.apply(other, manualRequest(300), owner);
+        seedHistoricalManualPayment(other, 300, "CASH", "historical-partial");
         var event = prepared(other, 700);
         assertEquals(700, online.applyVerified(event).ack().appliedAmount());
         assertEquals(0, invoices.findById(other, owner).outstandingAmount());

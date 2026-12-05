@@ -106,7 +106,7 @@ class InvoiceReplacementMySqlIT extends MySqlIntegrationTestSupport {
         var draft = invoices.create(replace(source, "Replacement to issue"), owner);
         var issued = invoices.issue(id(draft), owner);
         assertBlocked(issued, source, InvoiceStatus.ISSUED);
-        payments.apply(id(draft), payment(50), owner);
+        seedHistoricalManualPayment(id(draft), 50, "CASH", "historical-partial");
         assertBlocked(issued, source, InvoiceStatus.PARTIALLY_PAID);
         jdbc.update("UPDATE invoices SET due_date=? WHERE id=?", Invoice.businessDate().minusDays(1), draft.id());
         assertBlocked(issued, source, InvoiceStatus.OVERDUE);

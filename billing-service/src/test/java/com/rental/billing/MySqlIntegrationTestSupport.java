@@ -48,6 +48,8 @@ abstract class MySqlIntegrationTestSupport {
     protected com.rental.billing.service.InvoiceContractVerifier contractVerifier;
     @org.springframework.test.context.bean.override.mockito.MockitoBean
     protected com.rental.billing.service.MeterPropertyVerifier meterPropertyVerifier;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    protected com.rental.billing.service.ManualPaymentOwnerScope manualOwnerScope;
     protected JdbcTemplate jdbc;
     @Autowired protected DataSource dataSource;
     @Autowired protected PlatformTransactionManager transactionManager;
@@ -76,6 +78,20 @@ abstract class MySqlIntegrationTestSupport {
         workers = Executors.newFixedThreadPool(2);
     }
 
+    protected void seedHistoricalManualPayment(UUID invoiceId, long amount, String method, String reference) {
+        String id = invoiceId.toString();
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            jdbc.update("""
+                    INSERT INTO payment_applications
+                      (id,invoice_id,source_type,manual_reference,manual_method,amount,idempotency_key,applied_by)
+                    VALUES (?,?,'MANUAL',?,?,?,?,?)
+                    """, UUID.randomUUID().toString(), id, reference, method, amount,
+                    UUID.randomUUID().toString(), owner.getName());
+            jdbc.update("UPDATE invoices SET paid_amount=paid_amount+?, status='PARTIALLY_PAID' WHERE id=?",
+                    amount, id);
+        });
+    }
+
     @AfterEach
     void cleanupFixture() throws Exception {
         if (workers != null) {
@@ -84,6 +100,10 @@ abstract class MySqlIntegrationTestSupport {
                     "Worker transaction did not terminate; cleanup stopped");
         }
         if (propertyId != null) {
+            jdbc.update("""
+                    DELETE k FROM manual_payment_request_keys k
+                    JOIN invoices i ON i.id = k.invoice_id WHERE i.property_id = ?
+                    """, propertyId);
             // Delete only this test's UUID fixture, never truncate the database.
             jdbc.update("""
                     DELETE r FROM manual_payment_reconciliation r

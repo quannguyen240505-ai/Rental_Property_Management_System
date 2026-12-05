@@ -124,9 +124,20 @@ class PaymentExtensionMigrationMySqlIT {
                 """, uuid(), reservedInvoice.get("id"), reservedInvoice.get("created_by"), reservation);
         var oldReservations = jdbc.queryForList("SELECT * FROM invoice_payment_reservations ORDER BY id");
         var oldCases = jdbc.queryForList("SELECT * FROM manual_payment_reconciliation ORDER BY idempotency_key");
+        var v8 = Flyway.configure().dataSource(dataSource).target("8").load();
+        assertEquals(1, v8.migrate().migrationsExecuted);
+        String event = uuid();
+        String transaction = uuid();
+        jdbc.update("INSERT INTO billing_online_payment_events(event_id,payment_transaction_id,fingerprint) VALUES (?,?,UNHEX(SHA2('fixture',256)))", event, transaction);
+        jdbc.update("INSERT INTO billing_online_payment_decisions(payment_transaction_id,fingerprint,rejection_reason) VALUES (?,UNHEX(SHA2('fixture',256)),'FIXTURE')", transaction);
         var finalMigration = Flyway.configure().dataSource(dataSource).load();
         assertEquals(1, finalMigration.migrate().migrationsExecuted);
-        assertEquals("8", finalMigration.info().current().getVersion().getVersion());
+        assertEquals("9", finalMigration.info().current().getVersion().getVersion());
+        assertEquals(transaction, jdbc.queryForObject(
+                "SELECT payment_transaction_id FROM billing_online_payment_events WHERE event_id=?", String.class, event));
+        assertEquals("FIXTURE", jdbc.queryForObject(
+                "SELECT rejection_reason FROM billing_online_payment_decisions WHERE payment_transaction_id=?", String.class, transaction));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM manual_payment_request_keys", Integer.class));
         assertEquals(oldReservations, jdbc.queryForList("SELECT * FROM invoice_payment_reservations ORDER BY id"));
         assertEquals(oldCases, jdbc.queryForList("SELECT * FROM manual_payment_reconciliation ORDER BY idempotency_key"));
         assertEquals(v6Invoices, jdbc.queryForList("SELECT * FROM invoices ORDER BY id"));

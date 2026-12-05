@@ -151,7 +151,7 @@ class InvoiceMySqlIT extends MySqlIntegrationTestSupport {
     void historicalInvoiceKeepsItsStoredDueDateAndLedger() {
         UUID id = UUID.fromString(invoices.create(invoiceRequest("Historical invoice"), owner).id());
         var issued = invoices.issue(id, owner);
-        payments.apply(id, payment(40L), owner);
+        seedHistoricalManualPayment(id, 40L, "CASH", "historical-receipt");
         LocalDate historicalDue = issued.issueDate().minusDays(1);
         jdbc.update("UPDATE invoices SET due_date = ? WHERE id = ?", historicalDue, id.toString());
 
@@ -185,7 +185,11 @@ class InvoiceMySqlIT extends MySqlIntegrationTestSupport {
         UUID id = UUID.fromString(invoice.getId());
         assertEquals(100L, invoices.findById(id, owner).outstandingAmount());
         assertEquals(0L, count("SELECT COUNT(*) FROM payment_applications WHERE invoice_id = ?", invoice.getId()));
-        var partial = payments.apply(id, payment(40L), owner);
+        assertEquals(409, status(() -> payments.apply(id, payment(40L), owner)));
+        assertEquals(100L, invoices.findById(id, owner).outstandingAmount());
+        assertEquals(0L, count("SELECT COUNT(*) FROM payment_applications WHERE invoice_id = ?", invoice.getId()));
+        seedHistoricalManualPayment(id, 40L, "CASH", "historical-receipt");
+        var partial = invoices.findById(id, owner);
         assertEquals("OVERDUE", partial.status().name());
         assertEquals(40L, partial.paidAmount());
         assertEquals(60L, partial.outstandingAmount());

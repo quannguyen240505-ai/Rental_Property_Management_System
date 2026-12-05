@@ -134,7 +134,7 @@ class InvoicePaymentReservationMySqlIT extends MySqlIntegrationTestSupport {
     @Test
     void manualFirstRechecksRemainingAmountAndPaidCannotReserve() {
         invoices.issue(invoice, owner);
-        manual.apply(invoice, manualRequest(300), owner);
+        seedHistoricalManualPayment(invoice, 300, "BANK_TRANSFER", "historical-partial");
         assertEquals(REJECTED, reservations.reserve(request(1000)).status());
         var remaining = reservations.reserve(request(700));
         assertEquals(700, remaining.reservedAmount());

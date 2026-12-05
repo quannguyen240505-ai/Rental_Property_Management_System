@@ -34,21 +34,79 @@ class ManualInvoicePaymentMySqlIT extends MySqlIntegrationTestSupport {
         assertThrows(ResponseStatusException.class,()->manual.findApplied(UUID.randomUUID(),key,owner));
     }
     @Test void concurrentDifferentKeysCannotOverpay() throws Exception {
-        var results=race(()->status(700000,UUID.randomUUID(),"cash-a"),()->status(700000,UUID.randomUUID(),"cash-b"));
+        var results=race(()->status(1000000,UUID.randomUUID(),"cash-a"),()->status(1000000,UUID.randomUUID(),"cash-b"));
         assertEquals(1L,results.stream().filter("APPLIED"::equals).count());
         assertEquals(1L,results.stream().filter("CONFLICT"::equals).count());
-        assertEquals(700000L,invoices.findById(invoiceId,owner).paidAmount());
+        assertEquals(1000000L,invoices.findById(invoiceId,owner).paidAmount());
+        assertEquals(1L,count("SELECT COUNT(*) FROM manual_payment_reconciliation WHERE invoice_id=?",invoiceId.toString()));
     }
     @Test void duplicateBankReferenceRollsBackDirtyInvoiceAndLedgerTogether() {
-        manual.apply(invoiceId,new ManualInvoicePaymentService.Request(400000L,ManualInvoicePaymentService.Method.BANK_TRANSFER,"bank-same",UUID.randomUUID()),owner);
+        seedHistoricalManualPayment(invoiceId, 400000, "BANK_TRANSFER", "bank-same");
         assertThrows(ResponseStatusException.class,()->manual.apply(invoiceId,new ManualInvoicePaymentService.Request(400000L,ManualInvoicePaymentService.Method.BANK_TRANSFER,"bank-same",UUID.randomUUID()),owner));
         assertEquals(400000L,invoices.findById(invoiceId,owner).paidAmount());
         assertEquals(1L,count("SELECT COUNT(*) FROM payment_applications WHERE invoice_id=?",invoiceId.toString()));
     }
+    @Test void ledgerInsertFailureRollsBackInvoiceAndRequestKey() {
+        UUID key = UUID.randomUUID();
+        jdbc.execute("""
+                CREATE TRIGGER soa10c_reject_receipt BEFORE INSERT ON payment_applications FOR EACH ROW
+                BEGIN
+                    IF NEW.invoice_id = '%s' THEN
+                        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'SOA10C_TEST_FAILURE';
+                    END IF;
+                END
+                """.formatted(invoiceId));
+        try {
+            var failure = assertThrows(org.springframework.dao.DataAccessException.class,
+                    () -> manual.apply(invoiceId,request(1000000,key,"failure"),owner));
+            assertTrue(failure.getMostSpecificCause().getMessage().contains("SOA10C_TEST_FAILURE"));
+            assertEquals(0L, invoices.findById(invoiceId,owner).paidAmount());
+            assertEquals(0L, count("SELECT COUNT(*) FROM payment_applications WHERE invoice_id=?", invoiceId.toString()));
+            assertEquals(0L, count("SELECT COUNT(*) FROM manual_payment_request_keys WHERE idempotency_key=?", key.toString()));
+        } finally {
+            jdbc.execute("DROP TRIGGER soa10c_reject_receipt");
+        }
+        assertEquals(InvoiceStatus.PAID, manual.apply(invoiceId, request(1000000,key,"failure"), owner).status());
+    }
+
+    @Test void partialReceiptIsDurableAndChangingItsPayloadConflicts() {
+        UUID key = UUID.randomUUID();
+        for (int attempt = 0; attempt < 2; attempt++) {
+            assertEquals("MANUAL_PAYMENT_RECONCILIATION_REQUIRED", assertThrows(ResponseStatusException.class,
+                    () -> manual.apply(invoiceId, request(400000,key,"partial"), owner)).getReason());
+        }
+        assertEquals("IDEMPOTENCY_KEY_REUSED", assertThrows(ResponseStatusException.class,
+                () -> manual.apply(invoiceId, request(500000,key,"partial"), owner)).getReason());
+        assertEquals(1L, count("SELECT COUNT(*) FROM manual_payment_reconciliation WHERE invoice_id=? AND reason='PARTIAL_PAYMENT_APPROVAL_REQUIRED'", invoiceId.toString()));
+        assertEquals(0L, count("SELECT COUNT(*) FROM payment_applications WHERE invoice_id=?", invoiceId.toString()));
+    }
+    @Test void oneKeyCannotCreateBothLedgerAndReconciliationAcrossInvoices() throws Exception {
+        var otherRequest = new InvoiceRequest(UUID.fromString(propertyId), UUID.fromString(roomId),
+                UUID.randomUUID(), tenantId, "2026-12",
+                List.of(new InvoiceLineRequest(InvoiceLineType.RENT, "Other rent", BigDecimal.ONE, 2000000L)));
+        UUID other = UUID.fromString(invoices.create(otherRequest, owner).id());
+        invoices.issue(other, owner);
+        UUID key = UUID.randomUUID();
+        var receipt = request(1000000, key, "shared-key");
+        var outcomes = race(() -> outcome(invoiceId, receipt), () -> outcome(other, receipt));
+        assertTrue(outcomes.contains("IDEMPOTENCY_KEY_REUSED"));
+        assertEquals(1L, count("SELECT COUNT(*) FROM payment_applications WHERE idempotency_key=?", key.toString())
+                + count("SELECT COUNT(*) FROM manual_payment_reconciliation WHERE idempotency_key=?", key.toString()));
+    }
+
+    private String outcome(UUID invoice, ManualInvoicePaymentService.Request receipt) {
+        try {
+            manual.apply(invoice, receipt, owner);
+            return "APPLIED";
+        } catch (ResponseStatusException ex) {
+            assertEquals(409, ex.getStatusCode().value());
+            return ex.getReason();
+        }
+    }
     @Test void personalDebtTotalsReflectPaymentsAndNeverIncludeAnotherTenant() {
         var tenant=new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(tenantId.toString(),null,
                 List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_TENANT")));
-        manual.apply(invoiceId,request(400000,UUID.randomUUID(),"partial"),owner);
+        seedHistoricalManualPayment(invoiceId, 400000, "CASH", "partial");
         var summary=accounts.debts(tenant,true);
         assertEquals(1,summary.invoiceCount());assertEquals(1000000,summary.totalAmount());
         assertEquals(400000,summary.paidAmount());assertEquals(600000,summary.outstandingAmount());
@@ -64,9 +122,9 @@ class ManualInvoicePaymentMySqlIT extends MySqlIntegrationTestSupport {
                 new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_TENANT")));
         assertTrue(accounts.paymentHistory(invoiceId, owner).isEmpty());
         assertTrue(accounts.paymentHistory(invoiceId, tenant).isEmpty());
-        manual.apply(invoiceId, request(250000, UUID.randomUUID(), "cash-receipt"), owner);
+        seedHistoricalManualPayment(invoiceId, 250000, "CASH", "cash-receipt");
         manual.apply(invoiceId, new ManualInvoicePaymentService.Request(
-                400000L, ManualInvoicePaymentService.Method.BANK_TRANSFER, "bank-ref", UUID.randomUUID()), owner);
+                750000L, ManualInvoicePaymentService.Method.BANK_TRANSFER, "bank-ref", UUID.randomUUID()), owner);
         jdbc.update("UPDATE payment_applications SET applied_at='2026-12-01 12:00:00' WHERE invoice_id=?",
                 invoiceId.toString());
 
@@ -81,9 +139,9 @@ class ManualInvoicePaymentMySqlIT extends MySqlIntegrationTestSupport {
         assertEquals(Set.of("CASH", "BANK_TRANSFER"),
                 Set.copyOf(tenantRows.stream().map(row -> row.paymentMethod()).toList()));
         assertTrue(tenantRows.stream().allMatch(row -> row.reference() == null));
-        assertEquals(650000L, tenantRows.stream().mapToLong(row -> row.amount()).sum());
+        assertEquals(1000000L, tenantRows.stream().mapToLong(row -> row.amount()).sum());
         assertEquals(2L, count("SELECT COUNT(*) FROM payment_applications WHERE invoice_id=?", invoiceId.toString()));
-        assertEquals(650000L, invoices.findById(invoiceId, owner).paidAmount());
+        assertEquals(1000000L, invoices.findById(invoiceId, owner).paidAmount());
     }
 
     private ManualInvoicePaymentService.Request request(long amount,UUID key,String reference) {

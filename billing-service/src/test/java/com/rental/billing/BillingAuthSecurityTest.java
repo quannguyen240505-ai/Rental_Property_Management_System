@@ -9,6 +9,7 @@ import java.util.Map;
 
 import com.sun.net.httpserver.HttpServer;
 
+import com.rental.billing.config.IntegerMoneyConfiguration;
 import com.rental.billing.config.SecurityConfig;
 import com.rental.billing.controller.MeterReadingController;
 import com.rental.billing.repository.UtilityReadingRepository;
@@ -20,9 +21,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import org.springframework.context.annotation.Bean;
+import org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomizer;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.http.converter.HttpMessageConverters;
+import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.mock.web.MockServletContext;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.web.FilterChainProxy;
@@ -30,6 +34,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -265,6 +271,29 @@ class BillingAuthSecurityTest {
     }
 
     @Test
+    void staffCannotRecordManualMoney() throws Exception {
+        activeUser("STAFF");
+        mvc.perform(post("/api/invoices/22222222-2222-4222-8222-222222222222/manual-payments")
+                .header("Authorization", "Bearer staff-token")
+                .contentType("application/json").content("{}"))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(context.getBean(com.rental.billing.service.ManualInvoicePaymentService.class));
+    }
+
+    @Test
+    void fractionalVndIsRejectedBeforeCallingManualService() throws Exception {
+        activeUser("OWNER");
+        mvc.perform(post("/api/invoices/22222222-2222-4222-8222-222222222222/manual-payments")
+                .header("Authorization", "Bearer owner-token")
+                .contentType("application/json").content("""
+                        {"amount":1.5,"paymentMethod":"CASH","reference":"receipt",
+                         "idempotencyKey":"33333333-3333-4333-8333-333333333333"}
+                        """))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(context.getBean(com.rental.billing.service.ManualInvoicePaymentService.class));
+    }
+
+    @Test
     void ownerCannotUseTenantInvoiceList() throws Exception {
         activeUser("OWNER");
         mvc.perform(get("/api/invoices/me").header("Authorization", "Bearer owner-token"))
@@ -378,8 +407,21 @@ class BillingAuthSecurityTest {
     @TestConfiguration
     @EnableWebSecurity
     @EnableWebMvc
-    @Import(SecurityConfig.class)
-    static class TestConfig {
+    @Import({SecurityConfig.class, IntegerMoneyConfiguration.class})
+    static class TestConfig implements WebMvcConfigurer {
+        private final JacksonJsonHttpMessageConverter jsonConverter;
+
+        TestConfig(JsonMapperBuilderCustomizer integerMoneyCustomizer) {
+            var builder = JsonMapper.builder();
+            integerMoneyCustomizer.customize(builder);
+            jsonConverter = new JacksonJsonHttpMessageConverter(builder);
+        }
+
+        @Override
+        public void configureMessageConverters(HttpMessageConverters.ServerBuilder builder) {
+            builder.withJsonConverter(jsonConverter);
+        }
+
         @Bean com.rental.billing.service.PaymentExtensionService extensions() {
             return mock(com.rental.billing.service.PaymentExtensionService.class);
         }
