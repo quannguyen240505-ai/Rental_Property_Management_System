@@ -6,5 +6,6 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface BillingPeriodSnapshotRepository extends JpaRepository<BillingPeriodSnapshot, UUID> {
+    boolean existsByContract_IdAndOccupancyCertifiedTrue(UUID contractId);
     Optional<BillingPeriodSnapshot> findByContract_IdAndPeriodNumber(UUID contractId, Integer periodNumber);
 }

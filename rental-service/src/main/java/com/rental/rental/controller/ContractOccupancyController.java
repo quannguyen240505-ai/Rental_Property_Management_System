@@ -1,0 +1,65 @@
+
+package com.rental.rental.controller;
+
+import com.rental.rental.dto.RecordOccupancyRequest;
+import com.rental.rental.entity.ContractOccupancyInterval;
+import com.rental.rental.service.ContractOccupancyService;
+
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.time.LocalDate;
+import java.util.UUID;
+
+@RestController
+@RequestMapping("/api/contracts/{contractId}/occupancy")
+public class ContractOccupancyController {
+
+    private final ContractOccupancyService service;
+
+    public ContractOccupancyController(
+            ContractOccupancyService service) {
+        this.service = service;
+    }
+
+    @PostMapping
+    public ResponseEntity<OccupancyResponse> record(
+            @PathVariable UUID contractId,
+            @RequestBody RecordOccupancyRequest request) {
+
+        if (request == null ||
+                request.occupantId() == null ||
+                request.primary() == null ||
+                request.occupiedFrom() == null) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "occupantId, primary and occupiedFrom are required");
+        }
+
+        ContractOccupancyInterval saved = service.record(
+                contractId,
+                request.occupantId(),
+                request.primary(),
+                request.occupiedFrom(),
+                request.occupiedToExclusive()
+        );
+
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(new OccupancyResponse(
+                        saved.getOccupantId(),
+                        saved.getPrimary(),
+                        saved.getOccupiedFrom(),
+                        saved.getOccupiedToExclusive()
+                ));
+    }
+
+    public record OccupancyResponse(
+            UUID occupantId,
+            Boolean primary,
+            LocalDate occupiedFrom,
+            LocalDate occupiedToExclusive
+    ) {
+    }
+}

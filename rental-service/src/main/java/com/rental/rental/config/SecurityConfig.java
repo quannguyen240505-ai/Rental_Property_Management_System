@@ -92,7 +92,14 @@ public class SecurityConfig {
                                 "/api/contracts/*/checkout"
                         ).hasRole("OWNER")
 
-                        // Deny all other API requests
+
+                        // Record occupancy: OWNER or STAFF with property access
+                        .requestMatchers(
+                                 HttpMethod.POST,
+                                 "/api/contracts/*/occupancy"
+                        ).hasAnyRole("OWNER", "STAFF")
+
+                         // Deny all other API requests
                         .anyRequest().denyAll()
                 )
 
