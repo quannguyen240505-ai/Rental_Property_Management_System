@@ -91,7 +91,10 @@ class InvoicePaymentReservationMySqlIT extends MySqlIntegrationTestSupport {
     @Test
     void manualAndReservationRaceNeverPostBothAndKeepsDeferredEvidence() throws Exception {
         invoices.issue(invoice, owner);
-        var manualRequest = manualRequest(1000);
+        var approval = approvals.approve(invoice, UUID.randomUUID(),
+                new com.rental.billing.service.PartialPaymentApprovalService.Request(300L, "Test agreement"), owner);
+        var manualRequest = new ManualInvoicePaymentService.Request(300L, ManualInvoicePaymentService.Method.BANK_TRANSFER,
+                "approved-reservation-race", UUID.randomUUID(), approval.id());
         var results = race(() -> reservations.reserve(request(1000)).status().name(), () -> {
             try {
                 manual.apply(invoice, manualRequest, owner);
@@ -108,9 +111,11 @@ class InvoicePaymentReservationMySqlIT extends MySqlIntegrationTestSupport {
         } else {
             assertEquals(List.of(REJECTED.name(), "APPLIED"), results);
             assertEquals(1, ledgerCount());
-            assertEquals(0, invoices.findById(invoice, owner).outstandingAmount());
+            assertEquals(700, invoices.findById(invoice, owner).outstandingAmount());
         }
     }
+
+    @Autowired com.rental.billing.service.PartialPaymentApprovalService approvals;
 
     @Test
     void existingReservationBlocksLedgerAndRetainsEvidenceExactlyOnce() {

@@ -16,7 +16,11 @@ import com.rental.billing.repository.*;
 public class ManualInvoicePaymentService {
     public enum Method { CASH, BANK_TRANSFER }
     public record Request(@NotNull @Positive Long amount,@NotNull Method paymentMethod,
-            @NotBlank @Size(max=100) String reference,@NotNull UUID idempotencyKey) {}
+            @NotBlank @Size(max=100) String reference,@NotNull UUID idempotencyKey, UUID approvalId) {
+        public Request(Long amount, Method paymentMethod, String reference, UUID idempotencyKey) {
+            this(amount, paymentMethod, reference, idempotencyKey, null);
+        }
+    }
     private final InvoiceRepository invoices;
     private final InvoiceLineRepository lines;
     private final JdbcTemplate jdbc;
@@ -63,17 +67,19 @@ public class ManualInvoicePaymentService {
         if (!invoiceKey.equals(claimedInvoice)) {
             throw error(HttpStatus.CONFLICT, "IDEMPOTENCY_KEY_REUSED");
         }
-        var previous=jdbc.queryForList("SELECT invoice_id,amount,manual_method,manual_reference,applied_by FROM payment_applications WHERE idempotency_key=?",
+        String approvalId = Objects.toString(request.approvalId(), null);
+        var previous=jdbc.queryForList("SELECT invoice_id,amount,manual_method,manual_reference,applied_by,partial_approval_id FROM payment_applications WHERE idempotency_key=?",
                 request.idempotencyKey().toString());
         if(!previous.isEmpty()) {
             var row=previous.getFirst();
             if(!invoiceId.toString().equals(row.get("invoice_id")) || request.amount()!=((Number)row.get("amount")).longValue()
                     || !request.paymentMethod().name().equals(row.get("manual_method")) || !reference.equals(row.get("manual_reference"))
-                    || !owner.equals(row.get("applied_by"))) throw error(HttpStatus.CONFLICT,"IDEMPOTENCY_KEY_REUSED");
+                    || !owner.equals(row.get("applied_by")) || !Objects.equals(approvalId, row.get("partial_approval_id")))
+                throw error(HttpStatus.CONFLICT,"IDEMPOTENCY_KEY_REUSED");
             return InvoiceResponse.fromEntity(invoice,lines.findByInvoice_IdOrderByIdAsc(invoice.getId()));
         }
         var pending = jdbc.queryForList("""
-                SELECT invoice_id,amount,payment_method,payment_reference,reported_by
+                SELECT invoice_id,amount,payment_method,payment_reference,reported_by,requested_approval_id
                 FROM manual_payment_reconciliation WHERE idempotency_key = ?
                     OR (invoice_id = ? AND payment_reference = ?)
                 ORDER BY (idempotency_key = ?) DESC
@@ -82,7 +88,8 @@ public class ManualInvoicePaymentService {
             var row = pending.getFirst();
             if (!invoiceKey.equals(row.get("invoice_id")) || request.amount() != ((Number) row.get("amount")).longValue()
                     || !request.paymentMethod().name().equals(row.get("payment_method"))
-                    || !reference.equals(row.get("payment_reference")) || !owner.equals(row.get("reported_by"))) {
+                    || !reference.equals(row.get("payment_reference")) || !owner.equals(row.get("reported_by"))
+                    || !Objects.equals(approvalId, row.get("requested_approval_id"))) {
                 throw error(HttpStatus.CONFLICT, "IDEMPOTENCY_KEY_REUSED");
             }
             throw error(HttpStatus.CONFLICT, "MANUAL_PAYMENT_RECONCILIATION_REQUIRED");
@@ -105,18 +112,21 @@ public class ManualInvoicePaymentService {
         if (!invoice.hasOutstandingPayment()) {
             recordReconciliation(invoiceId, request, owner, reference, null, "INVOICE_NOT_PAYABLE");
         }
-        if (request.amount() < invoice.getTotalAmount() - invoice.getPaidAmount()) {
-            // Until a trusted approval workflow exists, keep the receipt without applying it.
-            recordReconciliation(invoiceId, request, owner, reference, null, "PARTIAL_PAYMENT_APPROVAL_REQUIRED");
+        String approvalRejection = request.approvalId() == null
+                ? (request.amount() < invoice.getTotalAmount() - invoice.getPaidAmount()
+                    ? "PARTIAL_PAYMENT_APPROVAL_REQUIRED" : null)
+                : PartialPaymentApprovalService.rejection(jdbc, request.approvalId(), invoice, request.amount());
+        if (approvalRejection != null) {
+            recordReconciliation(invoiceId, request, owner, reference, null, approvalRejection);
         }
         try { invoice.applyPayment(request.amount()); }
         catch(IllegalArgumentException | IllegalStateException ex) { throw error(HttpStatus.CONFLICT,ex.getMessage()); }
         try {
             jdbc.update("""
-                INSERT INTO payment_applications(id,invoice_id,source_type,manual_reference,manual_method,amount,idempotency_key,applied_by)
-                VALUES (?,?,'MANUAL',?,?,?,?,?)
+                INSERT INTO payment_applications(id,invoice_id,source_type,manual_reference,manual_method,amount,idempotency_key,applied_by,partial_approval_id)
+                VALUES (?,?,'MANUAL',?,?,?,?,?,?)
                 """,UUID.randomUUID().toString(),invoiceId.toString(),reference,request.paymentMethod().name(),
-                    request.amount(),request.idempotencyKey().toString(),owner);
+                    request.amount(),request.idempotencyKey().toString(),owner,approvalId);
             invoices.flush();
             if (invoice.getStatus() == com.rental.billing.entity.InvoiceStatus.PAID) {
                 PaymentExtensionService.closeForPaidInvoice(jdbc, invoice.getId());
@@ -130,10 +140,10 @@ public class ManualInvoicePaymentService {
             jdbc.update("""
                     INSERT INTO manual_payment_reconciliation
                         (idempotency_key, invoice_id, reported_by, amount, payment_method, payment_reference,
-                         reservation_id, reason)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                         reservation_id, reason, requested_approval_id)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, request.idempotencyKey().toString(), invoiceId.toString(), owner, request.amount(),
-                    request.paymentMethod().name(), reference, reservation, reason);
+                    request.paymentMethod().name(), reference, reservation, reason, Objects.toString(request.approvalId(), null));
         } catch (DuplicateKeyException ex) {
             throw error(HttpStatus.CONFLICT, "IDEMPOTENCY_KEY_REUSED");
         }

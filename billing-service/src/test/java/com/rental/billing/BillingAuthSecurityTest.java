@@ -373,6 +373,30 @@ class BillingAuthSecurityTest {
                         .header("X-Service-Identity", "payment-service")).andExpect(status().isUnauthorized());
     }
 
+    @Test
+    void onlyOwnerCanReachApprovalEndpointsAndInvalidAmountsAreRejected() throws Exception {
+        String path = "/api/invoices/" + ROOM_ID + "/partial-payment-approvals";
+        String approvalPath = path + "/" + USER_ID;
+        for (String role : List.of("STAFF", "TENANT", "CUSTOMER")) {
+            activeUser(role);
+            mvc.perform(put(approvalPath).header("Authorization", "Bearer token")
+                    .contentType("application/json").content("{\"amount\":10,\"reason\":\"Signed agreement\"}"))
+                    .andExpect(status().isForbidden());
+            mvc.perform(get(path).header("Authorization", "Bearer token")).andExpect(status().isForbidden());
+        }
+        activeUser("OWNER");
+        for (String body : List.of("{\"amount\":10.5,\"reason\":\"Agreement\"}",
+                "{\"amount\":0,\"reason\":\"Agreement\"}", "{\"amount\":10,\"reason\":\" \"}")) {
+            mvc.perform(put(approvalPath).header("Authorization", "Bearer token")
+                    .contentType("application/json").content(body)).andExpect(status().isBadRequest());
+        }
+        verifyNoInteractions(context.getBean(com.rental.billing.service.PartialPaymentApprovalService.class));
+        mvc.perform(put(approvalPath).header("Authorization", "Bearer token")
+                .contentType("application/json").content("{\"amount\":10,\"reason\":\"Agreement\"}"))
+                .andExpect(status().isOk());
+        mvc.perform(get(path).header("Authorization", "Bearer token")).andExpect(status().isOk());
+    }
+
     private void activeUser(String role) {
         authBody = """
                 {
@@ -431,6 +455,13 @@ class BillingAuthSecurityTest {
         }
         @Bean com.rental.billing.service.ManualInvoicePaymentService manualPayments() {
             return mock(com.rental.billing.service.ManualInvoicePaymentService.class);
+        }
+        @Bean com.rental.billing.service.PartialPaymentApprovalService approvals() {
+            return mock(com.rental.billing.service.PartialPaymentApprovalService.class);
+        }
+        @Bean com.rental.billing.controller.PartialPaymentApprovalController approvalController(
+                com.rental.billing.service.PartialPaymentApprovalService approvals) {
+            return new com.rental.billing.controller.PartialPaymentApprovalController(approvals);
         }
         @Bean com.rental.billing.service.InvoiceAccountService accounts() {
             return mock(com.rental.billing.service.InvoiceAccountService.class);

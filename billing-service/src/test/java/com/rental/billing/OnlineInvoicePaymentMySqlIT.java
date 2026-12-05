@@ -158,7 +158,7 @@ class OnlineInvoicePaymentMySqlIT extends MySqlIntegrationTestSupport {
         assertEquals(CHECKOUT_STARTED, reservations.find(remaining.paymentTransactionId()).orElseThrow().status());
 
         UUID other = createIssuedInvoice();
-        seedHistoricalManualPayment(other, 300, "CASH", "historical-partial");
+        manual.apply(other, approvedReceipt(other, 300, "approved-partial"), owner);
         var event = prepared(other, 700);
         assertEquals(700, online.applyVerified(event).ack().appliedAmount());
         assertEquals(0, invoices.findById(other, owner).outstandingAmount());
@@ -190,8 +190,8 @@ class OnlineInvoicePaymentMySqlIT extends MySqlIntegrationTestSupport {
 
     @Test
     void onlineAndManualShareInvoiceLockAndKeepManualEvidence() throws Exception {
+        var report = approvedReceipt(invoice, 300, "approved-race");
         var event = prepared(invoice, 1000);
-        var report = manualRequest(1000);
         var results = race(() -> online.applyVerified(event).ack().applicationId().toString(), () -> {
             var conflict = assertThrows(ResponseStatusException.class, () -> manual.apply(invoice, report, owner));
             return conflict.getReason();
@@ -202,6 +202,16 @@ class OnlineInvoicePaymentMySqlIT extends MySqlIntegrationTestSupport {
         assertEquals(1, count("SELECT COUNT(*) FROM manual_payment_reconciliation WHERE idempotency_key=?",
                 report.idempotencyKey().toString()));
         assertEquals(0, invoices.findById(invoice, owner).outstandingAmount());
+        assertEquals(0, count("SELECT COUNT(*) FROM payment_applications WHERE partial_approval_id=?", report.approvalId().toString()));
+    }
+
+    @Autowired com.rental.billing.service.PartialPaymentApprovalService approvals;
+
+    private ManualInvoicePaymentService.Request approvedReceipt(UUID invoiceId, long amount, String reference) {
+        var approval = approvals.approve(invoiceId, UUID.randomUUID(),
+                new com.rental.billing.service.PartialPaymentApprovalService.Request(amount, "Test agreement"), owner);
+        return new ManualInvoicePaymentService.Request(amount, ManualInvoicePaymentService.Method.CASH,
+                reference, UUID.randomUUID(), approval.id());
     }
 
     @Test

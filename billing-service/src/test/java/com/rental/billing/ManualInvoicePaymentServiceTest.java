@@ -49,7 +49,7 @@ class ManualInvoicePaymentServiceTest {
         assertEquals(0L, invoice.getPaidAmount());
         verify(jdbc).update(contains("INSERT INTO manual_payment_reconciliation"), eq(key.toString()),
                 eq(id.toString()), eq(owner.toString()), eq(1000000L), eq("CASH"), eq("cash-receipt-1"),
-                isNull(), eq("PARTIAL_PAYMENT_APPROVAL_REQUIRED"));
+                isNull(), eq("PARTIAL_PAYMENT_APPROVAL_REQUIRED"), isNull());
         verify(invoices, never()).flush();
     }
     @Test void otherOwnerCannotApplyOrLookUpPayment(){

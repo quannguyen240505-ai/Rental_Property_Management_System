@@ -307,6 +307,8 @@ Không có endpoint `POST /api/public/viewing-appointments` hoặc endpoint `res
 | `POST` | `/api/invoices/{id}/issue` | OWNER | Phát hành hóa đơn `ISSUED` | IMPLEMENTED |
 | `POST` | `/api/invoices/{id}/manual-payments` | OWNER có mapping tới khu của hóa đơn | Ghi nhận tiền mặt/chuyển khoản thực nhận | IMPLEMENTED |
 | `GET` | `/api/invoices/{id}/manual-payments/{key}` | OWNER có mapping tới khu của hóa đơn | Tra cứu kết quả ghi nhận theo UUID idempotency | IMPLEMENTED |
+| `PUT` | `/api/invoices/{id}/partial-payment-approvals/{approvalId}` | OWNER có mapping tới khu của hóa đơn | Ghi nhận phê duyệt trước khi thu tiền | IMPLEMENTED |
+| `GET` | `/api/invoices/{id}/partial-payment-approvals` | OWNER có mapping tới khu của hóa đơn | Lịch sử phê duyệt và liên kết ledger | IMPLEMENTED |
 | `GET` | `/api/debts` | OWNER/STAFF theo khu | Tổng hợp công nợ theo quyền | DESIGN |
 | `GET` | `/api/debts/me` | TENANT | Công nợ của tôi | DESIGN |
 | `POST` | `/api/invoices/{id}/payment-extensions` | TENANT sở hữu hóa đơn còn dư nợ | Gửi yêu cầu xin gia hạn | IMPLEMENTED |
@@ -322,11 +324,32 @@ Chi tiết hợp đồng gia hạn, quyền và lỗi API được ghi trong [In
 
 - POST là xác nhận đã thực nhận tiền ngoài hệ thống. Chỉ gửi sau khi OWNER kiểm tra tiền mặt hoặc chuyển khoản. Yêu cầu dự định thanh toán và checkout online dùng luồng riêng. Payload gồm `amount` là số nguyên VND dương, `paymentMethod` là `CASH` hoặc `BANK_TRANSFER`, `reference` tối đa 100 ký tự và `idempotencyKey` là UUID.
 - Billing lấy UUID OWNER từ bearer đã xác thực và khu trọ từ hóa đơn trong database. Cấu hình server `billing.manual-payment.owner-properties` ánh xạ UUID OWNER sang tập UUID khu trọ. Thiếu mapping thì trả `403 MANUAL_PAYMENT_PROPERTY_FORBIDDEN`. STAFF, TENANT, header tự khai và dữ liệu FE không cấp quyền. Cấu hình hiện là snapshot do vận hành quản lý. Trước khi bật luồng ghi nhận, phải xác minh nguồn mapping và có quy trình thu hồi/cập nhật trên mọi instance khi quyền thay đổi. Việc thay đổi phân công trong hệ thống khác không tự đồng bộ vào snapshot.
-- Retry cùng khóa dùng lại cùng hóa đơn, số tiền, phương thức, tham chiếu sau khi trim và UUID người ghi nhận. Billing so sánh trực tiếp các trường đã lưu. Khớp với ledger trả hóa đơn hiện tại mà không ghi lần thứ hai. Payload khác với bản ghi đã ràng buộc trả `409 IDEMPOTENCY_KEY_REUSED`. Khi kết quả chưa rõ, giữ khóa và payload để tra cứu hoặc gửi lại. Rollback kỹ thuật giải phóng khóa đã tạo trong transaction để có thể retry.
+- Retry cùng khóa dùng lại cùng hóa đơn, số tiền, phương thức, tham chiếu sau khi trim, UUID người ghi nhận và `approvalId` nếu có. Billing so sánh trực tiếp các trường đã lưu. Khớp với ledger trả hóa đơn hiện tại mà không ghi lần thứ hai. Payload khác với bản ghi đã ràng buộc trả `409 IDEMPOTENCY_KEY_REUSED`. Khi kết quả chưa rõ, giữ khóa và payload để tra cứu hoặc gửi lại. Rollback kỹ thuật giải phóng khóa đã tạo trong transaction để có thể retry.
 - GET trả hóa đơn hiện tại nếu tìm thấy giao dịch manual đã áp dụng theo khóa và hóa đơn, `409 MANUAL_PAYMENT_RECONCILIATION_REQUIRED` nếu khoản đã được lưu đối soát theo khóa gốc của OWNER, hoặc `404` khi không có kết quả tương ứng. FE chỉ cập nhật công nợ từ phản hồi backend hoặc tải lại. Phản hồi đối soát không cập nhật công nợ.
 - Billing dùng cùng khóa hóa đơn với online reservation và online ledger. Khoản hợp lệ bằng toàn bộ dư nợ được áp dụng trong một transaction cùng ledger, hóa đơn và việc đóng extension `PENDING` sang `CLOSED_PAID`. Khoản đã thực nhận nhưng gặp reservation online còn hiệu lực, vượt dư nợ, hóa đơn không thể thanh toán hoặc thiếu phê duyệt từng phần được lưu đối soát và trả `409 MANUAL_PAYMENT_RECONCILIATION_REQUIRED`. Đối soát giữ bằng chứng, không tự ghi giảm công nợ và không tự hoàn tiền.
 - Billing V9 thêm `manual_payment_request_keys` để tuần tự hóa cùng khóa qua ledger và reconciliation. Migration chỉ thêm bảng, giữ nguyên dữ liệu lịch sử và các migration cũ. Payment ở V8.
-- MAN-02 **DEFERRED** tới khi Quân chốt contract bằng chứng phê duyệt thanh toán từng phần. MAN-04 chỉ **PASS với dữ liệu lịch sử**. MAN-05 **DEFERRED một phần**. Đã kiểm tra lịch sử nhiều giao dịch từ khoản thu lịch sử và lần tất toán, còn chuỗi khoản từng phần mới phụ thuộc MAN-02.
+- SOA-10C.2 bổ sung luồng phê duyệt từng phần trước khi thu. Xem [Partial payment approval](#partial-payment-approval-soa-10c2).
+
+### Partial payment approval (SOA-10C.2)
+
+- PUT dùng `approvalId` là UUID do client tạo, giữ nguyên khi retry. Body ví dụ `{"amount":300000,"reason":"Hai bên đã thống nhất khoản đầu đợt"}`. `amount` là số nguyên VND dương và nhỏ hơn dư nợ tại lúc phê duyệt. `reason` không rỗng, tối đa 500 ký tự. Server lấy OWNER từ principal và khu trọ từ hóa đơn trong database. Thao tác này không ghi ledger hoặc reconciliation.
+- PUT và GET trả dữ liệu phê duyệt gồm `id`, `invoiceId`, `propertyId`, `approvedBy`, `amount`, `reason`, `approvedAt` (UTC), `status` và `applicationId` (nullable). GET trả mảng theo thời gian giảm dần. `AVAILABLE` nghĩa là chưa sử dụng. Dư nợ và reservation vẫn được kiểm tra lại lúc ghi nhận tiền. Retry PUT cùng OWNER, invoice, amount và reason đã chuẩn hóa trả bản ghi hiện tại, kể cả sau khi đã sử dụng. Đổi payload trả `409 APPROVAL_ID_REUSED`. Dữ liệu đầu vào không hợp lệ trả 400, thiếu quyền hoặc mapping trả 403, hóa đơn không tồn tại trả 404, số tiền không còn là một phần dư nợ trả `409 APPROVAL_AMOUNT_MUST_BE_PARTIAL` khi tạo mới.
+- Sau khi OWNER xác minh tiền đã nhận, gửi POST manual payment với `approvalId` nếu áp dụng phê duyệt. Ví dụ `{"amount":300000,"paymentMethod":"CASH","reference":"QA-RECEIPT-01","idempotencyKey":"10000000-0000-4000-8000-000000000001","approvalId":"10000000-0000-4000-8000-000000000002"}`. Không gửi POST này để thử khả năng thanh toán hoặc chỉ để lưu thỏa thuận.
+- **Thiết kế MVP chờ Leader xác nhận:** mỗi phê duyệt cho phép một khoản thu đúng số tiền, thuộc cùng hóa đơn và khu trọ. Billing kiểm tra phạm vi OWNER ghi nhận, khóa hóa đơn, kiểm tra dư nợ và reservation, liên kết approval với payment application và cập nhật hóa đơn trong cùng transaction. Trạng thái `USED` được suy ra từ ledger đã commit. Nếu lỗi kỹ thuật, toàn bộ khoản ghi và liên kết rollback. Không thêm hết hạn, hủy phê duyệt hoặc yêu cầu từ TENANT.
+- Khoản đã thực nhận mà không thể apply giữ evidence trong manual reconciliation, gồm approval UUID đã gửi nếu có. API trả `409 MANUAL_PAYMENT_RECONCILIATION_REQUIRED`. Lý do lưu gồm approval thiếu, sai hóa đơn, sai amount, đã dùng, reservation active hoặc số thu lớn hơn dư nợ. Khoản không hợp lệ ở tầng request hoặc thao tác chỉ tạo approval không tạo evidence thực nhận. Không release, hoàn tiền hoặc sửa ledger tự động.
+- Billing V10 thêm bảng approval, FK/unique nullable từ ledger và trường UUID approval đã gửi trên reconciliation. Dữ liệu lịch sử giữ nguyên, không backfill approval. Payment giữ V8. Online vẫn yêu cầu toàn bộ dư nợ. Billing giữ trạng thái lưu `PARTIALLY_PAID` sau lần thu một phần; API hiện có tiếp tục diễn giải hóa đơn đã quá hạn là `OVERDUE`. Sau tất toán, `PAID` đóng extension đang `PENDING`.
+- Mapping OWNER–khu hiện là snapshot và là blocker production cho tới khi có nguồn phân quyền và cơ chế thu hồi quyền trên mọi instance. Workload transport Payment–Billing và checkout thật vẫn khóa. STAFF collection/cash handover theo SOA-10D và quy tắc gia hạn 2 lần/15 ngày nằm ngoài phạm vi này.
+- MAN-02, MAN-04 và MAN-05 **PASS trong QA**. Test Billing MySQL áp dụng approval mới, xác minh `PARTIALLY_PAID` và dư nợ thực tế, rồi ghi hai khoản từng phần với approval độc lập và tất toán với ba bút toán lịch sử.
+
+| Tiêu chí SOA-10C.2 | Kết quả QA và phạm vi |
+|---|---|
+| PART-01–06 | PASS. Tạo approval không thay đổi công nợ, kiểm tra role, phạm vi, mặc định từ chối và dữ liệu không hợp lệ. |
+| PART-07–13 | PASS. Điều kiện apply, approval sai hoặc đã dùng, idempotency và conflict. |
+| PART-14–18 | PASS. Dư nợ sau nhiều khoản từng phần, manual/online tất toán và đóng extension. |
+| PART-19–24 | PASS. Race cùng approval, reservation và online ledger, rollback/retry, bảo toàn bằng chứng đối soát. |
+| PART-25 | PASS. MySQL từ schema sạch và V9→V10 với dữ liệu lịch sử, gồm ACK đã commit. |
+| PART-26–28 | PASS. Hai thao tác FE độc lập, quyền hiển thị, validation, retry và conflict. |
+| PART-29–32 | PASS. Billing, Payment, Angular regression, package/build và kiểm tra khóa workload/checkout thật. |
 
 ## 7. Payment — Quốc (`payment-service`)
 

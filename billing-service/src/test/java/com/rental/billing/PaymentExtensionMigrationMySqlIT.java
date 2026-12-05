@@ -14,7 +14,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 class PaymentExtensionMigrationMySqlIT {
     @Test
-    void upgradesV4ThroughV8AndPreservesInvoiceHistory() {
+    void upgradesV4ThroughV10AndPreservesInvoiceHistory() {
         String url = System.getenv("BILLING_IT_MIGRATION_DB_URL");
         assumeTrue(url != null, "Requires a separate empty local MySQL migration schema");
         String schema = MySqlIntegrationTestSupport.DatabaseGuard.schema(url);
@@ -130,7 +130,7 @@ class PaymentExtensionMigrationMySqlIT {
         String transaction = uuid();
         jdbc.update("INSERT INTO billing_online_payment_events(event_id,payment_transaction_id,fingerprint) VALUES (?,?,UNHEX(SHA2('fixture',256)))", event, transaction);
         jdbc.update("INSERT INTO billing_online_payment_decisions(payment_transaction_id,fingerprint,rejection_reason) VALUES (?,UNHEX(SHA2('fixture',256)),'FIXTURE')", transaction);
-        var finalMigration = Flyway.configure().dataSource(dataSource).load();
+        var finalMigration = Flyway.configure().dataSource(dataSource).target("9").load();
         assertEquals(1, finalMigration.migrate().migrationsExecuted);
         assertEquals("9", finalMigration.info().current().getVersion().getVersion());
         assertEquals(transaction, jdbc.queryForObject(
@@ -144,6 +144,65 @@ class PaymentExtensionMigrationMySqlIT {
         assertEquals(v5Extensions, jdbc.queryForList("SELECT * FROM invoice_payment_extensions ORDER BY id"));
         assertEquals(beforeLines, jdbc.queryForList("SELECT * FROM invoice_lines ORDER BY id"));
         assertEquals(beforeLedger, jdbc.queryForList("SELECT * FROM payment_applications ORDER BY id"));
+
+        jdbc.update("""
+                INSERT INTO manual_payment_request_keys(idempotency_key, invoice_id)
+                SELECT idempotency_key, invoice_id FROM manual_payment_reconciliation
+                """);
+        String onlineInvoice = uuid();
+        String onlineReservation = uuid();
+        String onlineTransaction = uuid();
+        String onlineEvent = uuid();
+        String onlineApplication = uuid();
+        jdbc.update("""
+                INSERT INTO invoices (id, property_id, room_id, contract_id, tenant_user_id, billing_period,
+                    status, issue_date, due_date, original_due_date, total_amount, paid_amount, created_by)
+                SELECT ?, property_id, room_id, ?, tenant_user_id, billing_period,
+                    'PAID', issue_date, due_date, original_due_date, 100, 100, created_by
+                FROM invoices WHERE id = ?
+                """, onlineInvoice, uuid(), reservedInvoice.get("id"));
+        jdbc.update("""
+                INSERT INTO invoice_payment_reservations
+                    (id, invoice_id, payment_transaction_id, tenant_user_id, requested_amount, currency,
+                     status, resolved_at, resolution_reason, resolution_evidence_reference)
+                VALUES (?, ?, ?, ?, 100, 'VND', 'APPLIED', UTC_TIMESTAMP(6), 'ONLINE_LEDGER_APPLIED', ?)
+                """, onlineReservation, onlineInvoice, onlineTransaction, reservedInvoice.get("tenant_user_id"), onlineEvent);
+        jdbc.update("""
+                INSERT INTO payment_applications
+                    (id, invoice_id, source_type, payment_transaction_id, amount, idempotency_key)
+                VALUES (?, ?, 'PAYMENT_SERVICE', ?, 100, ?)
+                """, onlineApplication, onlineInvoice, onlineTransaction, "online-payment:" + onlineTransaction);
+        jdbc.update("""
+                INSERT INTO billing_online_payment_events(event_id, payment_transaction_id, fingerprint)
+                VALUES (?, ?, UNHEX(SHA2('historical-ack',256)))
+                """, onlineEvent, onlineTransaction);
+        jdbc.update("""
+                INSERT INTO billing_online_payment_decisions(payment_transaction_id, fingerprint, application_id)
+                VALUES (?, UNHEX(SHA2('historical-ack',256)), ?)
+                """, onlineTransaction, onlineApplication);
+        var v9Invoices = jdbc.queryForList("SELECT * FROM invoices ORDER BY id");
+        var v9Ledger = jdbc.queryForList("SELECT * FROM payment_applications ORDER BY id");
+        var v9Reservations = jdbc.queryForList("SELECT * FROM invoice_payment_reservations ORDER BY id");
+        var oldKeys = jdbc.queryForList("SELECT * FROM manual_payment_request_keys ORDER BY idempotency_key");
+        var events = jdbc.queryForList("SELECT event_id, payment_transaction_id, HEX(fingerprint) FROM billing_online_payment_events ORDER BY event_id");
+        var decisions = jdbc.queryForList("SELECT payment_transaction_id, HEX(fingerprint), application_id, rejection_reason FROM billing_online_payment_decisions ORDER BY payment_transaction_id");
+        var v10 = Flyway.configure().dataSource(dataSource).load();
+        assertEquals(1, v10.migrate().migrationsExecuted);
+        assertEquals("10", v10.info().current().getVersion().getVersion());
+        var upgradedLedger = jdbc.queryForList("SELECT * FROM payment_applications ORDER BY id");
+        upgradedLedger.forEach(row -> assertNull(row.remove("partial_approval_id")));
+        var upgradedCases = jdbc.queryForList("SELECT * FROM manual_payment_reconciliation ORDER BY idempotency_key");
+        upgradedCases.forEach(row -> assertNull(row.remove("requested_approval_id")));
+        assertEquals(v9Ledger, upgradedLedger);
+        assertEquals(oldCases, upgradedCases);
+        assertEquals(oldKeys, jdbc.queryForList("SELECT * FROM manual_payment_request_keys ORDER BY idempotency_key"));
+        assertEquals(events, jdbc.queryForList("SELECT event_id, payment_transaction_id, HEX(fingerprint) FROM billing_online_payment_events ORDER BY event_id"));
+        assertEquals(decisions, jdbc.queryForList("SELECT payment_transaction_id, HEX(fingerprint), application_id, rejection_reason FROM billing_online_payment_decisions ORDER BY payment_transaction_id"));
+        assertEquals(v9Reservations, jdbc.queryForList("SELECT * FROM invoice_payment_reservations ORDER BY id"));
+        assertEquals(v9Invoices, jdbc.queryForList("SELECT * FROM invoices ORDER BY id"));
+        assertEquals(v5Extensions, jdbc.queryForList("SELECT * FROM invoice_payment_extensions ORDER BY id"));
+        assertEquals(beforeLines, jdbc.queryForList("SELECT * FROM invoice_lines ORDER BY id"));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM partial_payment_approvals", Integer.class));
     }
 
     @Test

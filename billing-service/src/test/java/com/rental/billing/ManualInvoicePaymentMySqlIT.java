@@ -9,19 +9,48 @@ import org.springframework.web.server.ResponseStatusException;
 import com.rental.billing.dto.*;
 import com.rental.billing.entity.*;
 import com.rental.billing.service.ManualInvoicePaymentService;
+import com.rental.billing.service.PartialPaymentApprovalService;
+import com.rental.billing.service.ManualPaymentOwnerScope;
+import com.rental.billing.service.PaymentExtensionService;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 /** Real MySQL/JPA/JDBC transactions; the external contract verifier is mocked by test support. */
 class ManualInvoicePaymentMySqlIT extends MySqlIntegrationTestSupport {
     @Autowired ManualInvoicePaymentService manual;
+    @Autowired PartialPaymentApprovalService approvals;
+    @Autowired PaymentExtensionService extensions;
     UUID invoiceId;
     UUID tenantId;
     @Autowired com.rental.billing.service.InvoiceAccountService accounts;
     @BeforeEach void invoiceFixture() {
+        installOwnerScope(Map.of(UUID.fromString(owner.getName()), Set.of(UUID.fromString(propertyId))));
         tenantId=UUID.randomUUID();
         var request=new InvoiceRequest(UUID.fromString(propertyId),UUID.fromString(roomId),UUID.randomUUID(),tenantId,
                 "2026-12",List.of(new InvoiceLineRequest(InvoiceLineType.RENT,"IT rent",BigDecimal.ONE,1000000L)));
         invoiceId=UUID.fromString(invoices.create(request,owner).id());invoices.issue(invoiceId,owner);
+    }
+
+    private void installOwnerScope(Map<UUID, Set<UUID>> mapping) {
+        var realScope = new ManualPaymentOwnerScope(new ManualPaymentOwnerScope.Assignments(mapping));
+        doAnswer(call -> {
+            realScope.require(call.getArgument(0), call.getArgument(1));
+            return null;
+        }).when(manualOwnerScope).require(anyString(), anyString());
+    }
+
+    @Test void approvalAndLookupDenyOwnerOutsideScopeAndWhenMappingMissing() {
+        var request = new PartialPaymentApprovalService.Request(100L, "Agreement");
+        var foreignOwner = new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                UUID.randomUUID().toString(), null, owner.getAuthorities());
+        assertEquals(403, assertThrows(ResponseStatusException.class,
+                () -> approvals.approve(invoiceId, UUID.randomUUID(), request, foreignOwner)).getStatusCode().value());
+        assertEquals(403, assertThrows(ResponseStatusException.class,
+                () -> approvals.list(invoiceId, foreignOwner)).getStatusCode().value());
+        installOwnerScope(Map.of());
+        assertEquals(403, assertThrows(ResponseStatusException.class,
+                () -> approvals.approve(invoiceId, UUID.randomUUID(), request, owner)).getStatusCode().value());
+        assertEquals(0, count("SELECT COUNT(*) FROM partial_payment_approvals WHERE invoice_id=?", invoiceId.toString()));
     }
     @Test void concurrentSameKeyAppliesMoneyOnlyOnce() throws Exception {
         UUID key=UUID.randomUUID();
@@ -79,6 +108,99 @@ class ManualInvoicePaymentMySqlIT extends MySqlIntegrationTestSupport {
                 () -> manual.apply(invoiceId, request(500000,key,"partial"), owner)).getReason());
         assertEquals(1L, count("SELECT COUNT(*) FROM manual_payment_reconciliation WHERE invoice_id=? AND reason='PARTIAL_PAYMENT_APPROVAL_REQUIRED'", invoiceId.toString()));
         assertEquals(0L, count("SELECT COUNT(*) FROM payment_applications WHERE invoice_id=?", invoiceId.toString()));
+    }
+
+    @Test void approvedReceiptsReduceOnlyTheirAmountsAndPreserveInvoiceHistory() {
+        var initial = invoices.findById(invoiceId, owner);
+        UUID first = approve(300000);
+        UUID second = approve(200000);
+        assertEquals(0L, invoices.findById(invoiceId, owner).paidAmount());
+        assertEquals(0, count("SELECT COUNT(*) FROM manual_payment_reconciliation WHERE invoice_id=?", invoiceId.toString()));
+        assertEquals(PartialPaymentApprovalService.Status.AVAILABLE,
+                approvals.approve(invoiceId, first, new PartialPaymentApprovalService.Request(300000L, "Installment agreement"), owner).status());
+        assertEquals("APPROVAL_ID_REUSED", assertThrows(ResponseStatusException.class,
+                () -> approvals.approve(invoiceId, first, new PartialPaymentApprovalService.Request(300000L, "Changed agreement"), owner)).getReason());
+        var receipt = approvedReceipt(300000, first, "first");
+        var partial = manual.apply(invoiceId, receipt, owner);
+        assertEquals(InvoiceStatus.PARTIALLY_PAID, partial.status());
+        assertEquals(700000, partial.outstandingAmount());
+        assertEquals(partial, manual.apply(invoiceId, receipt, owner));
+        assertEquals("IDEMPOTENCY_KEY_REUSED", assertThrows(ResponseStatusException.class, () ->
+                manual.apply(invoiceId, new ManualInvoicePaymentService.Request(
+                        receipt.amount(), receipt.paymentMethod(), receipt.reference(), receipt.idempotencyKey(), second), owner)).getReason());
+        assertEquals(500000, manual.apply(invoiceId, approvedReceipt(200000, second, "second"), owner).outstandingAmount());
+        var tenant = new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                tenantId.toString(), null, List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_TENANT")));
+        var extension = extensions.request(invoiceId, "Need time to settle", initial.dueDate().plusDays(3), tenant);
+        var paid = manual.apply(invoiceId, request(500000, UUID.randomUUID(), "final"), owner);
+        assertEquals(InvoiceStatus.PAID, paid.status());
+        assertEquals(0, paid.outstandingAmount());
+        assertEquals(initial.lines(), paid.lines());
+        assertEquals(initial.dueDate(), paid.dueDate());
+        assertEquals(initial.originalDueDate(), paid.originalDueDate());
+        assertEquals(3, accounts.paymentHistory(invoiceId, owner).size());
+        assertEquals(PaymentExtensionService.Status.CLOSED_PAID, extensions.history(invoiceId, tenant).stream()
+                .filter(row -> row.id().equals(extension.id())).findFirst().orElseThrow().status());
+        assertTrue(approvals.list(invoiceId, owner).stream().allMatch(row ->
+                row.status() == PartialPaymentApprovalService.Status.USED && row.applicationId() != null));
+    }
+
+    @Test void wrongInvoiceAmountOrStaleBalanceRetainsActualReceiptOnly() {
+        UUID approval = approve(700000);
+        UUID other = UUID.fromString(invoices.create(new InvoiceRequest(UUID.fromString(propertyId), UUID.fromString(roomId),
+                UUID.randomUUID(), tenantId, "2026-12",
+                List.of(new InvoiceLineRequest(InvoiceLineType.RENT, "Other rent", BigDecimal.ONE, 1000000L))), owner).id());
+        invoices.issue(other, owner);
+        assertEquals("MANUAL_PAYMENT_RECONCILIATION_REQUIRED", outcome(other, approvedReceipt(700000, approval, "wrong-invoice")));
+        assertEquals("MANUAL_PAYMENT_RECONCILIATION_REQUIRED", outcome(invoiceId, approvedReceipt(600000, approval, "wrong-amount")));
+        manual.apply(invoiceId, approvedReceipt(400000, approve(400000), "valid-first"), owner);
+        assertEquals("MANUAL_PAYMENT_RECONCILIATION_REQUIRED", outcome(invoiceId, approvedReceipt(700000, approval, "stale")));
+        manual.apply(invoiceId, request(600000, UUID.randomUUID(), "settle"), owner);
+        assertEquals("MANUAL_PAYMENT_RECONCILIATION_REQUIRED", outcome(invoiceId, approvedReceipt(700000, approval, "paid")));
+        assertEquals(4, count("SELECT COUNT(*) FROM manual_payment_reconciliation WHERE requested_approval_id=?", approval.toString()));
+        assertEquals(0, count("SELECT COUNT(*) FROM payment_applications WHERE partial_approval_id=?", approval.toString()));
+    }
+
+    @Test void twoReceiptsCannotConsumeTheSameApproval() throws Exception {
+        UUID approval = approve(300000);
+        var results = race(() -> outcome(invoiceId, approvedReceipt(300000, approval, "concurrent-a")),
+                () -> outcome(invoiceId, approvedReceipt(300000, approval, "concurrent-b")));
+        assertEquals(Set.of("APPLIED", "MANUAL_PAYMENT_RECONCILIATION_REQUIRED"), new HashSet<>(results));
+        assertEquals(1, count("SELECT COUNT(*) FROM payment_applications WHERE partial_approval_id=?", approval.toString()));
+        assertEquals(1, count("SELECT COUNT(*) FROM manual_payment_reconciliation WHERE requested_approval_id=? AND reason='PARTIAL_PAYMENT_APPROVAL_ALREADY_USED'", approval.toString()));
+    }
+
+    @Test void lateFailureRollsBackApprovalConsumptionAndSameReceiptCanRetry() {
+        UUID approval = approve(300000);
+        var receipt = approvedReceipt(300000, approval, "rollback");
+        jdbc.execute("""
+                CREATE TRIGGER soa10c2_reject_invoice_update BEFORE UPDATE ON invoices FOR EACH ROW
+                BEGIN
+                    IF NEW.id = '%s' AND NEW.paid_amount > OLD.paid_amount THEN
+                        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'SOA10C2_TEST_FAILURE';
+                    END IF;
+                END
+                """.formatted(invoiceId));
+        try {
+            assertThrows(RuntimeException.class, () -> manual.apply(invoiceId, receipt, owner));
+            assertEquals(0L, invoices.findById(invoiceId, owner).paidAmount());
+            assertEquals(0, count("SELECT COUNT(*) FROM manual_payment_request_keys WHERE idempotency_key=?", receipt.idempotencyKey().toString()));
+            assertEquals(PartialPaymentApprovalService.Status.AVAILABLE, approvals.list(invoiceId, owner).getFirst().status());
+        } finally {
+            jdbc.execute("DROP TRIGGER soa10c2_reject_invoice_update");
+        }
+        assertEquals(300000, manual.apply(invoiceId, receipt, owner).paidAmount());
+        assertEquals(PartialPaymentApprovalService.Status.USED, approvals.list(invoiceId, owner).getFirst().status());
+    }
+
+    private UUID approve(long amount) {
+        return approvals.approve(invoiceId, UUID.randomUUID(),
+                new PartialPaymentApprovalService.Request(amount, "Installment agreement"), owner).id();
+    }
+
+    private ManualInvoicePaymentService.Request approvedReceipt(long amount, UUID approval, String reference) {
+        return new ManualInvoicePaymentService.Request(amount, ManualInvoicePaymentService.Method.CASH,
+                reference, UUID.randomUUID(), approval);
     }
     @Test void oneKeyCannotCreateBothLedgerAndReconciliationAcrossInvoices() throws Exception {
         var otherRequest = new InvoiceRequest(UUID.fromString(propertyId), UUID.fromString(roomId),

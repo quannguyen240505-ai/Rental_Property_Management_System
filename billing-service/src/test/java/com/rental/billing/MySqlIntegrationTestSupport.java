@@ -123,6 +123,7 @@ abstract class MySqlIntegrationTestSupport {
                     WHERE i.property_id = ?
                     """, propertyId);
             jdbc.update("DELETE FROM payment_applications WHERE invoice_id IN (SELECT id FROM invoices WHERE property_id=?)", propertyId);
+            jdbc.update("DELETE FROM partial_payment_approvals WHERE property_id=?", propertyId);
             // Remove replacement leaves first to satisfy the invoice self-reference.
             while (jdbc.update("""
                     DELETE i FROM invoices i
