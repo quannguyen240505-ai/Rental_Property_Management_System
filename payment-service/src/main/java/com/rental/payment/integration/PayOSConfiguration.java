@@ -15,7 +15,7 @@ import org.springframework.core.type.AnnotatedTypeMetadata;
 @Conditional(PayOSConfiguration.Enabled.class)
 class PayOSConfiguration {
     @Bean
-    PaymentProvider payOSPaymentProvider(PayOSCheckoutStore store, Environment env) {
+    PayOSPaymentProvider payOSPaymentProvider(PayOSCheckoutStore store, Environment env) {
         var http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3))
                 .followRedirects(HttpClient.Redirect.NEVER).build();
         return new PayOSPaymentProvider(store, http, URI.create("https://api-merchant.payos.vn"),

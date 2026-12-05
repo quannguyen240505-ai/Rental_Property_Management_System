@@ -2,6 +2,8 @@ package com.rental.payment.config;
 
 import java.io.IOException;
 
+import com.rental.payment.controller.PayOSWebhookController;
+
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletResponse;
 
@@ -20,6 +22,7 @@ import org.springframework.security.oauth2.server.resource.web.authentication.Be
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.AnonymousAuthenticationFilter;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 
 @Configuration
 public class SecurityConfig {
@@ -35,7 +38,8 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain securityFilterChain(
             HttpSecurity http,
-            OpaqueTokenIntrospector introspector) throws Exception {
+            OpaqueTokenIntrospector introspector,
+            @Value("${PAYOS_WEBHOOK_ENABLED:false}") boolean payosWebhookEnabled) throws Exception {
 
         AuthenticationEntryPoint unauthorized =
                 (request, response, exception) -> {
@@ -45,7 +49,11 @@ public class SecurityConfig {
 
         var provider = new OpaqueTokenAuthenticationProvider(introspector);
         var manager = new ProviderManager(provider);
+        var webhook = PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, PayOSWebhookController.PATH);
         var bearerFilter = new BearerTokenAuthenticationFilter(manager);
+        var resolver = new org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver();
+        bearerFilter.setBearerTokenResolver(request -> payosWebhookEnabled && webhook.matches(request)
+                ? null : resolver.resolve(request));
 
         bearerFilter.setAuthenticationEntryPoint(unauthorized);
         bearerFilter.setAuthenticationFailureHandler(
@@ -71,6 +79,8 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ERROR)
                         .permitAll()
+                        .requestMatchers(webhook).access((authentication, request) ->
+                                new org.springframework.security.authorization.AuthorizationDecision(payosWebhookEnabled))
                         .requestMatchers(HttpMethod.GET, "/actuator/health")
                         .permitAll()
                         .requestMatchers(HttpMethod.GET, "/demo", "/demo/**").permitAll()

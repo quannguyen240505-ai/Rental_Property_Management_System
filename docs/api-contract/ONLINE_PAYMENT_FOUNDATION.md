@@ -22,7 +22,7 @@ Reuse the existing transaction route family. Gateway already forwards /api/payme
 |---|---|
 | POST /api/payments/transactions | TENANT only. UUID Idempotency-Key and body containing invoiceId and integer VND amount. Returns 202 with id, invoiceId, amount, currency, provider, status, checkoutUrl and billingApplied. |
 | GET /api/payments/transactions/{id} | TENANT reads a managed transaction belonging to their principal. Unknown, legacy and foreign ids return 404. Replies use Cache-Control no-store. |
-| POST /api/payments/provider/callback | Deferred to SOA-13. SOA-12B verifies callback evidence inside the adapter. Browser redirects are informational. |
+| POST /api/payments/provider/payos/webhook | Disabled by default. HMAC-authenticated callback returns 204 after inbox commit. Browser redirects are informational. |
 | GET /api/payments/me | Deferred until transaction history and pagination policy are agreed. |
 
 Payment forwards the caller's bearer to GET /api/invoices/{id} to check tenant, property, status and amount. Billing rechecks the entire current VND balance under the invoice lock when reserving. A reused key is scoped to the original tenant, invoice and amount. A conflicting payload returns 409. A retry recovers the same Payment UUID and Billing reservation. Availability failures return 503 before provider create. PayOS checkout for TENANT remains disabled in SOA-13A.
@@ -33,7 +33,7 @@ Only PENDING creation is enabled in SOA-12A. The intention for subsequent phases
 
 SOA-13A adds [Billing reservation and concurrency control](BILLING_PAYMENT_RESERVATION.md). Billing and OWNER manual ledger apply use the same invoice lock. Payment commits its transaction and reservation link before obtaining Billing prepare and claiming provider create. Transport uncertainty preserves the reservation. Conflicting manual evidence is retained for reconciliation. Internal reservation transport is locked pending Payment workload authentication.
 
-SOA-13 proposal: atomically store verified SUCCESS and an outbox record. Publish PaymentSucceeded {transactionId, invoiceId, amount} with eventId, schema version and authenticated transport. Billing reuses the invoice lock and payment_applications unique(payment_transaction_id), source_type PAYMENT_SERVICE, and a namespaced ledger idempotency key. On replay verify previous invoice/amount, return its result, and change no totals. Retry transient failures with backoff; preserve a failing delivery and manual reconciliation after exhaustion. Record billingApplied only after Billing acknowledgement. The Notification consumer already recognizes PAYMENT_SUCCEEDED, but the producer and payload are deferred. Notify after confirmed Billing application if the message claims debt reduction.
+SOA-13B implements [signed webhook, durable inbox/outbox and inquiry](PAYOS_WEBHOOK_RECONCILIATION.md). Payment commits verified SUCCESS and one versioned PaymentSucceeded event in the same transaction. Delivery remains unwired. Billing application and authenticated acknowledgements are SOA-13C, which must reuse the invoice lock and payment_applications idempotency. Record billingApplied only after authenticated Billing application acknowledgement.
 
 ## Frontend and release decisions
 

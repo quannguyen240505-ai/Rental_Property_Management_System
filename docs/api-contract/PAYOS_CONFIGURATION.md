@@ -5,6 +5,10 @@
 | Variable | Value |
 | --- | --- |
 | `PAYOS_ENABLED` | `false` by default. Explicit `true` allows Spring to load the adapter when all settings are valid. |
+| `PAYOS_WEBHOOK_ENABLED` | `false` by default. Explicitly enables the HMAC-authenticated webhook route. |
+| `PAYOS_RECONCILIATION_ENABLED` | `false` by default. Explicitly enables the MySQL-backed inquiry worker with a configured adapter. |
+| `PAYOS_RECONCILIATION_BATCH_SIZE` | `10` by default, range 1–50 per queue per scheduled run. |
+| `PAYOS_RECONCILIATION_INTERVAL_MS` | `30000` by default, fixed delay between scheduled runs. |
 | `PAYOS_CLIENT_ID` | `<payos-client-id>` |
 | `PAYOS_API_KEY` | `<payos-api-key>` |
 | `PAYOS_CHECKSUM_KEY` | `<payos-checksum-key>` |
@@ -29,7 +33,7 @@ The provider uses a fixed HTTPS Merchant origin, a 3-second connect timeout and 
 
 Quân approved payOS and the FR-20 change from a sandbox requirement to automated Mock Adapter tests, integration tests with Mock Adapter and MySQL, and controlled low-value real E2E in SOA-15. SOA-12B exercises the actual adapter through a loopback HTTP stub using synthetic credentials.
 
-TENANT pays the full current balance. Partial manual payment requires an OWNER-approved agreement, and STAFF cannot authorize it. SOA-13A must establish Billing reservation, expiry and serialization with manual collection before TENANT checkout can be enabled. SOA-13 also owns the public webhook, durable replay protection and inbox/outbox, Billing ledger application, and reconciliation workflow. SOA-15 owns controlled real E2E. Before rollout, verify channel ownership and sequence continuity, define operational handling of uncertain creates, and validate redacted audit, key rotation, and replay with the SOA-13 flow.
+TENANT pays the full current balance. Partial manual payment requires an OWNER-approved agreement, and STAFF cannot authorize it. SOA-13A must establish Billing reservation, expiry and serialization with manual collection before TENANT checkout can be enabled. SOA-13B implements the Payment side of [webhook verification, durable replay protection and inquiry](PAYOS_WEBHOOK_RECONCILIATION.md). Authorized Billing delivery, ledger apply and reservation resolution remain SOA-13C. SOA-15 owns controlled real E2E. Before rollout, verify channel ownership and sequence continuity, define operational handling of uncertain creates, and validate redacted audit, key rotation, and replay with the SOA-13 flow.
 
 ## Local verification
 

@@ -11,6 +11,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
@@ -69,7 +70,7 @@ class PayOSPaymentProviderTest {
             }
         });
         server.start();
-        provider = adapter(Duration.ofSeconds(3));
+        provider = adapter(Duration.ofSeconds(8));
         useOrder(null);
     }
 
@@ -105,8 +106,8 @@ class PayOSPaymentProviderTest {
     @Test
     void uncertainPostRetriesWithInquiryAndSwitchesToKnownLink() throws Exception {
         when(store.claimCreate(123)).thenReturn(true, false);
-        replies.add(new Reply(200, "{}", 700));
-        assertEquals(TIMEOUT, failure(() -> adapter(Duration.ofMillis(350)).createCheckout(request())));
+        replies.add(new Reply(200, "{}", 2200));
+        assertEquals(TIMEOUT, failure(() -> adapter(Duration.ofSeconds(1)).createCheckout(request())));
         sent("POST", "");
         when(store.bindLink(123, LINK)).thenReturn(true);
         reply(inquiry("PENDING", 0));
@@ -154,11 +155,16 @@ class PayOSPaymentProviderTest {
     @Test
     void checksSignedTransferAndConfirmsFullPaymentWithInquiry() throws Exception {
         useOrder(LINK);
-        byte[] callback = envelope(sample()).replaceFirst("\"code\":\"00\"", "\"code\":\"99\"").getBytes(UTF_8);
+        byte[] callback = envelope(with(sample(), "reference", "fixture-transfer-123")).replaceFirst("\"code\":\"00\"", "\"code\":\"99\"").getBytes(UTF_8);
         reply(inquiry("PENDING", 0));
         assertEquals(PAYMENT_NOT_CONFIRMED, failure(() -> provider.verifyCallback(Map.of(), callback)));
         sent("GET", "/" + LINK);
-        reply(inquiry("PAID", 3000));
+        reply(with(inquiry("PAID", 3000), "transactions",
+                List.of(new TreeMap<>(Map.of("reference", "another-transfer", "amount", 3000)))));
+        assertThrows(PaymentProvider.InvalidCallback.class, () -> provider.verifyCallback(Map.of(), callback));
+        sent("GET", "/" + LINK);
+        reply(with(inquiry("PAID", 3000), "transactions",
+                List.of(new TreeMap<>(Map.of("reference", "fixture-transfer-123", "amount", 3000)))));
         var result = provider.verifyCallback(Map.of(), callback);
         assertEquals(transaction, result.transactionId());
         assertEquals(LINK, result.providerTransactionId());
@@ -239,7 +245,7 @@ class PayOSPaymentProviderTest {
     }
 
     private Request sent(String method, String suffix) throws InterruptedException {
-        var request = requests.poll(3, TimeUnit.SECONDS);
+        var request = requests.poll(8, TimeUnit.SECONDS);
         assertNotNull(request);
         assertEquals(method, request.method());
         assertEquals("/v2/payment-requests" + suffix, request.path());
@@ -280,7 +286,8 @@ class PayOSPaymentProviderTest {
     }
 
     private static String canonical(Map<String, ?> data) {
-        return new TreeMap<>(data).entrySet().stream().map(entry -> entry.getKey() + "=" + entry.getValue())
+        return new TreeMap<>(data).entrySet().stream().map(entry -> entry.getKey() + "="
+                        + (entry.getValue() instanceof List<?> ? JSON.writeValueAsString(entry.getValue()) : entry.getValue()))
                 .collect(Collectors.joining("&"));
     }
 

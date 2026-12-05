@@ -7,6 +7,10 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.time.Duration;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -112,42 +116,81 @@ public final class PayOSPaymentProvider implements PaymentProvider {
         return new Checkout(URI.create(order.url()), order.linkId());
     }
 
-    @Override
-    public VerifiedResult verifyCallback(Map<String, List<String>> headers, byte[] body) {
-        PayOSCheckoutStore.Order order;
-        String link;
+    record SignedTransfer(long orderCode, String linkId, long amount, String currency,
+                          String reference, String fingerprint, boolean registrationProbe) {}
+
+    enum InquiryOutcome { EXACT, WAIT, PARTIAL, OVERPAID, TERMINAL_FUNDS, ZERO_FUNDS, INCONSISTENT, UNKNOWN }
+
+    record Inquiry(UUID transactionId, long orderCode, String linkId, long expectedAmount, String currency,
+                   long receivedAmount, String providerStatus, InquiryOutcome outcome, Map<String, Long> transfers) {}
+
+    SignedTransfer verifySignedTransfer(byte[] body) {
         try {
             if (body == null || body.length > MAX_BODY) throw new IllegalArgumentException();
             var data = signature.verifiedData(JSON.readTree(body));
-            long code = requiredLong(data, "orderCode");
-            order = store.byOrderCode(code).orElseThrow(InvalidCallback::new);
-            link = linkId(data, "paymentLinkId");
-            requiredText(data, "reference");
-            requiredText(data, "transactionDateTime");
-            if (!"00".equals(requiredText(data, "code"))
-                    || (data.has("status") && !"PAID".equals(requiredText(data, "status")))
-                    || !order.currency().equals(requiredText(data, "currency"))
-                    || requiredLong(data, "amount") != order.amount()
-                    || (order.linkId() != null && !order.linkId().equals(link))) {
-                throw new InvalidCallback();
+            long order = requiredLong(data, "orderCode");
+            long amount = requiredLong(data, "amount");
+            String link = linkId(data, "paymentLinkId");
+            String currency = requiredText(data, "currency");
+            String reference = transferReference(data);
+            String timestamp = requiredText(data, "transactionDateTime");
+            if (order <= 0 || order > MAX_SAFE_INTEGER || amount <= 0 || amount > MAX_SAFE_INTEGER
+                    || !currency.matches("[A-Z]{3}") || timestamp.length() > 40
+                    || !"00".equals(requiredText(data, "code"))
+                    || (data.has("status") && !"PAID".equals(requiredText(data, "status")))) {
+                throw new IllegalArgumentException();
             }
+            boolean probe = order == 123 && amount == 3000 && currency.equals("VND")
+                    && link.equals("124c33293c43417ab7879e14c8d9eb18")
+                    && reference.equals("TF230204212323") && timestamp.equals("2023-02-04 18:25:00");
+            return new SignedTransfer(order, link, amount, currency, reference, fingerprint(body), probe);
         } catch (tools.jackson.core.JacksonException | IllegalArgumentException ex) {
             throw new InvalidCallback();
         }
-        // Signed webhook data describes a transfer. The authenticated inquiry confirms the link's total and state.
-        var result = inquire(order);
-        if (!link.equals(result.providerTransactionId())) throw new InvalidCallback();
+    }
+
+    private static String fingerprint(byte[] bytes) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 unavailable", ex);
+        }
+    }
+
+    @Override
+    public VerifiedResult verifyCallback(Map<String, List<String>> headers, byte[] body) {
+        var signed = verifySignedTransfer(body);
+        if (signed.registrationProbe()) throw new InvalidCallback();
+        var order = store.byOrderCode(signed.orderCode()).orElseThrow(InvalidCallback::new);
+        if (!order.currency().equals(signed.currency()) || order.amount() != signed.amount()
+                || (order.linkId() != null && !order.linkId().equals(signed.linkId()))) {
+            throw new InvalidCallback();
+        }
+        var evidence = inquire(order);
+        if (!signed.linkId().equals(evidence.linkId())) throw new InvalidCallback();
+        var result = asVerifiedResult(evidence);
         if (result.status() == Status.PENDING) throw new Unavailable(Failure.PAYMENT_NOT_CONFIRMED);
         if (result.status() != Status.SUCCESS) throw new InvalidCallback();
+        if (evidence.transfers().isEmpty()) throw new Unavailable(Failure.PAYMENT_NOT_CONFIRMED);
+        if (!java.util.Objects.equals(evidence.transfers().get(signed.reference()), signed.amount())) {
+            throw new InvalidCallback();
+        }
         return result;
     }
 
     @Override
     public VerifiedResult query(UUID transactionId) {
+        return asVerifiedResult(queryEvidence(transactionId));
+    }
+
+    Inquiry queryEvidence(UUID transactionId) {
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("Provider inquiry must run outside a database transaction");
+        }
         var order = findOrder(transactionId);
         var result = inquire(order);
         try {
-            if (order.linkId() == null && !store.bindLink(order.orderCode(), result.providerTransactionId())) {
+            if (order.linkId() == null && !store.bindLink(order.orderCode(), result.linkId())) {
                 throw new Unavailable(Failure.INVALID_RESPONSE);
             }
         } catch (DuplicateKeyException ex) {
@@ -156,11 +199,22 @@ public final class PayOSPaymentProvider implements PaymentProvider {
         return result;
     }
 
+    private VerifiedResult asVerifiedResult(Inquiry evidence) {
+        Status status = switch (evidence.outcome()) {
+            case EXACT -> Status.SUCCESS;
+            case WAIT, PARTIAL, TERMINAL_FUNDS -> Status.PENDING;
+            case ZERO_FUNDS -> "FAILED".equals(evidence.providerStatus()) ? Status.FAILED : Status.CANCELLED;
+            default -> throw new Unavailable(Failure.INVALID_RESPONSE);
+        };
+        return new VerifiedResult(evidence.transactionId(), evidence.linkId(), evidence.expectedAmount(),
+                evidence.currency(), status);
+    }
+
     private PayOSCheckoutStore.Order findOrder(UUID transactionId) {
         return store.byTransaction(transactionId).orElseThrow(() -> new Unavailable(Failure.UNKNOWN_TRANSACTION));
     }
 
-    private VerifiedResult inquire(PayOSCheckoutStore.Order order) {
+    private Inquiry inquire(PayOSCheckoutStore.Order order) {
         String identifier = order.linkId() == null ? Long.toString(order.orderCode()) : order.linkId();
         try {
             var data = exchange(PATH + "/" + identifier, null);
@@ -171,24 +225,66 @@ public final class PayOSPaymentProvider implements PaymentProvider {
                     || requiredLong(data, "amount") != order.amount()
                     || (data.has("currency") && !order.currency().equals(requiredText(data, "currency")))
                     || (order.linkId() != null && !order.linkId().equals(link))
-                    || paid < 0 || remaining < 0 || paid > order.amount() || remaining != order.amount() - paid) {
+                    || paid < 0 || paid > MAX_SAFE_INTEGER || remaining < 0) {
                 throw new Unavailable(Failure.INVALID_RESPONSE);
             }
-            Status status = switch (requiredText(data, "status")) {
-                case "PENDING", "PROCESSING", "UNDERPAID" -> Status.PENDING;
-                case "PAID" -> {
-                    if (paid != order.amount() || remaining != 0) throw new Unavailable(Failure.INVALID_RESPONSE);
-                    yield Status.SUCCESS;
-                }
-                case "CANCELLED", "EXPIRED" -> paid == 0 ? Status.CANCELLED : Status.PENDING;
-                case "FAILED" -> paid == 0 ? Status.FAILED : Status.PENDING;
-                default -> throw new Unavailable(Failure.INVALID_RESPONSE);
-            };
-            return new VerifiedResult(order.transactionId(), link, order.amount(), order.currency(), status);
+            String status = requiredText(data, "status");
+            var transfers = readTransfers(data);
+            var outcome = classify(order.amount(), paid, remaining, status);
+            if (!transfers.isEmpty() && !matchesTransferTotal(transfers, paid)) {
+                outcome = InquiryOutcome.INCONSISTENT;
+            }
+            return new Inquiry(order.transactionId(), order.orderCode(), link, order.amount(), order.currency(),
+                    paid, status.matches("[A-Z_]{1,40}") ? status : "UNKNOWN", outcome, transfers);
         } catch (IllegalArgumentException ex) {
             throw new Unavailable(Failure.INVALID_RESPONSE);
         }
     }
+
+    private InquiryOutcome classify(long expected, long paid, long remaining, String status) {
+        if (paid > expected) return InquiryOutcome.OVERPAID;
+        if (remaining != expected - paid) return InquiryOutcome.INCONSISTENT;
+        return switch (status) {
+            case "PAID" -> paid == expected ? InquiryOutcome.EXACT : InquiryOutcome.INCONSISTENT;
+            case "PENDING", "PROCESSING", "UNDERPAID" -> {
+                if (paid == 0) yield InquiryOutcome.WAIT;
+                yield paid < expected ? InquiryOutcome.PARTIAL : InquiryOutcome.INCONSISTENT;
+            }
+            case "CANCELLED", "EXPIRED", "FAILED" -> paid == 0 ? InquiryOutcome.ZERO_FUNDS : InquiryOutcome.TERMINAL_FUNDS;
+            default -> InquiryOutcome.UNKNOWN;
+        };
+    }
+
+    private boolean matchesTransferTotal(Map<String, Long> transfers, long paid) {
+        long sum = 0;
+        for (long amount : transfers.values()) {
+            if (amount > paid - sum) return false;
+            sum += amount;
+        }
+        return sum == paid;
+    }
+
+    private Map<String, Long> readTransfers(JsonNode data) {
+        var rows = data.get("transactions");
+        if (rows == null || rows.isNull() || (rows.isObject() && rows.isEmpty())) return Map.of();
+        if (!rows.isArray()) throw new IllegalArgumentException();
+        var transfers = new HashMap<String, Long>();
+        for (var row : rows) {
+            String reference = transferReference(row);
+            long amount = requiredLong(row, "amount");
+            if (amount <= 0 || amount > MAX_SAFE_INTEGER || transfers.putIfAbsent(reference, amount) != null) {
+                throw new IllegalArgumentException();
+            }
+        }
+        return Map.copyOf(transfers);
+    }
+
+    private String transferReference(JsonNode row) {
+        String reference = requiredText(row, "reference");
+        if (!reference.matches("[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}")) throw new IllegalArgumentException();
+        return reference;
+    }
+
 
     private JsonNode exchange(String path, String body) {
         var builder = HttpRequest.newBuilder(baseUri.resolve(path)).timeout(timeout)

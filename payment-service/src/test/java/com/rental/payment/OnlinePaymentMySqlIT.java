@@ -66,7 +66,7 @@ class OnlinePaymentMySqlIT {
         var beforeMapping = db.queryForList("SELECT * FROM payos_checkout_mapping");
         var flyway = Flyway.configure().dataSource(source).cleanDisabled(true).load();
         flyway.migrate();
-        assertEquals("7", flyway.info().current().getVersion().getVersion());
+        assertEquals("8", flyway.info().current().getVersion().getVersion());
         assertEquals(beforeMapping, db.queryForList("SELECT * FROM payos_checkout_mapping"));
         assertFalse(db.queryForObject("SELECT reservation_managed FROM payment_transactions WHERE id=?",
                 Boolean.class, v5.toString()));

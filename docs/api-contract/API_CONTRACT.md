@@ -321,7 +321,7 @@ Chi tiết hợp đồng gia hạn, quyền và lỗi API được ghi trong [In
 
 [Online payment foundation](ONLINE_PAYMENT_FOUNDATION.md) and [payOS configuration](PAYOS_CONFIGURATION.md) describe the SOA-12B adapter, access scope and FR-20 decision. TENANT pays the full outstanding VND amount. Manual partial payment requires OWNER approval. STAFF cannot authorize it.
 
-SOA-13A adds [Billing payment reservation](BILLING_PAYMENT_RESERVATION.md), including the internal reserve, lookup, prepare and release contract. Its routes remain locked pending Payment workload authentication. New TENANT checkout with payOS still returns 503. Return and cancel URLs are informational. Public callback handling, durable deduplication and Billing application belong to SOA-13B/C. Adapter evidence and provider QR metadata are internal.
+SOA-13A adds [Billing payment reservation](BILLING_PAYMENT_RESERVATION.md), including the internal reserve, lookup, prepare and release contract. Its routes remain locked pending Payment workload authentication. New TENANT checkout with payOS still returns 503. Return and cancel URLs are informational. SOA-13B implements webhook verification, durable deduplication, inquiry and a Payment outbox. Billing apply and authenticated delivery belong to SOA-13C. Adapter evidence and provider QR metadata are internal. See [payOS webhook and reconciliation](PAYOS_WEBHOOK_RECONCILIATION.md).
 
 If an active reservation blocks OWNER manual payment, Billing retains the reported collection and returns 409 with `MANUAL_PAYMENT_RECONCILIATION_REQUIRED`. The same reason is available through the existing manual payment lookup with the original key. The deferred report is outside the invoice ledger.
 
@@ -330,7 +330,7 @@ If an active reservation blocks OWNER manual payment, Billing retains the report
 | `POST` | `/api/payments/transactions` | TENANT sở hữu hóa đơn còn nợ | Khởi tạo PENDING với adapter được cấu hình, header UUID `Idempotency-Key` | SOA-12A foundation |
 | `GET` | `/api/payments/transactions/{id}` | TENANT sở hữu | Trạng thái giao dịch và xác nhận đã áp vào Billing | SOA-12A foundation |
 | `GET` | `/api/payments/me` | TENANT | Lịch sử thanh toán của tôi | DESIGN |
-| `POST` | `/api/payments/provider/callback` | Payment Provider | Public webhook, durable deduplication and Billing application | SOA-13 deferred |
+| `POST` | `/api/payments/provider/payos/webhook` | payOS HMAC-SHA256 | Returns 204 after durable inbox commit or verified retry. Maximum JSON body 256 KiB. | SOA-13B, disabled by default |
 
 **Quy tắc:** `PENDING`/`FAILED`/`CANCELLED`/timeout **không giảm công nợ**. Chỉ `SUCCESS` đã xác minh mới ghi nhận vào Billing Service **đúng một lần**; không tạo thanh toán kép khi callback lặp. `Idempotency-Key`, mã giao dịch phía provider, chữ ký/xác thực callback, timeout và retry phải được thống nhất trước khi tích hợp thật. Thao tác thanh toán thủ công thuộc Billing, **không** tự gắn `SUCCESS` cho giao dịch provider.
 
