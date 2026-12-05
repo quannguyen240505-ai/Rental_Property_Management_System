@@ -29,6 +29,9 @@ class OccupancyCertificationIT {
     private OccupancyCertificationService service;
 
     @Autowired
+    private ContractOccupancyService occupancyService;
+
+    @Autowired
     private JdbcTemplate jdbc;
 
     // Property authorization is tested separately;
@@ -188,6 +191,64 @@ class OccupancyCertificationIT {
 
         assertFalse(isCertified());
     }
+
+
+    @Test
+    void rejectsNewOccupancyInsideCertifiedPeriod() {
+        insertOccupant(
+                tenantUserId,
+                true,
+                LocalDate.of(2026, 1, 1),
+                LocalDate.of(2026, 2, 1));
+
+        service.certify(contractId, 1, true);
+
+        UUID roommateId = UUID.randomUUID();
+
+        ResponseStatusException error = assertThrows(
+                ResponseStatusException.class,
+                () -> occupancyService.record(
+                        contractId,
+                        roommateId,
+                        false,
+                        LocalDate.of(2026, 1, 15),
+                        LocalDate.of(2026, 1, 25))
+        );
+
+        assertEquals(
+                409,
+                error.getStatusCode().value());
+
+        assertTrue(isCertified());
+    }
+
+    @Test
+    void allowsNewOccupancyAfterCertifiedPeriod() {
+        insertOccupant(
+                tenantUserId,
+                true,
+                LocalDate.of(2026, 1, 1),
+                LocalDate.of(2026, 2, 1));
+
+        service.certify(contractId, 1, true);
+
+        UUID roommateId = UUID.randomUUID();
+
+        var saved = occupancyService.record(
+                contractId,
+                roommateId,
+                false,
+                LocalDate.of(2026, 2, 1),
+                LocalDate.of(2026, 3, 1));
+
+        assertNotNull(saved.getId());
+        assertEquals(
+                LocalDate.of(2026, 2, 1),
+                saved.getOccupiedFrom());
+
+        assertTrue(isCertified());
+    }
+
 
     @AfterEach
     void cleanUp() {
