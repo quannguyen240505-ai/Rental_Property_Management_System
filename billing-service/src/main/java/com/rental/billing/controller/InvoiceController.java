@@ -28,6 +28,13 @@ public class InvoiceController {
         this.service = service;
     }
 
+    @GetMapping
+    public java.util.List<InvoiceResponse> list(
+            @org.springframework.web.bind.annotation.RequestParam UUID contractId,
+            @org.springframework.web.bind.annotation.RequestParam String period, Authentication authentication) {
+        return service.list(contractId, period, authentication);
+    }
+
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public InvoiceResponse create(
