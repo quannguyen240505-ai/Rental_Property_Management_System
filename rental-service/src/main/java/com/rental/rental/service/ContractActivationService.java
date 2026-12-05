@@ -22,18 +22,23 @@ public class ContractActivationService {
     private final ContractDepositRepository depositRepository;
     private final RoomActivationLockManager roomLockManager;
     private final RentalContractAccessService contractAccessService;
+    private final BillingContextInitializationService billingInitializer;
+
 
     public ContractActivationService(
             RentalContractRepository contractRepository,
             ContractDepositRepository depositRepository,
             RoomActivationLockManager roomLockManager,
-            RentalContractAccessService contractAccessService
+            RentalContractAccessService contractAccessService,
+            BillingContextInitializationService billingInitializer
     ) {
         this.contractRepository = contractRepository;
         this.depositRepository = depositRepository;
         this.roomLockManager = roomLockManager;
         this.contractAccessService = contractAccessService;
+        this.billingInitializer = billingInitializer;
     }
+
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public RentalContract activate(UUID contractId) {
@@ -82,6 +87,11 @@ public class ContractActivationService {
 
         contract.setStatus(ContractStatus.ACTIVE);
 
-        return contractRepository.save(contract);
+        RentalContract activated = contractRepository.save(contract);
+
+    // Persist the first billing period in the same transaction.
+        billingInitializer.initializeFirstPeriod(activated);
+
+        return activated;
     }
 }
