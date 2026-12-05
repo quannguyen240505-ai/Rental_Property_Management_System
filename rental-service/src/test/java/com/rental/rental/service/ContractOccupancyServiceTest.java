@@ -661,4 +661,85 @@ class ContractOccupancyServiceTest {
         verifyNoInteractions(occupancy, snapshots);
     }
 
+    @Test
+    void allowsClosingStrictlyAfterCertifiedPeriod() {
+        mockContractFound();
+
+        UUID intervalId = UUID.randomUUID();
+
+        ContractOccupancyInterval existing =
+                new ContractOccupancyInterval();
+
+        existing.setContract(contract);
+        existing.setOccupiedFrom(LocalDate.of(2026, 12, 1));
+        existing.setOccupiedToExclusive(null);
+
+        when(occupancy.findById(intervalId))
+                .thenReturn(Optional.of(existing));
+
+        BillingPeriodSnapshot certified =
+                new BillingPeriodSnapshot();
+
+        certified.setPeriodStart(LocalDate.of(2026, 12, 1));
+        certified.setPeriodEndExclusive(
+                LocalDate.of(2027, 1, 1));
+        certified.setOccupancyCertified(true);
+
+        when(snapshots.findByContract_IdAndOccupancyCertifiedTrue(
+                contractId))
+                .thenReturn(List.of(certified));
+
+        LocalDate closeDate = LocalDate.of(2027, 2, 1);
+
+        service.close(contractId, intervalId, closeDate);
+
+        assertEquals(
+                closeDate,
+                existing.getOccupiedToExclusive());
+
+        verify(occupancy).save(existing);
+    }
+
+    @Test
+    void rejectsCloseAffectingLaterCertifiedPeriod() {
+        mockContractFound();
+
+        UUID intervalId = UUID.randomUUID();
+
+        ContractOccupancyInterval existing =
+                new ContractOccupancyInterval();
+
+        existing.setContract(contract);
+        existing.setOccupiedFrom(LocalDate.of(2026, 12, 1));
+        existing.setOccupiedToExclusive(null);
+
+        when(occupancy.findById(intervalId))
+                .thenReturn(Optional.of(existing));
+
+        BillingPeriodSnapshot certified =
+                new BillingPeriodSnapshot();
+
+        certified.setPeriodStart(LocalDate.of(2027, 3, 1));
+        certified.setPeriodEndExclusive(
+                LocalDate.of(2027, 4, 1));
+        certified.setOccupancyCertified(true);
+
+        when(snapshots.findByContract_IdAndOccupancyCertifiedTrue(
+                contractId))
+                .thenReturn(List.of(certified));
+
+        ResponseStatusException error = assertThrows(
+                ResponseStatusException.class,
+                () -> service.close(
+                        contractId,
+                        intervalId,
+                        LocalDate.of(2027, 2, 1)));
+
+        assertEquals(
+                HttpStatus.CONFLICT,
+                error.getStatusCode());
+
+        verify(occupancy, never()).save(any());
+    }
+
 }

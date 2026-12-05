@@ -6,6 +6,8 @@ import com.rental.rental.entity.BillingPeriodSnapshot;
 import com.rental.rental.security.AuthIntrospectionClient;
 import com.rental.rental.security.BearerTokenFilter;
 import com.rental.rental.service.BillingPeriodCreationService;
+import com.rental.rental.service.BillingPeriodQueryService;
+import com.rental.rental.dto.BillingPeriodResponse;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -17,10 +19,12 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import java.time.LocalDate;
 import java.util.UUID;
+import java.util.List;
 
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
 @WebMvcTest(BillingPeriodController.class)
 @Import({SecurityConfig.class, BearerTokenFilter.class})
@@ -34,6 +38,9 @@ class BillingPeriodControllerSecurityTest {
 
     @MockitoBean
     BillingPeriodCreationService service;
+
+    @MockitoBean
+    BillingPeriodQueryService queryService;
 
     private final UUID contractId = UUID.randomUUID();
 
@@ -149,4 +156,54 @@ class BillingPeriodControllerSecurityTest {
 
         verifyNoInteractions(service);
     }
+
+    @Test
+    void list_withoutToken_returns401() throws Exception {
+        mvc.perform(get(url()))
+                .andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(queryService);
+    }
+
+    @Test
+    void list_tenant_returns403() throws Exception {
+        mockRole("tenant-token", "TENANT");
+
+        mvc.perform(get(url())
+                        .header("Authorization", "Bearer tenant-token"))
+                .andExpect(status().isForbidden());
+
+        verifyNoInteractions(queryService);
+    }
+
+    @Test
+    void list_owner_returns200() throws Exception {
+        mockRole("owner-token", "OWNER");
+
+        when(queryService.list(contractId))
+                .thenReturn(List.of());
+
+        mvc.perform(get(url())
+                        .header("Authorization", "Bearer owner-token"))
+                .andExpect(status().isOk())
+                .andExpect(content().json("[]"));
+
+        verify(queryService).list(contractId);
+    }
+
+    @Test
+    void list_staff_returns200() throws Exception {
+        mockRole("staff-token", "STAFF");
+
+        when(queryService.list(contractId))
+                .thenReturn(List.of());
+
+        mvc.perform(get(url())
+                        .header("Authorization", "Bearer staff-token"))
+                .andExpect(status().isOk())
+                .andExpect(content().json("[]"));
+
+        verify(queryService).list(contractId);
+    }
+
 }

@@ -41,7 +41,7 @@ public class OccupancyCertificationService {
                 snapshots,
                 occupancy,
                 access,
-                Clock.systemDefaultZone()
+                Clock.system(java.time.ZoneId.of("Asia/Ho_Chi_Minh"))
         );
     }
 

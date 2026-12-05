@@ -104,14 +104,14 @@
                             </execution>
                         </executions>
 
+
                         <configuration>
                             <includes>
-                                <include>**/ContractActivationConcurrencyIT.java</include>
-                                <include>**/BillingPeriodCreationIT.java</include>
-                                <include>**/OccupancyCertificationIT.java</include>
+                                <include>**/*IT.java</include>
                             </includes>
                             <failIfNoTests>true</failIfNoTests>
                         </configuration>
+
                     </plugin>
                 </plugins>
             </build>

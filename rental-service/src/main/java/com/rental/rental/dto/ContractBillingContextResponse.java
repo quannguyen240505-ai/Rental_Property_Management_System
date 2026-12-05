@@ -1,3 +1,4 @@
+
 package com.rental.rental.dto;
 
 import java.time.LocalDate;
@@ -18,11 +19,33 @@ public record ContractBillingContextResponse(
         LocalDate billableUntilExclusive,
         long rentAmount,
         int termsVersion,
-        List<OccupancyInterval> occupants
+        List<OccupancyInterval> occupants,
+        String contextFingerprint
 ) {
     public record OccupancyInterval(
             UUID occupantId,
             LocalDate occupiedFrom,
             LocalDate occupiedToExclusive
     ) {}
+
+    public ContractBillingContextResponse withFingerprint(
+            String fingerprint) {
+        return new ContractBillingContextResponse(
+                contractId,
+                propertyId,
+                roomId,
+                tenantUserId,
+                contractStatus,
+                startDate,
+                endDate,
+                periodNumber,
+                periodStart,
+                periodEndExclusive,
+                billableUntilExclusive,
+                rentAmount,
+                termsVersion,
+                occupants,
+                fingerprint
+        );
+    }
 }

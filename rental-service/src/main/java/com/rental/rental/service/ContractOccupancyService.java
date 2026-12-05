@@ -227,14 +227,17 @@ public class ContractOccupancyService {
                 throw conflict("Invalid certified billing period");
             }
 
-            if (end.isAfter(occupiedToExclusive)) {
+            boolean affectsCertified =
+                    start.isBefore(contract.getEndDate()) &&
+                            end.isAfter(occupiedToExclusive);
+
+            if (affectsCertified) {
                 throw conflict(
                         "Cannot modify certified occupancy history");
             }
         }
 
         interval.setOccupiedToExclusive(occupiedToExclusive);
-
         return occupancy.save(interval);
     }
 

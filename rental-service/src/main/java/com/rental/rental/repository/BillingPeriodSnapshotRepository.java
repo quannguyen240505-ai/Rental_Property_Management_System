@@ -20,4 +20,7 @@ public interface BillingPeriodSnapshotRepository
     List<BillingPeriodSnapshot>
     findByContract_IdAndOccupancyCertifiedTrue(
             UUID contractId);
+
+    List<BillingPeriodSnapshot>
+    findByContract_IdOrderByPeriodNumberAsc(UUID contractId);
 }

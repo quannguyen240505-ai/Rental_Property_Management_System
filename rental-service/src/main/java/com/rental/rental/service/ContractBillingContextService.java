@@ -146,12 +146,29 @@ public class ContractBillingContextService {
         if (relevant.isEmpty()) {
             throw missing("No certified occupancy intervals overlap the billing period");
         }
-        return new ContractBillingContextResponse(
-                contract.getId(), propertyId, contract.getRoomId(),
-                contract.getTenantProfile().getUserId(), contract.getStatus().name(),
-                contract.getStartDate(), contract.getEndDate(), periodNumber,
-                periodStart, periodEndExclusive, billableUntil,
-                snapshot.getRentAmount(), snapshot.getTermsVersion(), List.copyOf(relevant));
+
+        ContractBillingContextResponse response =
+                new ContractBillingContextResponse(
+                        contract.getId(),
+                        propertyId,
+                        contract.getRoomId(),
+                        contract.getTenantProfile().getUserId(),
+                        contract.getStatus().name(),
+                        contract.getStartDate(),
+                        contract.getEndDate(),
+                        periodNumber,
+                        periodStart,
+                        periodEndExclusive,
+                        billableUntil,
+                        snapshot.getRentAmount(),
+                        snapshot.getTermsVersion(),
+                        List.copyOf(relevant),
+                        null
+                );
+
+        return response.withFingerprint(
+                BillingContextFingerprint.compute(response)
+        );
     }
 
     private static ResponseStatusException missing(String message) {
