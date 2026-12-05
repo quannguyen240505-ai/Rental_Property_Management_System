@@ -8,6 +8,7 @@ import com.rental.rental.entity.RentalContract;
 import com.rental.rental.repository.BillingPeriodSnapshotRepository;
 import com.rental.rental.repository.ContractOccupancyIntervalRepository;
 import com.rental.rental.repository.RentalContractRepository;
+import com.rental.rental.entity.BillingPeriodSnapshot;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -83,10 +84,34 @@ public class ContractOccupancyService {
             throw badRequest("Primary occupant must match tenant user ID");
         }
 
-        if (snapshots.existsByContract_IdAndOccupancyCertifiedTrue(
-                contractId)) {
-            throw conflict(
-                    "Certified occupancy history cannot be modified");
+
+        for (BillingPeriodSnapshot certified :
+                snapshots.findByContract_IdAndOccupancyCertifiedTrue(
+                        contractId)) {
+
+            LocalDate certifiedStart = certified.getPeriodStart();
+            LocalDate certifiedEnd =
+                    certified.getPeriodEndExclusive();
+
+            // Missing or invalid certified dates must fail closed.
+            if (certifiedStart == null ||
+                    certifiedEnd == null ||
+                    !certifiedStart.isBefore(certifiedEnd)) {
+                throw conflict("Invalid certified billing period");
+            }
+
+            // Check [occupiedFrom, occupiedToExclusive)
+            // against the certified billing period.
+            boolean overlapsCertified =
+                    (occupiedToExclusive == null ||
+                            certifiedStart.isBefore(
+                                    occupiedToExclusive)) &&
+                            occupiedFrom.isBefore(certifiedEnd);
+
+            if (overlapsCertified) {
+                throw conflict(
+                        "Occupancy overlaps a certified billing period");
+            }
         }
 
         LocalDate newEnd = occupiedToExclusive;
@@ -126,6 +151,94 @@ public class ContractOccupancyService {
 
         return occupancy.save(interval);
     }
+
+
+    @Transactional
+    public ContractOccupancyInterval close(
+            UUID contractId,
+            UUID intervalId,
+            LocalDate occupiedToExclusive) {
+
+        if (contractId == null || intervalId == null ||
+                occupiedToExclusive == null) {
+            throw badRequest(
+                    "Contract ID, interval ID and end date are required");
+        }
+
+        RentalContract contract = contracts
+                .findByIdForUpdate(contractId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Rental contract not found"));
+
+        access.requireContractAccess(contract);
+
+        if (contract.getStatus() != ContractStatus.ACTIVE) {
+            throw conflict(
+                    "Only ACTIVE contracts accept occupancy updates");
+        }
+
+        ContractOccupancyInterval interval = occupancy
+                .findById(intervalId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Occupancy interval not found"));
+
+        if (interval.getContract() == null ||
+                !contractId.equals(
+                        interval.getContract().getId())) {
+            throw new ResponseStatusException(
+                    HttpStatus.NOT_FOUND,
+                    "Occupancy interval not found");
+        }
+
+        if (interval.getOccupiedToExclusive() != null) {
+            throw conflict("Occupancy interval is already closed");
+        }
+
+        LocalDate occupiedFrom = interval.getOccupiedFrom();
+
+        if (occupiedFrom == null ||
+                !occupiedToExclusive.isAfter(occupiedFrom)) {
+            throw badRequest(
+                    "End date must be after occupancy start");
+        }
+
+        if (contract.getEndDate() == null ||
+                occupiedToExclusive.isAfter(
+                        contract.getEndDate())) {
+            throw badRequest(
+                    "End date exceeds contract end date");
+        }
+
+        // Closing an open interval removes occupancy
+        // from [occupiedToExclusive, infinity).
+        // This removed portion must not intersect
+        // any previously certified billing period.
+        for (BillingPeriodSnapshot certified :
+                snapshots.findByContract_IdAndOccupancyCertifiedTrue(
+                        contractId)) {
+
+            LocalDate start = certified.getPeriodStart();
+            LocalDate end = certified.getPeriodEndExclusive();
+
+            if (start == null || end == null ||
+                    !start.isBefore(end)) {
+                throw conflict("Invalid certified billing period");
+            }
+
+            if (end.isAfter(occupiedToExclusive)) {
+                throw conflict(
+                        "Cannot modify certified occupancy history");
+            }
+        }
+
+        interval.setOccupiedToExclusive(occupiedToExclusive);
+
+        return occupancy.save(interval);
+    }
+
+
 
     private static ResponseStatusException conflict(String message) {
         return new ResponseStatusException(

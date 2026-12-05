@@ -4,6 +4,7 @@ package com.rental.rental.controller;
 import com.rental.rental.dto.RecordOccupancyRequest;
 import com.rental.rental.entity.ContractOccupancyInterval;
 import com.rental.rental.service.ContractOccupancyService;
+import com.rental.rental.dto.CloseOccupancyRequest;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -55,6 +56,35 @@ public class ContractOccupancyController {
                 ));
     }
 
+    @PatchMapping("/{intervalId}/close")
+    public ResponseEntity<OccupancyResponse> close(
+            @PathVariable UUID contractId,
+            @PathVariable UUID intervalId,
+            @RequestBody CloseOccupancyRequest request) {
+
+        if (request == null ||
+                request.occupiedToExclusive() == null) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "occupiedToExclusive is required");
+        }
+
+        ContractOccupancyInterval saved = service.close(
+                contractId,
+                intervalId,
+                request.occupiedToExclusive()
+        );
+
+        return ResponseEntity.ok(
+                new OccupancyResponse(
+                        saved.getOccupantId(),
+                        saved.getPrimary(),
+                        saved.getOccupiedFrom(),
+                        saved.getOccupiedToExclusive()
+                )
+        );
+    }
+
     public record OccupancyResponse(
             UUID occupantId,
             Boolean primary,
@@ -62,4 +92,5 @@ public class ContractOccupancyController {
             LocalDate occupiedToExclusive
     ) {
     }
+
 }

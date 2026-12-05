@@ -99,7 +99,14 @@ public class SecurityConfig {
                                  "/api/contracts/*/occupancy"
                         ).hasAnyRole("OWNER", "STAFF")
 
-                         // Deny all other API requests
+
+                        // Close occupancy: OWNER or STAFF with property access
+                        .requestMatchers(
+                                HttpMethod.PATCH,
+                                "/api/contracts/*/occupancy/*/close"
+                        ).hasAnyRole("OWNER", "STAFF")
+
+                        // Deny all other API requests
                         .anyRequest().denyAll()
                 )
 

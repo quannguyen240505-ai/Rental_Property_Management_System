@@ -24,6 +24,7 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 
 @WebMvcTest(ContractOccupancyController.class)
 @Import({SecurityConfig.class, BearerTokenFilter.class})
@@ -199,4 +200,100 @@ class ContractOccupancyControllerSecurityTest {
                         .content(validJson()))
                 .andExpect(status().isForbidden());
     }
+
+    @Test
+    void close_withoutToken_returns401() throws Exception {
+        UUID intervalId = UUID.randomUUID();
+
+        mvc.perform(patch(
+                        "/api/contracts/{contractId}/occupancy/{intervalId}/close",
+                        contractId, intervalId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {
+                                "occupiedToExclusive": "2027-02-15"
+                            }
+                            """))
+                .andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(occupancyService);
+    }
+
+    @Test
+    void close_tenantRole_returns403() throws Exception {
+        mockRole("tenant-token", "TENANT");
+
+        UUID intervalId = UUID.randomUUID();
+
+        mvc.perform(patch(
+                        "/api/contracts/{contractId}/occupancy/{intervalId}/close",
+                        contractId, intervalId)
+                        .header("Authorization", "Bearer tenant-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {
+                                "occupiedToExclusive": "2027-02-15"
+                            }
+                            """))
+                .andExpect(status().isForbidden());
+
+        verifyNoInteractions(occupancyService);
+    }
+
+    @Test
+    void close_owner_returns200() throws Exception {
+        mockRole("owner-token", "OWNER");
+
+        UUID intervalId = UUID.randomUUID();
+        LocalDate end = LocalDate.of(2027, 2, 15);
+
+        ContractOccupancyInterval saved =
+                new ContractOccupancyInterval();
+
+        saved.setOccupantId(occupantId);
+        saved.setPrimary(true);
+        saved.setOccupiedFrom(LocalDate.of(2026, 12, 10));
+        saved.setOccupiedToExclusive(end);
+
+        when(occupancyService.close(
+                contractId, intervalId, end))
+                .thenReturn(saved);
+
+        mvc.perform(patch(
+                        "/api/contracts/{contractId}/occupancy/{intervalId}/close",
+                        contractId, intervalId)
+                        .header("Authorization", "Bearer owner-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                            {
+                                "occupiedToExclusive": "2027-02-15"
+                            }
+                            """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.occupantId")
+                        .value(occupantId.toString()))
+                .andExpect(jsonPath("$.occupiedToExclusive")
+                        .value("2027-02-15"));
+
+        verify(occupancyService)
+                .close(contractId, intervalId, end);
+    }
+
+    @Test
+    void close_missingEndDate_returns400() throws Exception {
+        mockRole("owner-token", "OWNER");
+
+        UUID intervalId = UUID.randomUUID();
+
+        mvc.perform(patch(
+                        "/api/contracts/{contractId}/occupancy/{intervalId}/close",
+                        contractId, intervalId)
+                        .header("Authorization", "Bearer owner-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(occupancyService);
+    }
+
 }
