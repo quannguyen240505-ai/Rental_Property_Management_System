@@ -92,6 +92,33 @@ public class SecurityConfig {
                                 "/api/contracts/*/checkout"
                         ).hasRole("OWNER")
 
+
+                        // Record occupancy: OWNER or STAFF with property access
+                        .requestMatchers(
+                                 HttpMethod.POST,
+                                 "/api/contracts/*/occupancy"
+                        ).hasAnyRole("OWNER", "STAFF")
+
+
+                        // Close occupancy: OWNER or STAFF with property access
+                        .requestMatchers(
+                                HttpMethod.PATCH,
+                                "/api/contracts/*/occupancy/*/close"
+                        ).hasAnyRole("OWNER", "STAFF")
+
+
+                        // Certify occupancy: OWNER only
+                        .requestMatchers(
+                                HttpMethod.POST,
+                                "/api/contracts/*/billing-context/*/certify"
+                        ).        hasRole("OWNER")
+
+                        // Create subsequent billing periods: OWNER only
+                        .requestMatchers(
+                                HttpMethod.POST,
+                                "/api/contracts/*/billing-periods"
+                        ).hasRole("OWNER")
+
                         // Deny all other API requests
                         .anyRequest().denyAll()
                 )
