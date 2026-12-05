@@ -106,6 +106,13 @@ public class SecurityConfig {
                                 "/api/contracts/*/occupancy/*/close"
                         ).hasAnyRole("OWNER", "STAFF")
 
+
+                        // Certify occupancy: OWNER only
+                        .requestMatchers(
+                                HttpMethod.POST,
+                                "/api/contracts/*/billing-context/*/certify"
+                        ).        hasRole("OWNER")
+
                         // Deny all other API requests
                         .anyRequest().denyAll()
                 )
