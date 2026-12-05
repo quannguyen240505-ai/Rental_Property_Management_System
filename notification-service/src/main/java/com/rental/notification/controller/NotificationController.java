@@ -2,6 +2,10 @@ package com.rental.notification.controller;
 
 import com.rental.notification.dto.NotificationResponse;
 import com.rental.notification.service.NotificationService;
+import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.server.ResponseStatusException;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.security.core.Authentication;
@@ -29,4 +33,12 @@ public class NotificationController {
 	public NotificationResponse read(@PathVariable UUID id, Authentication authentication) {
 		return notifications.markRead(UUID.fromString(authentication.getName()), id);
 	}
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<ProblemDetail> handleResponseStatus(
+            ResponseStatusException exception) {
+        return ResponseEntity.status(exception.getStatusCode())
+                .headers(exception.getHeaders())
+                .body(exception.getBody());
+    }
 }
