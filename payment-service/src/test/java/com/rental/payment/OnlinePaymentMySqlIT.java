@@ -3,6 +3,7 @@ package com.rental.payment;
 import java.net.URI;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -14,6 +15,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.web.server.ResponseStatusException;
 import com.rental.payment.integration.BillingInvoiceClient;
 import com.rental.payment.integration.PaymentProvider;
+import com.rental.payment.integration.BillingReservationClient;
 import com.rental.payment.repository.OnlinePaymentRepository;
 import com.rental.payment.service.OnlinePaymentService;
 import static org.junit.jupiter.api.Assertions.*;
@@ -21,7 +23,7 @@ import static org.mockito.Mockito.*;
 
 class OnlinePaymentMySqlIT {
     @Test
-    void upgradesV4AndSerializesCheckoutWithoutPromotingUnverifiedTransactions() throws Exception {
+    void upgradesV6AndRecoversReservationAndCheckoutAcrossInstances() throws Exception {
         String url = System.getenv("PAYMENT_IT_DB_URL");
         assertNotNull(url);
         assertTrue(url.matches("jdbc:mysql://(localhost|127\\.0\\.0\\.1)(:[0-9]+)?/rental_payment_it_[A-Za-z0-9_]+(\\?.*)?"));
@@ -55,9 +57,19 @@ class OnlinePaymentMySqlIT {
                     idempotency_key, status, foundation_managed, checkout_url, provider_transaction_id)
                 VALUES (?,?,?,?,100,?,'SUCCESS',TRUE,'https://example.invalid/history','legacy-link')
                 """, v5.toString(), UUID.randomUUID().toString(), fixtureId, fixtureId, v5.toString());
+        Flyway.configure().dataSource(source).target("6").cleanDisabled(true).load().migrate();
+        db.update("""
+                INSERT INTO payos_checkout_mapping (order_code, transaction_id, create_attempted,
+                    payment_link_id, checkout_url, qr_payload)
+                VALUES (123, ?, TRUE, 'legacy-link', 'https://example.invalid/history', 'history-qr')
+                """, v5.toString());
+        var beforeMapping = db.queryForList("SELECT * FROM payos_checkout_mapping");
         var flyway = Flyway.configure().dataSource(source).cleanDisabled(true).load();
         flyway.migrate();
-        assertEquals("6", flyway.info().current().getVersion().getVersion());
+        assertEquals("7", flyway.info().current().getVersion().getVersion());
+        assertEquals(beforeMapping, db.queryForList("SELECT * FROM payos_checkout_mapping"));
+        assertFalse(db.queryForObject("SELECT reservation_managed FROM payment_transactions WHERE id=?",
+                Boolean.class, v5.toString()));
         assertEquals("legacy-link", db.queryForObject(
                 "SELECT provider_transaction_id FROM payment_transactions WHERE id=? AND status='SUCCESS'", String.class,
                 v5.toString()));
@@ -75,14 +87,17 @@ class OnlinePaymentMySqlIT {
         var fake = new FakeProvider();
         var factory = new StaticListableBeanFactory(Map.of("synthetic", fake));
         var repository = new OnlinePaymentRepository(db);
-        var service = new OnlinePaymentService(billing, repository, factory.getBeanProvider(PaymentProvider.class));
+        var bills = new FakeBillingReservations();
+        var service = new OnlinePaymentService(billing, repository, factory.getBeanProvider(PaymentProvider.class), Optional.of(bills));
+        var restarted = new OnlinePaymentService(billing, new OnlinePaymentRepository(new JdbcTemplate(source)),
+                factory.getBeanProvider(PaymentProvider.class), Optional.of(bills));
         assertEquals(409, assertThrows(ResponseStatusException.class,
                 () -> service.start(UUID.fromString(fixtureId), 100, UUID.randomUUID(), actor)).getStatusCode().value());
         var workers = Executors.newFixedThreadPool(2);
         try {
             UUID key = UUID.randomUUID();
             var same = race(workers, () -> service.start(first, 100, key, actor).id().toString(),
-                    () -> service.start(first, 100, key, actor).id().toString());
+                    () -> restarted.start(first, 100, key, actor).id().toString());
             assertEquals(same.getFirst(), same.getLast());
             assertEquals(1, fake.calls.get());
             var different = race(workers, () -> tryStart(service, second, actor),
@@ -94,8 +109,27 @@ class OnlinePaymentMySqlIT {
         }
         UUID retryKey = UUID.randomUUID();
         UUID uncertain = UUID.randomUUID();
+        bills.loseReserveAck = true;
+        assertEquals(503, assertThrows(ResponseStatusException.class,
+                () -> service.start(uncertain, 100, retryKey, actor)).getStatusCode().value());
+        var durable = repository.findByKey(tenant, retryKey.toString()).orElseThrow();
+        var reservationId = bills.rows.get(durable.id()).reservationId();
+        assertNull(repository.reservationProgress(durable.id()).reservationId());
+        assertEquals(2, fake.calls.get());
+
+        bills.losePrepareAck = true;
+        assertEquals(503, assertThrows(ResponseStatusException.class,
+                () -> restarted.start(uncertain, 100, retryKey, actor)).getStatusCode().value());
+        assertEquals(reservationId, repository.reservationProgress(durable.id()).reservationId());
+        assertFalse(repository.reservationProgress(durable.id()).createClaimed());
+        assertEquals(2, fake.calls.get());
+
         fake.timeout = true;
-        var pending = service.start(uncertain, 100, retryKey, actor);
+        var pending = restarted.start(uncertain, 100, retryKey, actor);
+        assertEquals(durable.id(), pending.id());
+        assertEquals(reservationId, repository.reservationProgress(pending.id()).reservationId());
+        assertTrue(repository.reservationProgress(pending.id()).createClaimed());
+        assertEquals(BillingReservationClient.Status.CHECKOUT_STARTED, bills.rows.get(pending.id()).status());
         assertEquals("PENDING", pending.status());
         assertNull(pending.checkoutUrl());
         assertFalse(pending.billingApplied());
@@ -108,6 +142,16 @@ class OnlinePaymentMySqlIT {
                 """, Long.class));
         assertEquals(404, assertThrows(ResponseStatusException.class, () -> service.find(pending.id(),
                 OnlinePaymentServiceTest.actor(UUID.randomUUID(), "TENANT"))).getStatusCode().value());
+
+        bills.rows.compute(pending.id(), (id, row) -> new BillingReservationClient.Reservation(
+                row.reservationId(), row.request(), BillingReservationClient.Status.RELEASED,
+                "VERIFIED_ZERO_FUNDS_CANCELLED"));
+        var closed = restarted.start(uncertain, 100, retryKey, actor);
+        assertEquals("CANCELLED", closed.status());
+        assertEquals(3, fake.calls.get());
+        assertFalse(repository.hasUnresolved(uncertain));
+        fake.timeout = false;
+        assertNotEquals(pending.id(), restarted.start(uncertain, 100, UUID.randomUUID(), actor).id());
     }
 
     private String tryStart(OnlinePaymentService service, UUID invoice, org.springframework.security.core.Authentication actor) {
@@ -123,6 +167,42 @@ class OnlinePaymentMySqlIT {
         var left = workers.submit(() -> { start.await(10, TimeUnit.SECONDS); return a.call(); });
         var right = workers.submit(() -> { start.await(10, TimeUnit.SECONDS); return b.call(); });
         return List.of(left.get(15, TimeUnit.SECONDS), right.get(15, TimeUnit.SECONDS));
+    }
+
+    private static final class FakeBillingReservations implements BillingReservationClient {
+        private final ConcurrentMap<UUID, Reservation> rows = new ConcurrentHashMap<>();
+        private volatile boolean loseReserveAck;
+        private volatile boolean losePrepareAck;
+
+        @Override
+        public Reservation reserve(Request request) {
+            var row = rows.computeIfAbsent(request.paymentTransactionId(),
+                    ignored -> new Reservation(UUID.randomUUID(), request, Status.RESERVED, null));
+            assertEquals(request, row.request());
+            if (loseReserveAck) {
+                loseReserveAck = false;
+                throw new Unavailable();
+            }
+            return row;
+        }
+
+        @Override
+        public Optional<Reservation> find(UUID transactionId) {
+            return Optional.ofNullable(rows.get(transactionId));
+        }
+
+        @Override
+        public Reservation prepareCheckout(UUID transactionId, UUID reservationId) {
+            var row = rows.computeIfPresent(transactionId, (ignored, current) -> {
+                assertEquals(reservationId, current.reservationId());
+                return new Reservation(reservationId, current.request(), Status.CHECKOUT_STARTED, null);
+            });
+            if (losePrepareAck) {
+                losePrepareAck = false;
+                throw new Unavailable();
+            }
+            return row;
+        }
     }
 
     // Test classpath only. This adapter cannot authenticate or apply a transaction.

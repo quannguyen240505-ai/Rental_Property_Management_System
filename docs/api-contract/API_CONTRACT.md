@@ -321,7 +321,9 @@ Chi tiết hợp đồng gia hạn, quyền và lỗi API được ghi trong [In
 
 [Online payment foundation](ONLINE_PAYMENT_FOUNDATION.md) and [payOS configuration](PAYOS_CONFIGURATION.md) describe the SOA-12B adapter, access scope and FR-20 decision. TENANT pays the full outstanding VND amount. Manual partial payment requires OWNER approval. STAFF cannot authorize it.
 
-In SOA-12B, configured payOS still returns 503 for new TENANT checkout pending SOA-13A Billing reservation. Return and cancel URLs are informational. Public callback handling, durable deduplication and Billing application belong to SOA-13. Adapter evidence and provider QR metadata are internal.
+SOA-13A adds [Billing payment reservation](BILLING_PAYMENT_RESERVATION.md), including the internal reserve, lookup, prepare and release contract. Its routes remain locked pending Payment workload authentication. New TENANT checkout with payOS still returns 503. Return and cancel URLs are informational. Public callback handling, durable deduplication and Billing application belong to SOA-13B/C. Adapter evidence and provider QR metadata are internal.
+
+If an active reservation blocks OWNER manual payment, Billing retains the reported collection and returns 409 with `MANUAL_PAYMENT_RECONCILIATION_REQUIRED`. The same reason is available through the existing manual payment lookup with the original key. The deferred report is outside the invoice ledger.
 
 | Method | Path | Quyền | Nội dung | Trạng thái |
 |---|---|---|---|---|

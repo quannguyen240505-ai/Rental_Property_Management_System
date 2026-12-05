@@ -25,14 +25,20 @@ public class ManualInvoicePaymentService {
     }
     @Transactional(readOnly=true)
     public InvoiceResponse findApplied(UUID invoiceId,UUID key,Authentication auth) {
-        BillingAccess.owner(auth);
+        String owner = BillingAccess.owner(auth);
         var matches=jdbc.queryForList("SELECT invoice_id FROM payment_applications WHERE idempotency_key=? AND source_type='MANUAL'",key.toString());
+        if (matches.isEmpty() && !jdbc.queryForList("""
+                SELECT invoice_id FROM manual_payment_reconciliation
+                WHERE idempotency_key = ? AND invoice_id = ? AND reported_by = ?
+                """, key.toString(), invoiceId.toString(), owner).isEmpty()) {
+            throw error(HttpStatus.CONFLICT, "MANUAL_PAYMENT_RECONCILIATION_REQUIRED");
+        }
         if(matches.isEmpty() || !invoiceId.toString().equals(matches.getFirst().get("invoice_id")))
             throw error(HttpStatus.NOT_FOUND,"MANUAL_PAYMENT_NOT_FOUND");
         var invoice=invoices.findById(invoiceId.toString()).orElseThrow(()->error(HttpStatus.NOT_FOUND,"INVOICE_NOT_FOUND"));
         return InvoiceResponse.fromEntity(invoice,lines.findByInvoice_IdOrderByIdAsc(invoice.getId()));
     }
-    @Transactional(isolation=Isolation.READ_COMMITTED)
+    @Transactional(isolation=Isolation.READ_COMMITTED, noRollbackFor=RecordedReconciliation.class)
     public InvoiceResponse apply(UUID invoiceId,Request request,Authentication auth) {
         String owner=BillingAccess.owner(auth);
         if(request==null || request.amount()==null || request.amount()<=0 || request.paymentMethod()==null
@@ -40,9 +46,6 @@ public class ManualInvoicePaymentService {
             throw error(HttpStatus.BAD_REQUEST,"INVALID_MANUAL_PAYMENT");
         String reference=request.reference().trim();
         var invoice=invoices.findByIdForUpdate(invoiceId.toString()).orElseThrow(()->error(HttpStatus.NOT_FOUND,"INVOICE_NOT_FOUND"));
-        if (invoice.getStatus() == com.rental.billing.entity.InvoiceStatus.CANCELLED) {
-            throw error(HttpStatus.CONFLICT, "INVOICE_NOT_PAYABLE");
-        }
         var previous=jdbc.queryForList("SELECT invoice_id,amount,manual_method,manual_reference,applied_by FROM payment_applications WHERE idempotency_key=?",
                 request.idempotencyKey().toString());
         if(!previous.isEmpty()) {
@@ -51,6 +54,40 @@ public class ManualInvoicePaymentService {
                     || !request.paymentMethod().name().equals(row.get("manual_method")) || !reference.equals(row.get("manual_reference"))
                     || !owner.equals(row.get("applied_by"))) throw error(HttpStatus.CONFLICT,"IDEMPOTENCY_KEY_REUSED");
             return InvoiceResponse.fromEntity(invoice,lines.findByInvoice_IdOrderByIdAsc(invoice.getId()));
+        }
+        String invoiceKey = invoiceId.toString();
+        var pending = jdbc.queryForList("""
+                SELECT invoice_id,amount,payment_method,payment_reference,reported_by
+                FROM manual_payment_reconciliation WHERE idempotency_key = ?
+                    OR (invoice_id = ? AND payment_reference = ?)
+                ORDER BY (idempotency_key = ?) DESC
+                """, request.idempotencyKey().toString(), invoiceKey, reference, request.idempotencyKey().toString());
+        if (!pending.isEmpty()) {
+            var row = pending.getFirst();
+            if (!invoiceKey.equals(row.get("invoice_id")) || request.amount() != ((Number) row.get("amount")).longValue()
+                    || !request.paymentMethod().name().equals(row.get("payment_method"))
+                    || !reference.equals(row.get("payment_reference")) || !owner.equals(row.get("reported_by"))) {
+                throw error(HttpStatus.CONFLICT, "IDEMPOTENCY_KEY_REUSED");
+            }
+            throw error(HttpStatus.CONFLICT, "MANUAL_PAYMENT_RECONCILIATION_REQUIRED");
+        }
+        if (!jdbc.queryForList("""
+                SELECT id FROM payment_applications
+                WHERE invoice_id = ? AND source_type = 'MANUAL' AND manual_reference = ?
+                """, invoiceKey, reference).isEmpty()) {
+            throw error(HttpStatus.CONFLICT, "MANUAL_PAYMENT_ALREADY_RECORDED");
+        }
+        var reservation = InvoicePaymentReservationService.activeReservation(jdbc, invoiceKey);
+        if (reservation.isPresent()) {
+            recordReconciliation(invoiceId, request, owner, reference, reservation.get(), "ONLINE_RESERVATION_ACTIVE");
+        }
+        if (invoice.getStatus() == com.rental.billing.entity.InvoiceStatus.PAID
+                || (invoice.hasOutstandingPayment()
+                    && request.amount() > invoice.getTotalAmount() - invoice.getPaidAmount())) {
+            recordReconciliation(invoiceId, request, owner, reference, null, "PAYMENT_EXCEEDS_OUTSTANDING_AMOUNT");
+        }
+        if (!invoice.hasOutstandingPayment()) {
+            recordReconciliation(invoiceId, request, owner, reference, null, "INVOICE_NOT_PAYABLE");
         }
         try { invoice.applyManualPayment(request.amount()); }
         catch(IllegalArgumentException | IllegalStateException ex) { throw error(HttpStatus.CONFLICT,ex.getMessage()); }
@@ -67,5 +104,29 @@ public class ManualInvoicePaymentService {
         } catch(DuplicateKeyException ex) { throw error(HttpStatus.CONFLICT,"MANUAL_PAYMENT_ALREADY_RECORDED"); }
         return InvoiceResponse.fromEntity(invoice,lines.findByInvoice_IdOrderByIdAsc(invoice.getId()));
     }
+    private void recordReconciliation(UUID invoiceId, Request request, String owner, String reference,
+                                      String reservation, String reason) {
+        try {
+            jdbc.update("""
+                    INSERT INTO manual_payment_reconciliation
+                        (idempotency_key, invoice_id, reported_by, amount, payment_method, payment_reference,
+                         reservation_id, reason)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """, request.idempotencyKey().toString(), invoiceId.toString(), owner, request.amount(),
+                    request.paymentMethod().name(), reference, reservation, reason);
+        } catch (DuplicateKeyException ex) {
+            throw error(HttpStatus.CONFLICT, "IDEMPOTENCY_KEY_REUSED");
+        }
+        // This branch has only saved evidence. Commit it while reporting the ledger conflict.
+        throw new RecordedReconciliation("INVOICE_NOT_PAYABLE".equals(reason)
+                ? reason : "MANUAL_PAYMENT_RECONCILIATION_REQUIRED");
+    }
+
+    private static final class RecordedReconciliation extends ResponseStatusException {
+        private RecordedReconciliation(String reason) {
+            super(HttpStatus.CONFLICT, reason);
+        }
+    }
+
     private ResponseStatusException error(HttpStatus status,String reason){return new ResponseStatusException(status,reason);}
 }

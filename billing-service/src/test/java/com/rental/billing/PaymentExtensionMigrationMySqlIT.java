@@ -14,7 +14,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 class PaymentExtensionMigrationMySqlIT {
     @Test
-    void upgradesV4ThroughV6AndPreservesInvoiceHistory() {
+    void upgradesV4ThroughV7AndPreservesInvoiceHistory() {
         String url = System.getenv("BILLING_IT_MIGRATION_DB_URL");
         assumeTrue(url != null, "Requires a separate empty local MySQL migration schema");
         String schema = MySqlIntegrationTestSupport.DatabaseGuard.schema(url);
@@ -95,12 +95,25 @@ class PaymentExtensionMigrationMySqlIT {
                 """;
         var v5Invoices = jdbc.queryForList(historicalProjection);
         var v5Extensions = jdbc.queryForList("SELECT * FROM invoice_payment_extensions ORDER BY id");
-        assertEquals(1, Flyway.configure().dataSource(dataSource).load().migrate().migrationsExecuted);
+        assertEquals(1, Flyway.configure().dataSource(dataSource).target("6").load().migrate().migrationsExecuted);
         assertEquals(v5Invoices, jdbc.queryForList(historicalProjection));
         assertEquals(v5Extensions, jdbc.queryForList("SELECT * FROM invoice_payment_extensions ORDER BY id"));
         assertEquals(beforeLines, jdbc.queryForList("SELECT * FROM invoice_lines ORDER BY id"));
         assertEquals(beforeLedger, jdbc.queryForList("SELECT * FROM payment_applications ORDER BY id"));
-        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM invoices WHERE replaces_invoice_id IS NOT NULL", Integer.class));
+        jdbc.update("""
+                INSERT INTO invoices (id, property_id, room_id, contract_id, tenant_user_id, billing_period,
+                    status, total_amount, paid_amount, created_by, replaces_invoice_id)
+                SELECT ?, property_id, room_id, contract_id, tenant_user_id, billing_period, 'DRAFT', total_amount,
+                    0, created_by, id FROM invoices WHERE status = 'CANCELLED'
+                """, uuid());
+        var v6Invoices = jdbc.queryForList("SELECT * FROM invoices ORDER BY id");
+        var migration = Flyway.configure().dataSource(dataSource).load();
+        assertEquals(1, migration.migrate().migrationsExecuted);
+        assertEquals("7", migration.info().current().getVersion().getVersion());
+        assertEquals(v6Invoices, jdbc.queryForList("SELECT * FROM invoices ORDER BY id"));
+        assertEquals(v5Extensions, jdbc.queryForList("SELECT * FROM invoice_payment_extensions ORDER BY id"));
+        assertEquals(beforeLines, jdbc.queryForList("SELECT * FROM invoice_lines ORDER BY id"));
+        assertEquals(beforeLedger, jdbc.queryForList("SELECT * FROM payment_applications ORDER BY id"));
     }
 
     @Test

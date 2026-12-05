@@ -48,9 +48,53 @@ public class OnlinePaymentRepository {
         jdbc.update("""
                 INSERT INTO payment_transactions
                     (id, invoice_id, tenant_user_id, property_id, amount, currency, provider_name,
-                     idempotency_key, status, foundation_managed)
-                VALUES (?, ?, ?, ?, ?, 'VND', ?, ?, 'PENDING', TRUE)
+                     idempotency_key, status, foundation_managed, reservation_managed)
+                VALUES (?, ?, ?, ?, ?, 'VND', ?, ?, 'PENDING', TRUE, TRUE)
                 """, id.toString(), invoice.toString(), tenant.toString(), property.toString(), amount, provider, key);
+    }
+
+    public record ReservationProgress(boolean managed, UUID reservationId, boolean createClaimed) {}
+
+    public ReservationProgress reservationProgress(UUID id) {
+        return jdbc.queryForObject("""
+                SELECT reservation_managed, billing_reservation_id, provider_create_claimed
+                FROM payment_transactions WHERE id = ? AND foundation_managed
+                """, (row, index) -> {
+                    String reservation = row.getString("billing_reservation_id");
+                    return new ReservationProgress(row.getBoolean("reservation_managed"),
+                            reservation == null ? null : UUID.fromString(reservation),
+                            row.getBoolean("provider_create_claimed"));
+                }, id.toString());
+    }
+
+    public void linkReservation(UUID id, UUID reservationId) {
+        jdbc.update("""
+                UPDATE payment_transactions SET billing_reservation_id = ?
+                WHERE id = ? AND reservation_managed AND status = 'PENDING' AND billing_reservation_id IS NULL
+                """, reservationId.toString(), id.toString());
+    }
+
+    public boolean claimProviderCreate(UUID id, UUID reservationId) {
+        return jdbc.update("""
+                UPDATE payment_transactions SET provider_create_claimed = TRUE
+                WHERE id = ? AND reservation_managed AND status = 'PENDING' AND NOT provider_create_claimed
+                    AND billing_reservation_id = ?
+                """, id.toString(), reservationId.toString()) == 1;
+    }
+
+    public void closeWithoutProvider(UUID id) {
+        jdbc.update("""
+                UPDATE payment_transactions SET status = 'FAILED'
+                WHERE id = ? AND reservation_managed AND status = 'PENDING' AND NOT provider_create_claimed
+                """, id.toString());
+    }
+
+    public void closeAfterVerifiedRelease(UUID id, UUID reservationId) {
+        jdbc.update("""
+                UPDATE payment_transactions SET status = 'CANCELLED'
+                WHERE id = ? AND reservation_managed AND status = 'PENDING' AND provider_create_claimed
+                    AND billing_reservation_id = ?
+                """, id.toString(), reservationId.toString());
     }
 
     public void storeCheckout(UUID id, String url, String providerReference) {

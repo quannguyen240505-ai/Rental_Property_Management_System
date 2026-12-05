@@ -1,5 +1,6 @@
 package com.rental.payment.service;
 
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
@@ -8,8 +9,10 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.oauth2.server.resource.authentication.BearerTokenAuthentication;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.server.ResponseStatusException;
 import com.rental.payment.integration.BillingInvoiceClient;
+import com.rental.payment.integration.BillingReservationClient;
 import com.rental.payment.integration.PaymentProvider;
 import com.rental.payment.repository.OnlinePaymentRepository;
 import com.rental.payment.repository.OnlinePaymentRepository.Transaction;
@@ -17,19 +20,27 @@ import com.rental.payment.repository.OnlinePaymentRepository.Transaction;
 @Service
 public class OnlinePaymentService {
     private static final Set<String> PAYABLE = Set.of("ISSUED", "PARTIALLY_PAID", "OVERDUE");
+    private static final Set<String> VERIFIED_ZERO_FUNDS = Set.of("VERIFIED_ZERO_FUNDS_CANCELLED",
+            "VERIFIED_ZERO_FUNDS_EXPIRED", "VERIFIED_ZERO_FUNDS_FAILED");
     private final BillingInvoiceClient billing;
     private final OnlinePaymentRepository payments;
     private final ObjectProvider<PaymentProvider> providers;
+    private final Optional<BillingReservationClient> reservations;
 
     public OnlinePaymentService(BillingInvoiceClient billing, OnlinePaymentRepository payments,
-                                ObjectProvider<PaymentProvider> providers) {
+                                ObjectProvider<PaymentProvider> providers,
+                                Optional<BillingReservationClient> reservations) {
         this.billing = billing;
         this.payments = payments;
         this.providers = providers;
+        this.reservations = reservations;
     }
 
-    // The insert commits before contacting the provider. Only its winner may call checkout.
+    // Each local write commits before any subsequent call to Billing or the payment provider.
     public Transaction start(UUID invoiceId, long amount, UUID key, Authentication authentication) {
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("Online checkout must run outside a database transaction");
+        }
         var actor = tenant(authentication);
         UUID tenantId = tenantId(actor);
         if (invoiceId == null || key == null || amount <= 0) {
@@ -38,7 +49,7 @@ public class OnlinePaymentService {
 
         var previous = payments.findByKey(tenantId, key.toString());
         if (previous.isPresent()) {
-            return match(previous.get(), invoiceId, amount);
+            return resume(match(previous.get(), invoiceId, amount), actor);
         }
 
         var invoice = billing.find(invoiceId, actor);
@@ -59,9 +70,10 @@ public class OnlinePaymentService {
         if (provider == null || !provider.supportsTenantCheckout()) {
             throw reject(HttpStatus.SERVICE_UNAVAILABLE, "PAYMENT_PROVIDER_UNAVAILABLE");
         }
+        requireReservations();
         if (payments.hasUnresolved(invoiceId)) {
             var concurrent = payments.findByKey(tenantId, key.toString());
-            if (concurrent.isPresent()) return match(concurrent.get(), invoiceId, amount);
+            if (concurrent.isPresent()) return resume(match(concurrent.get(), invoiceId, amount), actor);
             throw reject(HttpStatus.CONFLICT, "INVOICE_CHECKOUT_IN_PROGRESS");
         }
 
@@ -70,24 +82,111 @@ public class OnlinePaymentService {
             payments.insert(id, invoiceId, tenantId, invoice.propertyId(), amount, provider.name(), key.toString());
         } catch (DuplicateKeyException ex) {
             return payments.findByKey(tenantId, key.toString())
-                    .map(row -> match(row, invoiceId, amount))
+                    .map(row -> resume(match(row, invoiceId, amount), actor))
                     .orElseThrow(() -> reject(HttpStatus.CONFLICT, "INVOICE_CHECKOUT_IN_PROGRESS"));
         }
 
+        return resume(find(id, actor), actor);
+    }
+
+    private Transaction resume(Transaction row, BearerTokenAuthentication actor) {
+        if (!"PENDING".equals(row.status())) return row;
+        var progress = payments.reservationProgress(row.id());
+        if (!progress.managed()) return row;
+        var request = new BillingReservationClient.Request(
+                row.invoiceId(), row.id(), tenantId(actor), row.amount(), row.currency());
+        if (progress.createClaimed()) return reconcileClaimed(row, actor, progress.reservationId(), request);
+
+        var provider = providers.getIfUnique();
+        if (provider == null || !provider.supportsTenantCheckout() || !row.provider().equals(provider.name())) {
+            throw reject(HttpStatus.SERVICE_UNAVAILABLE, "PAYMENT_PROVIDER_UNAVAILABLE");
+        }
+        var client = requireReservations();
         try {
-            var checkout = provider.createCheckout(new PaymentProvider.CheckoutRequest(id, invoiceId, amount, "VND"));
+            var reservation = client.reserve(request);
+            validateReservation(request, progress.reservationId(), reservation);
+            if (isClosed(reservation)) throw close(row, reservation);
+            payments.linkReservation(row.id(), reservation.reservationId());
+            var linked = payments.reservationProgress(row.id());
+            if (!reservation.reservationId().equals(linked.reservationId())) {
+                throw reject(HttpStatus.SERVICE_UNAVAILABLE, "INVALID_BILLING_RESERVATION");
+            }
+            if (linked.createClaimed()) return find(row.id(), actor);
+
+            var prepared = client.prepareCheckout(row.id(), reservation.reservationId());
+            validateReservation(request, reservation.reservationId(), prepared);
+            if (isClosed(prepared)) throw close(row, prepared);
+            if (prepared.status() != BillingReservationClient.Status.CHECKOUT_STARTED) {
+                throw reject(HttpStatus.SERVICE_UNAVAILABLE, "INVALID_BILLING_RESERVATION");
+            }
+            if (!payments.claimProviderCreate(row.id(), reservation.reservationId())) return find(row.id(), actor);
+        } catch (BillingReservationClient.Unavailable ex) {
+            throw reject(HttpStatus.SERVICE_UNAVAILABLE, "BILLING_RESERVATION_UNAVAILABLE");
+        }
+
+        try {
+            var checkout = provider.createCheckout(new PaymentProvider.CheckoutRequest(
+                    row.id(), row.invoiceId(), row.amount(), row.currency()));
             if (checkout != null && checkout.url() != null && "https".equalsIgnoreCase(checkout.url().getScheme())
                     && checkout.url().getHost() != null && checkout.url().getRawUserInfo() == null
                     && checkout.url().toASCIIString().length() <= 2048
                     && (checkout.providerTransactionId() == null
                         || checkout.providerTransactionId().length() <= 100)) {
-                payments.storeCheckout(id, checkout.url().toASCIIString(), checkout.providerTransactionId());
+                payments.storeCheckout(row.id(), checkout.url().toASCIIString(), checkout.providerTransactionId());
             }
         } catch (PaymentProvider.Unavailable | DuplicateKeyException ex) {
-            // The provider may have accepted the request. Keep PENDING for reconciliation by merchant reference.
+            // The provider may have accepted the request. Keep PENDING and retain the Billing reservation.
         }
-        return find(id, actor);
+        return find(row.id(), actor);
     }
+
+    private Transaction reconcileClaimed(Transaction row, BearerTokenAuthentication actor, UUID reservationId,
+                                         BillingReservationClient.Request request) {
+        if (reservations.isEmpty()) return row;
+        try {
+            var known = reservations.get().find(row.id());
+            if (known.isEmpty()) return row;
+            var reservation = known.get();
+            validateReservation(request, reservationId, reservation);
+            if (reservation.status() == BillingReservationClient.Status.RELEASED && reservation.resolutionReason() != null
+                    && VERIFIED_ZERO_FUNDS.contains(reservation.resolutionReason())) {
+                payments.closeAfterVerifiedRelease(row.id(), reservationId);
+                return find(row.id(), actor);
+            }
+        } catch (BillingReservationClient.Unavailable ex) {
+            // Continue to expose the previously saved state while Billing is unavailable.
+        }
+        return row;
+    }
+
+    private BillingReservationClient requireReservations() {
+        return reservations.orElseThrow(() -> reject(HttpStatus.SERVICE_UNAVAILABLE, "BILLING_RESERVATION_UNAVAILABLE"));
+    }
+
+    private boolean isClosed(BillingReservationClient.Reservation reservation) {
+        return reservation.status() == BillingReservationClient.Status.REJECTED
+                || reservation.status() == BillingReservationClient.Status.RELEASED;
+    }
+
+    private ResponseStatusException close(Transaction row, BillingReservationClient.Reservation reservation) {
+        payments.closeWithoutProvider(row.id());
+        String reason = switch (reservation.resolutionReason() == null ? "" : reservation.resolutionReason()) {
+            case "INVOICE_NOT_PAYABLE", "PAYMENT_AMOUNT_MUST_MATCH_OUTSTANDING", "INVOICE_RESERVATION_IN_PROGRESS" ->
+                    reservation.resolutionReason();
+            default -> "BILLING_RESERVATION_CLOSED";
+        };
+        return reject(HttpStatus.CONFLICT, reason);
+    }
+
+    private void validateReservation(BillingReservationClient.Request expected, UUID linkedId,
+                                     BillingReservationClient.Reservation reservation) {
+        if (reservation == null || reservation.reservationId() == null || reservation.status() == null
+                || !expected.equals(reservation.request())
+                || (linkedId != null && !linkedId.equals(reservation.reservationId()))) {
+            throw reject(HttpStatus.SERVICE_UNAVAILABLE, "INVALID_BILLING_RESERVATION");
+        }
+    }
+
 
     public Transaction find(UUID id, Authentication authentication) {
         return payments.findById(tenantId(tenant(authentication)), id)

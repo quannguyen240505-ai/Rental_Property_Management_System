@@ -86,6 +86,14 @@ abstract class MySqlIntegrationTestSupport {
         if (propertyId != null) {
             // Delete only this test's UUID fixture, never truncate the database.
             jdbc.update("""
+                    DELETE r FROM manual_payment_reconciliation r
+                    JOIN invoices i ON i.id = r.invoice_id WHERE i.property_id = ?
+                    """, propertyId);
+            jdbc.update("""
+                    DELETE r FROM invoice_payment_reservations r
+                    JOIN invoices i ON i.id = r.invoice_id WHERE i.property_id = ?
+                    """, propertyId);
+            jdbc.update("""
                     DELETE e FROM invoice_payment_extensions e
                     JOIN invoices i ON i.id = e.invoice_id WHERE i.property_id = ?
                     """, propertyId);

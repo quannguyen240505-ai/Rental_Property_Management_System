@@ -314,6 +314,22 @@ class BillingAuthSecurityTest {
         verifyNoInteractions(context.getBean(com.rental.billing.service.InvoiceAccountService.class));
     }
 
+    @Test
+    void reservationRoutesRejectUserTokensAndCallerSuppliedServiceIdentity() throws Exception {
+        String path = "/internal/payment-reservations/" + USER_ID;
+        for (String role : List.of("TENANT", "OWNER", "STAFF")) {
+            activeUser(role);
+            mvc.perform(put(path).header("Authorization", "Bearer fixture-user-token")
+                            .header("X-Service-Identity", "payment-service")).andExpect(status().isForbidden());
+            mvc.perform(get(path).header("Authorization", "Bearer fixture-user-token"))
+                    .andExpect(status().isForbidden());
+            mvc.perform(post(path + "/release").header("Authorization", "Bearer fixture-user-token"))
+                    .andExpect(status().isForbidden());
+        }
+        mvc.perform(post(path + "/release").header("X-Service-Key", KEY)
+                        .header("X-Service-Identity", "payment-service")).andExpect(status().isUnauthorized());
+    }
+
     private void activeUser(String role) {
         authBody = """
                 {
