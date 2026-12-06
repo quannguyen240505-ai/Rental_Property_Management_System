@@ -23,6 +23,8 @@ public class PricingPolicy {
     private LocalDate effectiveTo;
     @Column(name = "created_by", nullable = false, updatable = false)
     private UUID createdBy;
+    @Column(name = "change_reason", length = 500, updatable = false)
+    private String changeReason;
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
@@ -34,7 +36,12 @@ public class PricingPolicy {
     protected PricingPolicy() {}
     public PricingPolicy(Property property, int version, LocalDate from,
                          UUID actor, List<PricingContract.Item> items) {
+        this(property, version, from, actor, items, null);
+    }
+    public PricingPolicy(Property property, int version, LocalDate from,
+                         UUID actor, List<PricingContract.Item> items, String changeReason) {
         this.property = property;
+        this.changeReason = changeReason;
         this.version = version;
         this.effectiveFrom = from;
         this.createdBy = actor;
@@ -52,6 +59,6 @@ public class PricingPolicy {
     public PricingContract.Policy toDto() {
         return new PricingContract.Policy(id, version, effectiveFrom, effectiveTo,
                 items.stream().map(PricingPolicyItem::toDto)
-                        .sorted(Comparator.comparing(PricingContract.Item::chargeCode)).toList());
+                        .sorted(Comparator.comparing(PricingContract.Item::chargeCode)).toList(), changeReason);
     }
 }

@@ -36,22 +36,27 @@ public class PricingPolicyService {
     public PricingContract.Policy publish(UUID propertyId, UUID actor, PricingContract.Update request) {
         if (request == null || request.effectiveFrom() == null) throw bad("effectiveFrom is required");
         LocalDate start = request.effectiveFrom();
-        if (start.getYear() < 1000 || start.getYear() > 9999 || start.getDayOfMonth() != 1)
-            throw bad("effectiveFrom must be first day of a month (year 1000-9999)");
+        if (start.getYear() < 1000 || start.getYear() > 9999)
+            throw bad("effectiveFrom year must be between 1000 and 9999");
         List<PricingContract.Item> items = normalize(request.items());
+        String reason = normalizeReason(request.changeReason());
         Property property = properties.findByIdForUpdate(propertyId).orElseThrow(PricingPolicyService::missing);
         var last = policies.findFirstByProperty_IdOrderByEffectiveFromDesc(propertyId).orElse(null);
         int version = 1;
         if (last != null) {
-            if (start.equals(last.getEffectiveFrom()) && items.equals(last.toDto().items())) return last.toDto();
+            var previous = last.toDto();
+            if (start.equals(last.getEffectiveFrom()) && items.equals(previous.items())
+                    && Objects.equals(reason, previous.changeReason())) return previous;
             if (!start.isAfter(last.getEffectiveFrom())) throw conflict("Pricing period overlaps an existing version");
-            if (start.isBefore(LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"))))
-                throw conflict("New versions cannot change past pricing");
+            if (!start.isAfter(LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"))))
+                throw conflict("New versions must start on a future date");
+            if (reason == null) throw bad("changeReason is required for a new version");
             if (last.getEffectiveTo() != null) throw conflict("Latest policy is not open-ended");
-            last.closeAt(start);
             version = Math.addExact(last.getVersion(), 1);
         }
-        return policies.saveAndFlush(new PricingPolicy(property, version, start, actor, items)).toDto();
+        validateNewFees(items);
+        if (last != null) last.closeAt(start);
+        return policies.saveAndFlush(new PricingPolicy(property, version, start, actor, items, reason)).toDto();
     }
 
     private static List<PricingContract.Item> normalize(List<PricingContract.ItemInput> inputs) {
@@ -69,7 +74,7 @@ public class PricingPolicyService {
                 case "ELECTRICITY" -> code.equals("ELECTRICITY") && input.unit().equals("KWH");
                 case "WATER" -> code.equals("WATER") && input.unit().equals("M3");
                 case "SERVICE_FEE", "OTHER" -> !Set.of("ELECTRICITY", "WATER", "RENT").contains(code)
-                        && input.unit().equals("ROOM_MONTH");
+                        && Set.of("ROOM_MONTH", "PERSON_MONTH").contains(input.unit());
                 default -> false;
             };
             if (!valid) throw bad("Invalid lineType, chargeCode or unit combination");
@@ -81,6 +86,30 @@ public class PricingPolicyService {
             if (items.putIfAbsent(code, item) != null) throw bad("Duplicate chargeCode: " + code);
         }
         return List.copyOf(items.values());
+    }
+
+    private static String normalizeReason(String input) {
+        if (input == null || input.isBlank()) return null;
+        String reason = input.trim();
+        if (reason.length() > 500) throw bad("changeReason must not exceed 500 characters");
+        return reason;
+    }
+
+    /** Apply new fee rules only to new versions, not historical reads or exact replays. */
+    private static void validateNewFees(List<PricingContract.Item> items) {
+        for (var item : items) {
+            switch (item.chargeCode()) {
+                case "INTERNET", "WASTE" -> throw bad("Use INTERNET_WASTE instead of separate INTERNET or WASTE charges");
+                case "INTERNET_WASTE" -> {
+                    if (!"SERVICE_FEE".equals(item.lineType()) || !"PERSON_MONTH".equals(item.unit()))
+                        throw bad("INTERNET_WASTE requires SERVICE_FEE and PERSON_MONTH");
+                }
+                case "PARKING" -> {
+                    if (item.unitPrice() != 0L) throw bad("PARKING must be free");
+                }
+                default -> { }
+            }
+        }
     }
 
     private static ResponseStatusException bad(String message) { return new ResponseStatusException(HttpStatus.BAD_REQUEST, message); }

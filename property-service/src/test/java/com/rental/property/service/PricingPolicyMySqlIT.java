@@ -36,7 +36,7 @@ class PricingPolicyMySqlIT {
         properties.deleteById(propertyId);
     }
     private PricingContract.Update payload(LocalDate date, long amount) {
-        return new PricingContract.Update(date,List.of(new PricingContract.ItemInput("ELECTRICITY","ELECTRICITY","Electricity","KWH",BigDecimal.valueOf(amount))));
+        return new PricingContract.Update(date,List.of(new PricingContract.ItemInput("ELECTRICITY","ELECTRICITY","Electricity","KWH",BigDecimal.valueOf(amount))), "Pricing QA");
     }
     @Test void versionHistoryAndExclusiveBoundaries() {
         assertTrue(pricing.read(propertyId,first,second).policies().isEmpty());
@@ -65,5 +65,21 @@ class PricingPolicyMySqlIT {
             assertTrue(statuses.contains(200)); assertTrue(statuses.contains(409));
             assertEquals(1,pricing.read(propertyId,first,second).policies().size());
         } finally { go.countDown(); executor.shutdownNow(); executor.awaitTermination(10,TimeUnit.SECONDS); }
+    }
+
+    @Test void combinedFeeAndReasonPersistAndPeriodStartSelectsOneVersion() {
+        var one = pricing.publish(propertyId, actor, payload(first, 3500));
+        var cutover = first.plusDays(14);
+        var two = pricing.publish(propertyId, actor, new PricingContract.Update(cutover, List.of(
+                new PricingContract.ItemInput("INTERNET_WASTE", "SERVICE_FEE", "Internet and waste", "PERSON_MONTH", BigDecimal.valueOf(50000)),
+                new PricingContract.ItemInput("PARKING", "SERVICE_FEE", "Parking", "ROOM_MONTH", BigDecimal.ZERO)), "Combine fees"));
+        var before = pricing.read(propertyId, cutover.minusDays(1), cutover).policies();
+        assertEquals(1, before.size()); assertEquals(one.policyId(), before.getFirst().policyId());
+        var after = pricing.read(propertyId, cutover, cutover.plusDays(1)).policies();
+        assertEquals(1, after.size()); assertEquals(two.policyId(), after.getFirst().policyId());
+        assertEquals("Combine fees", after.getFirst().changeReason());
+        assertEquals("PERSON_MONTH", after.getFirst().items().getFirst().unit());
+        assertEquals(50000L, after.getFirst().items().getFirst().unitPrice());
+        assertEquals(0L, after.getFirst().items().getLast().unitPrice());
     }
 }
