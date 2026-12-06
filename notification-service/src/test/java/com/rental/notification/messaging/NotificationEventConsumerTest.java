@@ -10,6 +10,7 @@ import org.springframework.dao.DataAccessResourceFailureException;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -29,9 +30,14 @@ class NotificationEventConsumerTest {
     }
 
     private NotificationEvent event(String type) {
-        return new NotificationEvent(1, UUID.randomUUID(), type, Instant.now(),
-                UUID.randomUUID(), UUID.randomUUID(),
-                new NotificationEvent.Payload("Gia hạn hóa đơn", "Có cập nhật yêu cầu gia hạn."));
+        Instant now = Instant.now();
+        LocalDate before = LocalDate.of(2026, 12, 10);
+        boolean requested = "INVOICE_EXTENSION_REQUESTED".equals(type);
+        var payload = new NotificationEvent.Payload(null, null, UUID.randomUUID(),
+                requested ? "PENDING" : "APPROVED", before, before, before.plusDays(3),
+                requested ? before : before.plusDays(3), now.minusSeconds(60), requested ? null : now);
+        return new NotificationEvent(1, UUID.randomUUID(), type, now,
+                UUID.randomUUID(), UUID.randomUUID(), payload);
     }
 
     private Message message(String type, int length) {

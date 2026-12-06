@@ -1,6 +1,7 @@
 package com.rental.notification.messaging;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.Set;
 import java.util.UUID;
 
@@ -22,20 +23,90 @@ public record NotificationEvent(
             "PAYMENT_SUCCEEDED", "REQUEST_RESOLVED", "SYSTEM_NOTICE",
             "INVOICE_EXTENSION_REQUESTED", "INVOICE_EXTENSION_RESOLVED");
 
-    public record Payload(String title, String message) { }
+    public record Payload(String title, String message, UUID extensionRequestId,
+                          String status, LocalDate originalDueDate, LocalDate dueDateBeforeRequest,
+                          LocalDate requestedDueDate, LocalDate effectiveDueDate,
+                          Instant createdAt, Instant reviewedAt) {
+        public Payload(String title, String message) {
+            this(title, message, null, null, null, null, null, null, null, null);
+        }
+    }
+
+    private boolean extensionEvent() {
+        return "INVOICE_EXTENSION_REQUESTED".equals(eventType)
+                || "INVOICE_EXTENSION_RESOLVED".equals(eventType);
+    }
+
+    private static IllegalArgumentException invalid() {
+        return new IllegalArgumentException("Invalid notification event v1");
+    }
 
     /** Invalid messages go to the DLQ; never use arbitrary values as database categories. */
     public void validate() {
         if (schemaVersion != 1 || eventId == null || recipientUserId == null
                 || occurredAt == null || eventType == null || !ALLOWED_TYPES.contains(eventType)
-                || (("INVOICE_EXTENSION_REQUESTED".equals(eventType)
-                    || "INVOICE_EXTENSION_RESOLVED".equals(eventType)) && entityId == null)
-                || payload == null || payload.title() == null || payload.title().isBlank()
-                || payload.message() == null || payload.message().isBlank()
-                || payload.title().trim().length() > 160
-                || payload.message().trim().length() > 1000) {
-            throw new IllegalArgumentException("Invalid notification event v1");
+                || payload == null) {
+            throw invalid();
         }
+        if (!extensionEvent()) {
+            if (payload.title() == null || payload.title().isBlank()
+                    || payload.message() == null || payload.message().isBlank()
+                    || payload.title().trim().length() > 160
+                    || payload.message().trim().length() > 1000) {
+                throw invalid();
+            }
+            return;
+        }
+        if (entityId == null || payload.extensionRequestId() == null || payload.status() == null
+                || payload.originalDueDate() == null || payload.dueDateBeforeRequest() == null
+                || payload.requestedDueDate() == null || payload.effectiveDueDate() == null
+                || payload.createdAt() == null || payload.createdAt().isAfter(occurredAt)
+                || payload.dueDateBeforeRequest().isBefore(payload.originalDueDate())
+                || !payload.requestedDueDate().isAfter(payload.dueDateBeforeRequest())) {
+            throw invalid();
+        }
+        if ("INVOICE_EXTENSION_REQUESTED".equals(eventType)) {
+            if (!"PENDING".equals(payload.status()) || payload.reviewedAt() != null
+                    || !payload.effectiveDueDate().equals(payload.dueDateBeforeRequest())) {
+                throw invalid();
+            }
+        } else {
+            if (payload.reviewedAt() == null || payload.reviewedAt().isBefore(payload.createdAt())
+                    || payload.reviewedAt().isAfter(occurredAt)) {
+                throw invalid();
+            }
+            switch (payload.status()) {
+                case "APPROVED" -> {
+                    if (!payload.requestedDueDate().equals(payload.effectiveDueDate())) throw invalid();
+                }
+                case "REJECTED" -> { /* Use Billing's actual effective due date at review. */ }
+                default -> throw invalid();
+            }
+        }
+    }
+
+    // Extension text belongs to the consumer, not a user-provided producer string.
+    public String notificationTitle() {
+        if (!extensionEvent()) return payload.title().trim();
+        return switch (payload.status()) {
+            case "PENDING" -> "Yêu cầu gia hạn hóa đơn";
+            case "APPROVED" -> "Yêu cầu gia hạn hóa đơn được duyệt";
+            case "REJECTED" -> "Yêu cầu gia hạn hóa đơn bị từ chối";
+            default -> throw invalid();
+        };
+    }
+
+    public String notificationMessage() {
+        if (!extensionEvent()) return payload.message().trim();
+        return switch (payload.status()) {
+            case "PENDING" -> "Bạn có yêu cầu gia hạn hóa đơn đến ngày "
+                    + payload.requestedDueDate() + " cần xử lý.";
+            case "APPROVED" -> "Yêu cầu gia hạn hóa đơn đã được duyệt. Hạn thanh toán mới: "
+                    + payload.effectiveDueDate() + ".";
+            case "REJECTED" -> "Yêu cầu gia hạn hóa đơn không được duyệt. Hạn thanh toán hiện tại: "
+                    + payload.effectiveDueDate() + ".";
+            default -> throw invalid();
+        };
     }
 
     public String category() {

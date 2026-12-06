@@ -45,7 +45,7 @@ public class NotificationService {
             return;
         }
         var n = new Notification(event.eventId(), event.recipientUserId(),
-                event.payload().title().trim(), event.payload().message().trim(), event.category());
+                event.notificationTitle(), event.notificationMessage(), event.category());
         notifications.saveAndFlush(n);
     }
 

@@ -17,6 +17,40 @@ import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.any;
 
 class NotificationAccessTest {
+
+    private static NotificationEvent extensionEvent(String type) {
+        var createdAt = Instant.parse("2026-12-05T10:00:00Z");
+        var reviewedAt = Instant.parse("2026-12-06T10:00:00Z");
+
+        var before = java.time.LocalDate.of(2026, 12, 10);
+        var requested = before.plusDays(3);
+
+        boolean pending = "INVOICE_EXTENSION_REQUESTED".equals(type);
+
+        var payload = new NotificationEvent.Payload(
+                null,
+                null,
+                UUID.randomUUID(),
+                pending ? "PENDING" : "APPROVED",
+                before,
+                before,
+                requested,
+                pending ? before : requested,
+                createdAt,
+                pending ? null : reviewedAt
+        );
+
+        return new NotificationEvent(
+                1,
+                UUID.randomUUID(),
+                type,
+                pending ? createdAt : reviewedAt,
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                payload
+        );
+    }
+
     @Test
     void retrievesOnlyNotificationsOfCurrentUser() {
         var repo = mock(NotificationRepository.class);
@@ -66,9 +100,7 @@ class NotificationAccessTest {
         var repo = mock(NotificationRepository.class);
         var service = new NotificationService(repo);
         for (String type : List.of("INVOICE_EXTENSION_REQUESTED", "INVOICE_EXTENSION_RESOLVED")) {
-            var e = new NotificationEvent(1, UUID.randomUUID(), type, Instant.now(),
-                    UUID.randomUUID(), UUID.randomUUID(),
-                    new NotificationEvent.Payload("Title", "Message"));
+            var e = extensionEvent(type);
             service.deliverEvent(e);
             var captor = ArgumentCaptor.forClass(Notification.class);
             verify(repo).saveAndFlush(captor.capture());
@@ -83,8 +115,7 @@ class NotificationAccessTest {
     void extensionRedeliveryDoesNotCreateAnotherNotification() {
         var repo = mock(NotificationRepository.class);
         var service = new NotificationService(repo);
-        var e = new NotificationEvent(1, UUID.randomUUID(), "INVOICE_EXTENSION_RESOLVED", Instant.now(),
-                UUID.randomUUID(), UUID.randomUUID(), new NotificationEvent.Payload("Title", "Message"));
+        var e = extensionEvent("INVOICE_EXTENSION_RESOLVED");
         when(repo.existsBySourceEventId(e.eventId())).thenReturn(true);
         service.deliverEvent(e);
         verify(repo, never()).saveAndFlush(any(Notification.class));

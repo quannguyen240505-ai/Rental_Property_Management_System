@@ -7,6 +7,7 @@ import com.rental.notification.entity.Notification;
 import com.rental.notification.messaging.NotificationEvent;
 import com.rental.notification.repository.NotificationRepository;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -41,5 +42,24 @@ class NotificationServiceEventTest {
         when(repo.existsBySourceEventId(e.eventId())).thenReturn(true);
         service.deliverEvent(e);
         verify(repo, never()).saveAndFlush(any(Notification.class));
+    }
+
+    @Test
+    void persistsConsumerGeneratedResolutionInsteadOfProducerText() {
+        NotificationRepository repo = mock(NotificationRepository.class);
+        NotificationService service = new NotificationService(repo);
+        var date = LocalDate.of(2026, 12, 10);
+        var time = Instant.parse("2026-12-06T10:00:00Z");
+        var payload = new NotificationEvent.Payload("ignored", "ignored", UUID.randomUUID(), "REJECTED",
+                date, date, date.plusDays(3), date, time.minusSeconds(60), time);
+        var e = new NotificationEvent(1, UUID.randomUUID(), "INVOICE_EXTENSION_RESOLVED", time,
+                UUID.randomUUID(), UUID.randomUUID(), payload);
+        service.deliverEvent(e);
+        var captor = ArgumentCaptor.forClass(Notification.class);
+        verify(repo).saveAndFlush(captor.capture());
+        assertEquals(e.notificationTitle(), captor.getValue().getTitle());
+        assertEquals(e.notificationMessage(), captor.getValue().getMessage());
+        assertEquals("BILLING", captor.getValue().getCategory());
+        assertEquals(e.recipientUserId(), captor.getValue().getRecipientUserId());
     }
 }
