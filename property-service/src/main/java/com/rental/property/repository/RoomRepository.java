@@ -17,6 +17,9 @@ public interface RoomRepository extends JpaRepository<Room, UUID> {
     List<Room> findByProperty_IdOrderByCodeAsc(UUID propertyId);
     List<Room> findByPublishedTrueAndStatusOrderByCodeAsc(RoomStatus status);
 
+    @Query("select r.id from Room r where r.property.id = :propertyId order by r.id")
+    List<UUID> findIdsByPropertyId(@Param("propertyId") UUID propertyId);
+
     // Shared room mutex for ALL write operations: update, publication, viewing and hold.
     // Must be called inside an active @Transactional method. Read-only queries use findById.
     @Lock(LockModeType.PESSIMISTIC_WRITE)
