@@ -317,7 +317,7 @@ Không có endpoint `POST /api/public/viewing-appointments` hoặc endpoint `res
 | `POST` | `/api/invoices/{id}/payment-extensions/{requestId}/approve` | OWNER theo khu | Chấp thuận và cập nhật hạn hiệu lực | IMPLEMENTED |
 | `POST` | `/api/invoices/{id}/payment-extensions/{requestId}/reject` | OWNER theo khu | Từ chối và giữ nguyên hạn | IMPLEMENTED |
 
-Chi tiết hợp đồng gia hạn, quyền và lỗi API được ghi trong [Invoice lifecycle](INVOICE_LIFECYCLE.md#payment-extensions). Quyền STAFF lập và phát hành hóa đơn đang chờ Rental Billing Context. Hai thao tác này cùng ghi nhận thanh toán thủ công hiện vẫn dành cho OWNER.
+Chi tiết hợp đồng gia hạn, quyền và lỗi API được ghi trong [Invoice lifecycle](INVOICE_LIFECYCLE.md#payment-extensions). Contract sự kiện và structured payload đề xuất được ghi trong [Billing notification events](INVOICE_LIFECYCLE.md#billing-notification-events-soa-11d3-ab). Quyền STAFF lập và phát hành hóa đơn đang chờ Rental Billing Context. Hai thao tác này cùng ghi nhận thanh toán thủ công hiện vẫn dành cho OWNER.
 
 **Quy tắc:** Chỉ số mới không nhỏ hơn kỳ trước; không có hai chỉ số cùng loại/phòng/kỳ. Mỗi hợp đồng/kỳ có tối đa một hóa đơn chưa hủy. OWNER có thể lập bản thay thế có liên kết với bản nháp đã hủy theo [Invoice lifecycle](INVOICE_LIFECYCLE.md#replacing-a-cancelled-draft). Hóa đơn `DRAFT → ISSUED → PARTIALLY_PAID/PAID` (và `OVERDUE`, `CANCELLED` theo điều kiện). Không điều chỉnh số tiền hóa đơn đã phát hành dựa trên thay đổi bảng giá sau đó.
 

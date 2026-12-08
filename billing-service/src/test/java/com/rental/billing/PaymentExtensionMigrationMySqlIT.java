@@ -14,7 +14,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 class PaymentExtensionMigrationMySqlIT {
     @Test
-    void upgradesV4ThroughV10AndPreservesInvoiceHistory() {
+    void upgradesV4ThroughV11AndPreservesInvoiceHistory() {
         String url = System.getenv("BILLING_IT_MIGRATION_DB_URL");
         assumeTrue(url != null, "Requires a separate empty local MySQL migration schema");
         String schema = MySqlIntegrationTestSupport.DatabaseGuard.schema(url);
@@ -186,7 +186,7 @@ class PaymentExtensionMigrationMySqlIT {
         var oldKeys = jdbc.queryForList("SELECT * FROM manual_payment_request_keys ORDER BY idempotency_key");
         var events = jdbc.queryForList("SELECT event_id, payment_transaction_id, HEX(fingerprint) FROM billing_online_payment_events ORDER BY event_id");
         var decisions = jdbc.queryForList("SELECT payment_transaction_id, HEX(fingerprint), application_id, rejection_reason FROM billing_online_payment_decisions ORDER BY payment_transaction_id");
-        var v10 = Flyway.configure().dataSource(dataSource).load();
+        var v10 = Flyway.configure().dataSource(dataSource).target("10").load();
         assertEquals(1, v10.migrate().migrationsExecuted);
         assertEquals("10", v10.info().current().getVersion().getVersion());
         var upgradedLedger = jdbc.queryForList("SELECT * FROM payment_applications ORDER BY id");
@@ -203,6 +203,23 @@ class PaymentExtensionMigrationMySqlIT {
         assertEquals(v5Extensions, jdbc.queryForList("SELECT * FROM invoice_payment_extensions ORDER BY id"));
         assertEquals(beforeLines, jdbc.queryForList("SELECT * FROM invoice_lines ORDER BY id"));
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM partial_payment_approvals", Integer.class));
+
+        var projections = List.of(
+                "SELECT * FROM invoices ORDER BY id",
+                "SELECT * FROM invoice_lines ORDER BY id",
+                "SELECT * FROM invoice_payment_extensions ORDER BY id",
+                "SELECT * FROM payment_applications ORDER BY id",
+                "SELECT * FROM invoice_payment_reservations ORDER BY id",
+                "SELECT * FROM manual_payment_request_keys ORDER BY idempotency_key",
+                "SELECT * FROM manual_payment_reconciliation ORDER BY idempotency_key",
+                "SELECT event_id, payment_transaction_id, HEX(fingerprint) FROM billing_online_payment_events ORDER BY event_id",
+                "SELECT payment_transaction_id, HEX(fingerprint), application_id, rejection_reason FROM billing_online_payment_decisions ORDER BY payment_transaction_id");
+        var v10Rows = projections.stream().map(jdbc::queryForList).toList();
+        var v11 = Flyway.configure().dataSource(dataSource).load();
+        assertEquals(1, v11.migrate().migrationsExecuted);
+        assertEquals("11", v11.info().current().getVersion().getVersion());
+        assertEquals(v10Rows, projections.stream().map(jdbc::queryForList).toList());
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM billing_notification_outbox", Integer.class));
     }
 
     @Test

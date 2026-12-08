@@ -53,7 +53,33 @@ Existing approvals and effective deadlines above the new limits remain intact. N
 
 Terminal states retain their audit data. Repeating the same OWNER decision with the same normalized reason returns the existing row, even when the approval quota is exhausted. A different decision, reviewer or reason conflicts. For CLOSED_PAID, reviewedAt records the automatic closure time, reviewedBy is null and reviewReason is INVOICE_PAID. Partial payment leaves the pending row open while debt remains. Approval, rejection and full payment share the invoice lock. The unique pending_invoice_id key protects concurrent submissions. Approved extensions update the effective deadline and review history atomically. Invoice reads and debt summaries use dueDate for overdue amounts. Callers refresh the invoice and details after a mutation.
 
-Notification requires a cross-service contract for tenant submissions to OWNER and review outcomes to TENANT. No separate notification is needed for CLOSED_PAID. Agree on event types, recipient scope, payload privacy, post-commit delivery and deduplication with Quân before enabling notifications. Future Billing payment-application paths must close PENDING extensions in their full-payment transaction, using the same invoice lock.
+### Billing notification events (SOA-11D.3-A/B)
+
+The v1 envelope contains integer `schemaVersion: 1`, UUID strings `eventId`, `recipientUserId` and `entityId`, string `eventType`, ISO 8601 UTC string `occurredAt` and an object `payload`. The recipient is an Auth account UUID and the entity is the invoice UUID. The confirmed payload requires nonblank `title` (up to 160 characters) and `message` (up to 1,000 characters). The consumer assigns the BILLING category and deduplicates by `source_event_id`.
+
+| Event | Trigger and recipient |
+|---|---|
+| `INVOICE_EXTENSION_REQUESTED` | New `PENDING` request → OWNER. The authoritative owner recipient is unresolved. Billing's property-scope mapping checks an actor's access. `createdBy` records the invoice creator. |
+| `INVOICE_EXTENSION_RESOLVED` | Transition to `APPROVED` or `REJECTED` → TENANT. Use `Extension.tenantUserId`, captured from the authenticated tenant's Auth UUID after matching it to the invoice. |
+| `CLOSED_PAID` | No notification event. |
+
+Structured payload fields below are proposals for agreement with Notification Service. Date values refer to the invoice and request in the transaction that performs the transition.
+
+| Proposed field | Billing source and Java type | JSON type and nullability |
+|---|---|---|
+| `extensionRequestId` | `Extension.id` · `UUID` | UUID string, non-null |
+| `status` | `Extension.status` · `PaymentExtensionService.Status` | Enum string, non-null. REQUESTED uses `PENDING`. RESOLVED uses `APPROVED` or `REJECTED`. |
+| `originalDueDate` | `Details.originalDueDate` / `Invoice.originalDueDate` · `LocalDate` | `YYYY-MM-DD` string or null. Billing requires it when submitting or approving. |
+| `effectiveDueDate` | `Details.effectiveDueDate` / `Invoice.dueDate` · `LocalDate` | `YYYY-MM-DD` string or null in reads. The extension mutation requires a deadline. Approval sets it to the requested date. Rejection preserves it. |
+| `requestedDueDate` | `Extension.requestedDueDate` · `LocalDate` | `YYYY-MM-DD` string, non-null |
+| `requestedAt` | `Extension.createdAt` · `Instant` | ISO 8601 UTC string, non-null |
+| `resolvedAt` | `Extension.reviewedAt` · `Instant` | ISO 8601 UTC string on RESOLVED. Proposed null on REQUESTED. |
+
+Billing has no `approvedDueDate` field. The proposed payload uses `effectiveDueDate` after approval. Request reasons, review reasons and financial amounts are outside this proposal.
+
+Persistent UTF-8 JSON (maximum 16,384 bytes) is routed via durable topic exchange `rental.events.v1`, key `notification.created.v1`, to durable queue `rental.notifications.v1`. The consumer topology uses DLX `rental.notifications.dlx.v1`, dead routing key `notification.dead.v1` and DLQ `rental.notifications.dead.v1`. A broker ACK with no mandatory return marks the outbox row PUBLISHED. Consumer persistence has its own ACK and deduplication.
+
+Billing V11 adds the outbox foundation. The publisher and scheduler default to disabled. The extension flow does not enqueue events yet. **RabbitMQ runtime and cross-service E2E are DEFERRED.** Before wiring the extension flow, confirm structured fields and the OWNER recipient, verify the consumer at the agreed checkpoint, and exercise the broker and consumer together. Future full-payment paths must close PENDING extensions in their payment transaction under the same invoice lock.
 
 Payment–Billing workload transport and live checkout remain locked. Extension endpoints use the OWNER and TENANT authorization described above.
 
