@@ -82,4 +82,20 @@ class PricingPolicyMySqlIT {
         assertEquals(50000L, after.getFirst().items().getFirst().unitPrice());
         assertEquals(0L, after.getFirst().items().getLast().unitPrice());
     }
+    @Test void defaultPersistsAndRetryDoesNotCreateAnotherVersion() {
+        var initial = pricing.publish(propertyId, actor, payload(first, 3500));
+        var replay = pricing.publish(propertyId, actor, payload(first, 3500));
+        assertEquals(initial.policyId(), replay.policyId());
+        var stored = pricing.read(propertyId, first, first.plusDays(1)).policies();
+        assertEquals(1, stored.size());
+        var charge = stored.getFirst().items().stream()
+                .filter(i -> i.chargeCode().equals("INTERNET_WASTE")).findFirst().orElseThrow();
+        assertEquals(50_000L, charge.unitPrice());
+        assertEquals("PERSON_MONTH", charge.unit());
+        var updated = pricing.publish(propertyId, actor, new PricingContract.Update(second, List.of(
+                new PricingContract.ItemInput("INTERNET_WASTE", "SERVICE_FEE", "Internet and waste", "PERSON_MONTH", BigDecimal.valueOf(65_000))), "Supplier rate"));
+        assertEquals(65_000L, updated.items().getFirst().unitPrice());
+        assertEquals(50_000L, pricing.read(propertyId, first, first.plusDays(1)).policies().getFirst().items().stream()
+                .filter(i -> i.chargeCode().equals("INTERNET_WASTE")).findFirst().orElseThrow().unitPrice());
+    }
 }

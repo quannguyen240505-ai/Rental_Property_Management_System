@@ -16,6 +16,9 @@ import java.util.*;
 
 @Service
 public class PricingPolicyService {
+    private static final PricingContract.Item DEFAULT_INTERNET_WASTE =
+            new PricingContract.Item("INTERNET_WASTE", "SERVICE_FEE", "Internet and waste",
+                    "PERSON_MONTH", 50_000L);
     private final PropertyRepository properties;
     private final PricingPolicyRepository policies;
     public PricingPolicyService(PropertyRepository properties, PricingPolicyRepository policies) {
@@ -45,8 +48,13 @@ public class PricingPolicyService {
         int version = 1;
         if (last != null) {
             var previous = last.toDto();
-            if (start.equals(last.getEffectiveFrom()) && items.equals(previous.items())
-                    && Objects.equals(reason, previous.changeReason())) return previous;
+            if (start.equals(last.getEffectiveFrom()) && Objects.equals(reason, previous.changeReason())) {
+                // Check exact historical replay first; never add a default to stored legacy data.
+                if (items.equals(previous.items())) return previous;
+                // A retry of first setup may omit the fee that the server defaulted.
+                if (last.getVersion() == 1 && items.size() < 100
+                        && withInitialDefault(items).equals(previous.items())) return previous;
+            }
             if (!start.isAfter(last.getEffectiveFrom())) throw conflict("Pricing period overlaps an existing version");
             if (!start.isAfter(LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"))))
                 throw conflict("New versions must start on a future date");
@@ -54,6 +62,7 @@ public class PricingPolicyService {
             if (last.getEffectiveTo() != null) throw conflict("Latest policy is not open-ended");
             version = Math.addExact(last.getVersion(), 1);
         }
+        if (last == null) items = withInitialDefault(items);
         validateNewFees(items);
         if (last != null) last.closeAt(start);
         return policies.saveAndFlush(new PricingPolicy(property, version, start, actor, items, reason)).toDto();
@@ -86,6 +95,15 @@ public class PricingPolicyService {
             if (items.putIfAbsent(code, item) != null) throw bad("Duplicate chargeCode: " + code);
         }
         return List.copyOf(items.values());
+    }
+
+    private static List<PricingContract.Item> withInitialDefault(List<PricingContract.Item> items) {
+        if (items.stream().anyMatch(item -> "INTERNET_WASTE".equals(item.chargeCode()))) return items;
+        if (items.size() >= 100) throw bad("Initial policy must leave room for the default INTERNET_WASTE charge");
+        var result = new ArrayList<>(items);
+        result.add(DEFAULT_INTERNET_WASTE);
+        result.sort(Comparator.comparing(PricingContract.Item::chargeCode));
+        return List.copyOf(result);
     }
 
     private static String normalizeReason(String input) {

@@ -126,4 +126,55 @@ class PricingPolicyServiceTest {
                 List.of(item("3500")), "Different")));
         verify(policies, never()).saveAndFlush(any());
     }
+    @Test void firstSetupPersistsDefaultInternetWaste() {
+        var policy = service.publish(id, actor, update(first, "3500"));
+        var charge = policy.items().stream().filter(i -> i.chargeCode().equals("INTERNET_WASTE")).findFirst().orElseThrow();
+        assertEquals("SERVICE_FEE", charge.lineType());
+        assertEquals("PERSON_MONTH", charge.unit());
+        assertEquals(50_000L, charge.unitPrice());
+        assertEquals(2, policy.items().size());
+    }
+    @Test void explicitOwnerRateIncludingZeroIsNotOverwritten() {
+        for (long amount : new long[]{0, 65_000}) {
+            var policy = service.publish(id, actor, new PricingContract.Update(first,
+                    List.of(fee("INTERNET_WASTE", "PERSON_MONTH", amount))));
+            assertEquals(1, policy.items().size());
+            assertEquals(amount, policy.items().getFirst().unitPrice());
+        }
+    }
+    @Test void firstSetupRetryWithoutDefaultReturnsSameVersion() {
+        var initial = service.publish(id, actor, update(first, "3500"));
+        var stored = new PricingPolicy(property, 1, first, actor, initial.items());
+        when(policies.findFirstByProperty_IdOrderByEffectiveFromDesc(id)).thenReturn(Optional.of(stored));
+        var replay = service.publish(id, actor, update(first, "3500"));
+        assertEquals(initial.items(), replay.items());
+        assertEquals(1, replay.version());
+        verify(policies, times(1)).saveAndFlush(any());
+    }
+    @Test void laterVersionsDoNotResetOrInjectDefault() {
+        var initial = service.publish(id, actor, new PricingContract.Update(first,
+                List.of(fee("INTERNET_WASTE", "PERSON_MONTH", 65_000))));
+        var stored = new PricingPolicy(property, 1, first, actor, initial.items());
+        when(policies.findFirstByProperty_IdOrderByEffectiveFromDesc(id)).thenReturn(Optional.of(stored));
+        var next = service.publish(id, actor, new PricingContract.Update(second,
+                List.of(fee("INTERNET_WASTE", "PERSON_MONTH", 70_000)), "New supplier rate"));
+        assertEquals(65_000L, stored.toDto().items().getFirst().unitPrice());
+        assertEquals(70_000L, next.items().getFirst().unitPrice());
+        assertEquals(2, next.version());
+        var storedNext = new PricingPolicy(property, 2, second, actor, next.items(), next.changeReason());
+        when(policies.findFirstByProperty_IdOrderByEffectiveFromDesc(id)).thenReturn(Optional.of(storedNext));
+        var third = service.publish(id, actor, new PricingContract.Update(second.plusMonths(1),
+                List.of(item("4000")), "Full replacement"));
+        assertEquals(List.of("ELECTRICITY"), third.items().stream().map(PricingContract.Item::chargeCode).toList());
+    }
+    @Test void defaultDoesNotExceedMaximumItemCount() {
+        var items = new ArrayList<PricingContract.ItemInput>();
+        for (int n = 0; n < 100; n++) items.add(fee("FEE_" + n, "ROOM_MONTH", n));
+        status(400, () -> service.publish(id, actor, new PricingContract.Update(first, items)));
+        verify(policies, never()).saveAndFlush(any());
+        items.removeLast();
+        assertEquals(100, service.publish(id, actor, new PricingContract.Update(first, items)).items().size());
+        items.add(fee("INTERNET_WASTE", "PERSON_MONTH", 60_000));
+        assertEquals(100, service.publish(id, actor, new PricingContract.Update(first, items)).items().size());
+    }
 }
