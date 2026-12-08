@@ -21,9 +21,11 @@ public class PricingPolicyService {
                     "PERSON_MONTH", 50_000L);
     private final PropertyRepository properties;
     private final PricingPolicyRepository policies;
-    public PricingPolicyService(PropertyRepository properties, PricingPolicyRepository policies) {
+    private final PricingChangeOutbox outbox;
+    public PricingPolicyService(PropertyRepository properties, PricingPolicyRepository policies, PricingChangeOutbox outbox) {
         this.properties = properties;
         this.policies = policies;
+        this.outbox = outbox;
     }
 
     @Transactional(readOnly = true)
@@ -64,8 +66,25 @@ public class PricingPolicyService {
         }
         if (last == null) items = withInitialDefault(items);
         validateNewFees(items);
+        var previous = last == null ? null : last.toDto();
         if (last != null) last.closeAt(start);
-        return policies.saveAndFlush(new PricingPolicy(property, version, start, actor, items, reason)).toDto();
+        var saved = policies.saveAndFlush(new PricingPolicy(property, version, start, actor, items, reason)).toDto();
+        if (previous != null && !financialTerms(previous.items()).equals(financialTerms(saved.items()))) {
+            outbox.enqueue(propertyId, previous, saved);
+        }
+        return saved;
+    }
+
+    // Descriptions alone do not change a charge. Additions, removals and changes
+    // to the type, unit or rate do affect the pricing configuration.
+    private record FinancialTerm(String lineType, String unit, Long unitPrice) {}
+
+    private static Map<String, FinancialTerm> financialTerms(List<PricingContract.Item> items) {
+        Map<String, FinancialTerm> result = new HashMap<>();
+        for (var item : items) {
+            result.put(item.chargeCode(), new FinancialTerm(item.lineType(), item.unit(), item.unitPrice()));
+        }
+        return result;
     }
 
     private static List<PricingContract.Item> normalize(List<PricingContract.ItemInput> inputs) {

@@ -21,6 +21,7 @@ class PricingPolicyMySqlIT {
     @Autowired PricingPolicyService pricing;
     @Autowired PropertyRepository properties;
     @Autowired JdbcTemplate jdbc;
+    @Autowired org.springframework.transaction.PlatformTransactionManager transactions;
     private UUID propertyId;
     private final UUID actor = UUID.randomUUID();
     private final LocalDate first = LocalDate.of(2099,1,1), second = first.plusMonths(1);
@@ -31,6 +32,7 @@ class PricingPolicyMySqlIT {
     }
     @AfterEach void cleanup() {
         if (propertyId == null) return;
+        jdbc.update("DELETE FROM pricing_change_outbox WHERE property_id=UNHEX(REPLACE(?, '-', ''))", propertyId.toString());
         jdbc.update("DELETE i FROM pricing_policy_items i JOIN pricing_policies p ON p.id=i.policy_id WHERE p.property_id=UNHEX(REPLACE(?, '-', ''))", propertyId.toString());
         jdbc.update("DELETE FROM pricing_policies WHERE property_id=UNHEX(REPLACE(?, '-', ''))", propertyId.toString());
         properties.deleteById(propertyId);
@@ -97,5 +99,44 @@ class PricingPolicyMySqlIT {
         assertEquals(65_000L, updated.items().getFirst().unitPrice());
         assertEquals(50_000L, pricing.read(propertyId, first, first.plusDays(1)).policies().getFirst().items().stream()
                 .filter(i -> i.chargeCode().equals("INTERNET_WASTE")).findFirst().orElseThrow().unitPrice());
+    }
+    private long outboxCount() {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM pricing_change_outbox WHERE property_id=UNHEX(REPLACE(?, '-', ''))", Long.class, propertyId.toString());
+    }
+
+    @Test void priceChangePersistsIntentAndReplayDoesNotDuplicate() {
+        var previous = pricing.publish(propertyId, actor, payload(first, 3500));
+        assertEquals(0L, outboxCount());
+        var current = pricing.publish(propertyId, actor, payload(second, 4000));
+        assertEquals(1L, outboxCount());
+        var row = jdbc.queryForMap("""
+                SELECT LOWER(HEX(previous_policy_id)) AS previous_id, LOWER(HEX(policy_id)) AS current_id,
+                       policy_version, effective_from, change_reason, status
+                FROM pricing_change_outbox WHERE property_id=UNHEX(REPLACE(?, '-', ''))
+                """, propertyId.toString());
+        assertEquals(previous.policyId().toString().replace("-", ""), row.get("previous_id"));
+        assertEquals(current.policyId().toString().replace("-", ""), row.get("current_id"));
+        assertEquals(2, ((Number) row.get("policy_version")).intValue());
+        assertEquals(second.toString(), row.get("effective_from").toString());
+        assertEquals("Pricing QA", row.get("change_reason"));
+        assertEquals("PENDING_RECIPIENTS", row.get("status"));
+        assertEquals(current.policyId(), pricing.publish(propertyId, actor, payload(second, 4000)).policyId());
+        assertEquals(1L, outboxCount());
+    }
+
+    @Test void outerRollbackRemovesIntentAndRestoresPreviousValidity() {
+        var previous = pricing.publish(propertyId, actor, payload(first, 3500));
+        var tx = new org.springframework.transaction.support.TransactionTemplate(transactions);
+        tx.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED);
+        tx.executeWithoutResult(status -> {
+            pricing.publish(propertyId, actor, payload(second, 4000));
+            assertEquals(1L, outboxCount());
+            status.setRollbackOnly();
+        });
+        assertEquals(0L, outboxCount());
+        var history = pricing.read(propertyId, first, second.plusDays(1)).policies();
+        assertEquals(1, history.size());
+        assertEquals(previous.policyId(), history.getFirst().policyId());
+        assertNull(history.getFirst().effectiveTo());
     }
 }

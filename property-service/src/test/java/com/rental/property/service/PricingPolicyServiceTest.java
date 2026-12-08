@@ -17,7 +17,8 @@ import static org.mockito.Mockito.*;
 class PricingPolicyServiceTest {
     private final PropertyRepository properties = mock(PropertyRepository.class);
     private final PricingPolicyRepository policies = mock(PricingPolicyRepository.class);
-    private final PricingPolicyService service = new PricingPolicyService(properties, policies);
+    private final PricingChangeOutbox outbox = mock(PricingChangeOutbox.class);
+    private final PricingPolicyService service = new PricingPolicyService(properties, policies, outbox);
     private final UUID id = UUID.randomUUID(), actor = UUID.randomUUID();
     private final Property property = new Property();
     private final LocalDate first = LocalDate.of(2099, 1, 1), second = first.plusMonths(1);
@@ -176,5 +177,24 @@ class PricingPolicyServiceTest {
         assertEquals(100, service.publish(id, actor, new PricingContract.Update(first, items)).items().size());
         items.add(fee("INTERNET_WASTE", "PERSON_MONTH", 60_000));
         assertEquals(100, service.publish(id, actor, new PricingContract.Update(first, items)).items().size());
+    }
+    @Test void changedPriceQueuesOneIntent() {
+        var prior = old();
+        when(policies.findFirstByProperty_IdOrderByEffectiveFromDesc(id)).thenReturn(Optional.of(prior));
+        var next = service.publish(id, actor, new PricingContract.Update(second, List.of(item("4000")), "New rate"));
+        verify(outbox).enqueue(eq(id), argThat(p -> p.version() == 1 && p.effectiveTo() == null), eq(next));
+        verifyNoMoreInteractions(outbox);
+    }
+    @Test void firstSetupAndHistoricalReplayDoNotQueueIntent() {
+        service.publish(id, actor, update(first, "3500"));
+        when(policies.findFirstByProperty_IdOrderByEffectiveFromDesc(id)).thenReturn(Optional.of(old()));
+        service.publish(id, actor, update(first, "3500"));
+        verifyNoInteractions(outbox);
+    }
+    @Test void descriptionOnlyVersionDoesNotQueueIntent() {
+        when(policies.findFirstByProperty_IdOrderByEffectiveFromDesc(id)).thenReturn(Optional.of(old()));
+        service.publish(id, actor, new PricingContract.Update(second, List.of(
+                new PricingContract.ItemInput("ELECTRICITY", "ELECTRICITY", "New label", "KWH", BigDecimal.valueOf(3500))), "Rename"));
+        verifyNoInteractions(outbox);
     }
 }
