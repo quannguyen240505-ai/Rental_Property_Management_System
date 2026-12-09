@@ -1,0 +1,11 @@
+# Pricing notification delivery foundation
+
+- Property V9 publishes one durable intent only for financial pricing changes.
+- V10 adds resolution lease state and immutable per-recipient delivery rows. Existing intents are pending, not assigned recipients by migration.
+- Claim resolution in a short transaction; call Rental outside a database transaction using the agreed `asOf = effectiveFrom` contract. Only a successful complete response (including `[]`) may call `complete`. Null, malformed or failed responses must not become empty snapshots.
+- One committed snapshot per intent; one event ID per distinct primary tenant. All children and snapshot marker commit together. A stale lease cannot write. A successful empty snapshot is terminal for resolution. This is the first successfully **committed** lookup snapshot; a crash before commit may require lookup again.
+- Delivery body is encoded once (schema v1, PRICING_POLICY_CHANGED, entityId = policy UUID, occurredAt = V9 UTC timestamp, title/message), never regenerated on retry. Parent `RECIPIENTS_RESOLVED` means snapshot complete, not every delivery published.
+- Claim/retry/confirm patterns adapted from Billing PR #35 at 0dec8e4: 60s lease, 8 attempts, 5s exponential backoff capped at 300s, token fencing. PUBLISHED means confirmed and not returned; not proof of consumer processing. At-least-once, not exactly-once.
+- No endpoint, Rental client, service JWT, scheduler, or publishing configuration is wired by this change. The publisher is a plain class; future configuration MUST enable correlated confirms, publisher returns and mandatory sends, bound network timeouts, and remain opt-in. No application automatically sends events from these rows.
+- FAILED / RECIPIENTS_FAILED require an explicit operator recovery policy (not implemented here). Do not regenerate existing delivery event IDs. No historical recipients inferred. Snapshot reflects Rental status at lookup time, not a historical reconstruction or future tenant guarantee.
+- No OWNER mapping or authorization changes. V10 is local until migration coordination; never edit V1-V9 or apply to shared DB for QA.
