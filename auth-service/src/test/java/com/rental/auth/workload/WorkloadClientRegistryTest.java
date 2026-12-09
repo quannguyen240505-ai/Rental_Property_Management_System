@@ -1,0 +1,82 @@
+package com.rental.auth.workload;
+
+import java.util.Map;
+import java.util.Set;
+
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+class WorkloadClientRegistryTest {
+    private static final String CLIENT = "payment-checkout";
+    private static final String AUDIENCE = "billing-service";
+    private static final String SECRET = "test-only-checkout-credential";
+    private static final String READ = "billing.reservations.read";
+    private static final String PREPARE = "billing.reservations.prepare";
+    private static WorkloadClientRegistry registry;
+
+    @BeforeAll
+    static void registerClients() {
+        String hash = new BCryptPasswordEncoder(12).encode(SECRET);
+        registry = new WorkloadClientRegistry(Map.of(
+                CLIENT, new WorkloadProperties.Client(true, hash, AUDIENCE, Set.of(READ, PREPARE)),
+                "disabled-client", new WorkloadProperties.Client(false, hash, AUDIENCE, Set.of(READ))));
+    }
+
+    @Test
+    void grantsOnlyRequestedScopesInRequestOrder() {
+        assertThat(registry.authorize(CLIENT, SECRET, null, READ))
+                .isEqualTo(new WorkloadClientRegistry.Grant(CLIENT, AUDIENCE, READ));
+        assertThat(registry.authorize(CLIENT, SECRET, AUDIENCE, PREPARE + " " + READ + " " + PREPARE).scope())
+                .isEqualTo(PREPARE + " " + READ);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"unknown-client", "disabled-client"})
+    void unknownAndDisabledClientsReturnTheSameError(String client) {
+        assertError("invalid_client", client, SECRET, AUDIENCE, READ);
+    }
+
+    @Test
+    void rejectsWrongAndOverlongSecrets() {
+        assertError("invalid_client", CLIENT, "wrong-test-credential", null, READ);
+        assertError("invalid_client", CLIENT, "x".repeat(73), null, READ);
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"*", "billing.*", "billing.ledger.apply", "billing.reservations.read ",
+            "billing.reservations.read\tbilling.reservations.prepare", " billing.reservations.read"})
+    void rejectsMissingMalformedOrUnregisteredScopes(String scope) {
+        assertError("invalid_scope", CLIENT, SECRET, null, scope);
+    }
+
+    @Test
+    void rejectsAudienceOutsideTheRegistration() {
+        assertError("invalid_request", CLIENT, SECRET, "another-service", READ);
+    }
+
+    @Test
+    void rejectsPlaintextConfigurationAndWildcardRegistration() {
+        var plaintext = new WorkloadProperties.Client(true, SECRET, AUDIENCE, Set.of(READ));
+        assertThatThrownBy(() -> new WorkloadClientRegistry(Map.of(CLIENT, plaintext)))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("BCrypt").hasMessageNotContaining(SECRET);
+        var wildcard = new WorkloadProperties.Client(false, "", AUDIENCE, Set.of("billing.*"));
+        assertThatThrownBy(() -> new WorkloadClientRegistry(Map.of(CLIENT, wildcard)))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("registration");
+    }
+
+    private static void assertError(String code, String client, String secret, String audience, String scope) {
+        var error = assertThrows(OAuth2AuthenticationException.class,
+                () -> registry.authorize(client, secret, audience, scope));
+        assertThat(error.getError().getErrorCode()).isEqualTo(code);
+    }
+}
