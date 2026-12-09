@@ -221,6 +221,10 @@ X-Service-Key: <internal-service-secret>
 - Collections và environment mẫu được lưu trong thư mục `postman/` ở repository; **không commit** `JWT_SECRET`, `AUTH_INTERNAL_SERVICE_KEY`, JWT thật hoặc mật khẩu OWNER.
 - **Chưa kiểm thử** Forgot/Reset Password qua Gmail SMTP thật và end-to-end Payment → Property → Auth. Chưa được xác nhận CI, kiểm thử tải hoặc an ninh môi trường triển khai.
 
+### 3.4. Workload Authentication — Payment → Auth → Billing
+
+Payment dùng ba client OAuth2 có scope riêng để lấy JWT RS256 tại Auth. Billing xác minh JWT qua JWKS nội bộ. Gateway chặn các namespace nội bộ và hai endpoint OAuth2 của Auth. Billing đặt cờ mở API nội bộ ở `false` theo mặc định. Xem [hợp đồng Workload Authentication](WORKLOAD_AUTHENTICATION.md) và [hướng dẫn STS/Postman](../setup/WORKLOAD_AUTHENTICATION_TESTING.md).
+
 ## 4. Property / Room / Viewing — Thiện (`property-service`)
 
 ### 4.1. Khu trọ, phòng và website công khai

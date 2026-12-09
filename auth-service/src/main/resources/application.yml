@@ -41,6 +41,31 @@ app:
     client-id: ${GOOGLE_CLIENT_ID:}
   internal:
     service-key: ${AUTH_INTERNAL_SERVICE_KEY}
+  workload:
+    enabled: ${WORKLOAD_AUTH_ENABLED:false}
+    issuer: ${WORKLOAD_AUTH_ISSUER:}
+    ttl-seconds: ${WORKLOAD_AUTH_TOKEN_TTL_SECONDS:300}
+    signing:
+      active-kid: ${WORKLOAD_AUTH_ACTIVE_KID:}
+      private-key-path: ${WORKLOAD_AUTH_PRIVATE_KEY_PATH:}
+      public-key-path: ${WORKLOAD_AUTH_PUBLIC_KEY_PATH:}
+      rotation-public-keys: ${WORKLOAD_AUTH_ROTATION_PUBLIC_KEYS:}
+    clients:
+      payment-checkout:
+        enabled: ${WORKLOAD_AUTH_PAYMENT_CHECKOUT_ENABLED:false}
+        secret-hash: ${WORKLOAD_AUTH_PAYMENT_CHECKOUT_SECRET_HASH:}
+        audience: billing-service
+        scopes: [billing.reservations.reserve, billing.reservations.read, billing.reservations.prepare]
+      payment-reconciliation:
+        enabled: ${WORKLOAD_AUTH_PAYMENT_RECONCILIATION_ENABLED:false}
+        secret-hash: ${WORKLOAD_AUTH_PAYMENT_RECONCILIATION_SECRET_HASH:}
+        audience: billing-service
+        scopes: [billing.reservations.read, billing.reservations.release]
+      payment-outbox:
+        enabled: ${WORKLOAD_AUTH_PAYMENT_OUTBOX_ENABLED:false}
+        secret-hash: ${WORKLOAD_AUTH_PAYMENT_OUTBOX_SECRET_HASH:}
+        audience: billing-service
+        scopes: [billing.ledger.apply, billing.ledger.ack.read]
   bootstrap:
     owner:
       username: ${OWNER_BOOTSTRAP_USERNAME:owner}
