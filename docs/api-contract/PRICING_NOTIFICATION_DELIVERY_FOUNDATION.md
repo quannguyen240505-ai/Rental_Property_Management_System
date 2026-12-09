@@ -9,3 +9,9 @@
 - No endpoint, Rental client, service JWT, scheduler, or publishing configuration is wired by this change. The publisher is a plain class; future configuration MUST enable correlated confirms, publisher returns and mandatory sends, bound network timeouts, and remain opt-in. No application automatically sends events from these rows.
 - FAILED / RECIPIENTS_FAILED require an explicit operator recovery policy (not implemented here). Do not regenerate existing delivery event IDs. No historical recipients inferred. Snapshot reflects Rental status at lookup time, not a historical reconstruction or future tenant guarantee.
 - No OWNER mapping or authorization changes. V10 is local until migration coordination; never edit V1-V9 or apply to shared DB for QA.
+
+## Transport wiring (opt-in)
+
+`property.notification.publisher.enabled=true` creates the connection factory, mandatory RabbitTemplate and publisher only. Explicit `host`, `port`, `username`, `password`, `virtual-host` settings are required. Correlated confirms and returns are enabled; connection, handshake and confirm timeout are 5 seconds each (not a hard end-to-end send deadline). No dispatch bean, scheduler, exchange declaration or recipient HTTP client is enabled by the application. TLS and deployment credentials must be agreed before production use; use local QA only for this wiring.
+
+`PricingRabbitRuntimeIT` is outside ordinary unit and MySQL test naming patterns. Run explicitly with `-Dtest=PricingRabbitRuntimeIT test` on a dedicated empty localhost vhost `thien_pricing_publisher_qa_20261209`. It declares the exchange, verifies a mandatory return with no bindings, then adds a unique QA queue and verifies confirmed retry with the same body/event ID. Only that test queue is deleted. The test verifies transport, not database dispatch or end-to-end consumer persistence.
