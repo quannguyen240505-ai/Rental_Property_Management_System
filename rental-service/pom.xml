@@ -106,7 +106,7 @@
 
                         <configuration>
                             <includes>
-                                <include>**/ContractActivationConcurrencyIT.java</include>
+                                <include>**/*IT.java</include>
                             </includes>
                             <failIfNoTests>true</failIfNoTests>
                         </configuration>
