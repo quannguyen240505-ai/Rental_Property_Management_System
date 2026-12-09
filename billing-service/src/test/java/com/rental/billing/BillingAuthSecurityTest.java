@@ -404,6 +404,36 @@ class BillingAuthSecurityTest {
         mvc.perform(get(path).header("Authorization", "Bearer token")).andExpect(status().isOk());
     }
 
+    @Test
+    void invoiceCollectionsRequireStaffAndValidInput() throws Exception {
+        String path = "/api/invoices/" + ROOM_ID + "/payment-collections";
+        String body = """
+                {"amount":100,"paymentMethod":"CASH","reference":"receipt","idempotencyKey":"%s"}
+                """.formatted(java.util.UUID.randomUUID());
+        mvc.perform(post(path).contentType("application/json").content(body))
+                .andExpect(status().isUnauthorized());
+        for (String role : List.of("OWNER", "TENANT", "CUSTOMER")) {
+            activeUser(role);
+            mvc.perform(post(path).header("Authorization", "Bearer collection-test")
+                            .contentType("application/json").content(body))
+                    .andExpect(status().isForbidden());
+        }
+        var collections = context.getBean(com.rental.billing.service.InvoicePaymentCollectionService.class);
+        activeUser("STAFF");
+        for (String invalid : List.of(body.replace("100", "0"), body.replace("CASH", "UNKNOWN"))) {
+            mvc.perform(post(path).header("Authorization", "Bearer collection-test")
+                            .contentType("application/json").content(invalid))
+                    .andExpect(status().isBadRequest());
+        }
+        verifyNoInteractions(collections);
+        mvc.perform(post(path).header("Authorization", "Bearer collection-test")
+                        .contentType("application/json").content(body))
+                .andExpect(status().isOk());
+        verify(collections).record(eq(java.util.UUID.fromString(ROOM_ID)), any(),
+                argThat(auth -> USER_ID.equals(auth.getName())));
+    }
+
+
     private void activeUser(String role) {
         authBody = """
                 {
@@ -462,6 +492,13 @@ class BillingAuthSecurityTest {
         }
         @Bean com.rental.billing.service.ManualInvoicePaymentService manualPayments() {
             return mock(com.rental.billing.service.ManualInvoicePaymentService.class);
+        }
+        @Bean com.rental.billing.service.InvoicePaymentCollectionService collections() {
+            return mock(com.rental.billing.service.InvoicePaymentCollectionService.class);
+        }
+        @Bean com.rental.billing.controller.InvoicePaymentCollectionController collectionController(
+                com.rental.billing.service.InvoicePaymentCollectionService collections) {
+            return new com.rental.billing.controller.InvoicePaymentCollectionController(collections);
         }
         @Bean com.rental.billing.service.PartialPaymentApprovalService approvals() {
             return mock(com.rental.billing.service.PartialPaymentApprovalService.class);

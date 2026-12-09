@@ -14,7 +14,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 class PaymentExtensionMigrationMySqlIT {
     @Test
-    void upgradesV4ThroughV11AndPreservesInvoiceHistory() {
+    void upgradesV4ThroughV12AndPreservesInvoiceHistory() {
         String url = System.getenv("BILLING_IT_MIGRATION_DB_URL");
         assumeTrue(url != null, "Requires a separate empty local MySQL migration schema");
         String schema = MySqlIntegrationTestSupport.DatabaseGuard.schema(url);
@@ -215,11 +215,27 @@ class PaymentExtensionMigrationMySqlIT {
                 "SELECT event_id, payment_transaction_id, HEX(fingerprint) FROM billing_online_payment_events ORDER BY event_id",
                 "SELECT payment_transaction_id, HEX(fingerprint), application_id, rejection_reason FROM billing_online_payment_decisions ORDER BY payment_transaction_id");
         var v10Rows = projections.stream().map(jdbc::queryForList).toList();
-        var v11 = Flyway.configure().dataSource(dataSource).load();
+        var v11 = Flyway.configure().dataSource(dataSource).target("11").load();
         assertEquals(1, v11.migrate().migrationsExecuted);
         assertEquals("11", v11.info().current().getVersion().getVersion());
         assertEquals(v10Rows, projections.stream().map(jdbc::queryForList).toList());
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM billing_notification_outbox", Integer.class));
+
+        jdbc.update("INSERT INTO billing_notification_outbox (event_id, body) VALUES (?, ?)",
+                uuid(), "{}".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        var v11Outbox = jdbc.queryForList("""
+                SELECT event_id, HEX(body), status, attempts, available_at, lease_token, last_failure, created_at, published_at
+                FROM billing_notification_outbox ORDER BY event_id
+                """);
+        var v12 = Flyway.configure().dataSource(dataSource).load();
+        assertEquals(1, v12.migrate().migrationsExecuted);
+        assertEquals("12", v12.info().current().getVersion().getVersion());
+        assertEquals(v10Rows, projections.stream().map(jdbc::queryForList).toList());
+        assertEquals(v11Outbox, jdbc.queryForList("""
+                SELECT event_id, HEX(body), status, attempts, available_at, lease_token, last_failure, created_at, published_at
+                FROM billing_notification_outbox ORDER BY event_id
+                """));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM invoice_payment_collections", Integer.class));
     }
 
     @Test

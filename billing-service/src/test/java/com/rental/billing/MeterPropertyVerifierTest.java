@@ -66,6 +66,21 @@ class MeterPropertyVerifierTest {
         assertStatus(status);
     }
 
+    @Test void readsStaffAssignmentsWithCallersBearer() {
+        server.expect(requestTo("http://property/api/properties"))
+                .andExpect(header(HttpHeaders.AUTHORIZATION, "Bearer test-caller"))
+                .andRespond(withSuccess("[{\"id\":\"" + property + "\"}]", MediaType.APPLICATION_JSON));
+        assertEquals(java.util.List.of(property.toString()), verifier.assignedProperties());
+    }
+
+    @Test void rejectsMalformedStaffAssignmentInsteadOfAuthorizing() {
+        server.expect(requestTo("http://property/api/properties"))
+                .andRespond(withSuccess("[{}]", MediaType.APPLICATION_JSON));
+        assertEquals(503, assertThrows(ResponseStatusException.class, verifier::assignedProperties)
+                .getStatusCode().value());
+    }
+
+
     private void assertStatus(int status) {
         var error = assertThrows(ResponseStatusException.class,
                 () -> verifier.verify(room.toString(), property.toString()));

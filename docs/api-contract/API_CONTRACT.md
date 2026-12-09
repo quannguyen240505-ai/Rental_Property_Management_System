@@ -306,6 +306,7 @@ Không có endpoint `POST /api/public/viewing-appointments` hoặc endpoint `res
 | `GET` | `/api/invoices/me` | TENANT | Danh sách hóa đơn của tôi | DESIGN |
 | `POST` | `/api/invoices/{id}/issue` | OWNER | Phát hành hóa đơn `ISSUED` | IMPLEMENTED |
 | `POST` | `/api/invoices/{id}/manual-payments` | OWNER có mapping tới khu của hóa đơn | Ghi nhận tiền mặt/chuyển khoản thực nhận | IMPLEMENTED |
+| `POST` | `/api/invoices/{id}/payment-collections` | STAFF được Property phân công khu của hóa đơn | Lưu khoản đã thực nhận chờ OWNER xác minh | IMPLEMENTED SOA-10D.1 |
 | `GET` | `/api/invoices/{id}/manual-payments/{key}` | OWNER có mapping tới khu của hóa đơn | Tra cứu kết quả ghi nhận theo UUID idempotency | IMPLEMENTED |
 | `PUT` | `/api/invoices/{id}/partial-payment-approvals/{approvalId}` | OWNER có mapping tới khu của hóa đơn | Ghi nhận phê duyệt trước khi thu tiền | IMPLEMENTED |
 | `GET` | `/api/invoices/{id}/partial-payment-approvals` | OWNER có mapping tới khu của hóa đơn | Lịch sử phê duyệt và liên kết ledger | IMPLEMENTED |
@@ -316,6 +317,13 @@ Không có endpoint `POST /api/public/viewing-appointments` hoặc endpoint `res
 | `GET` | `/api/invoices/{id}/payment-extensions/details` | OWNER theo khu; TENANT sở hữu hóa đơn đã phát hành | Hạn gốc, hạn hiệu lực, giới hạn, số lần duyệt và lịch sử | IMPLEMENTED |
 | `POST` | `/api/invoices/{id}/payment-extensions/{requestId}/approve` | OWNER theo khu | Chấp thuận và cập nhật hạn hiệu lực | IMPLEMENTED |
 | `POST` | `/api/invoices/{id}/payment-extensions/{requestId}/reject` | OWNER theo khu | Từ chối và giữ nguyên hạn | IMPLEMENTED |
+
+**STAFF invoice payment collection (SOA-10D.1).** POST nhận `amount` (số nguyên VND dương), `paymentMethod` (`CASH` hoặc `BANK_TRANSFER`), `reference` (không rỗng, tối đa 100 ký tự), `idempotencyKey` (UUID) và `approvalId` (UUID tùy chọn). Billing lấy STAFF Auth UUID từ principal và property từ invoice, rồi kiểm tra danh sách khu do Property trả bằng bearer STAFF. Thiếu scope hoặc Property lỗi thì từ chối ghi. OWNER tiếp tục dùng manual payments.
+
+HTTP 200 trả collection gồm `id`, `invoiceId`, `propertyId`, `staffUserId`, `amount`, `paymentMethod`, `approvalId`, `reference`, `idempotencyKey`, `recordedAt` (UTC), `status=PENDING_OWNER_VERIFICATION` và `discrepancyCode` (nullable). Retry cùng key và dữ liệu chuẩn hóa trả lại bản ghi gốc. Đổi invoice, STAFF hoặc payload với cùng key trả 409. Dữ liệu đầu vào sai trả 400. Khoản thực nhận đủ dữ liệu vẫn được lưu khi có sai lệch như invoice đã tất toán, reservation đang hoạt động, chứng từ trùng hoặc approval thiếu/sai/đã dùng. Mã sai lệch là kết quả tại thời điểm ghi, cần đánh giá lại khi xác minh.
+
+STAFF chỉ được thu từng phần sau khi OWNER phê duyệt. Collection chỉ lưu bằng chứng thực nhận và không giữ hoặc tiêu thụ approval. SOA-10D.2 phải kiểm tra lại approval, dư nợ, reservation và chứng từ dưới khóa invoice, đồng thời áp dụng ledger tối đa một lần cho mỗi collection và mỗi approval. Bàn giao tiền mặt độc lập với công nợ. Collection chưa xác minh không thay đổi điều kiện checkout.
+
 
 Chi tiết hợp đồng gia hạn, quyền và lỗi API được ghi trong [Invoice lifecycle](INVOICE_LIFECYCLE.md#payment-extensions). Contract sự kiện và structured payload đề xuất được ghi trong [Billing notification events](INVOICE_LIFECYCLE.md#billing-notification-events-soa-11d3-ab). Quyền STAFF lập và phát hành hóa đơn đang chờ Rental Billing Context. Hai thao tác này cùng ghi nhận thanh toán thủ công hiện vẫn dành cho OWNER.
 
