@@ -26,7 +26,7 @@ public record NotificationEvent(
     public record Payload(String title, String message, UUID extensionRequestId,
                           String status, LocalDate originalDueDate, LocalDate dueDateBeforeRequest,
                           LocalDate requestedDueDate, LocalDate effectiveDueDate,
-                          Instant createdAt, Instant reviewedAt) {
+                          Instant requestedAt, Instant resolvedAt) {
         public Payload(String title, String message) {
             this(title, message, null, null, null, null, null, null, null, null);
         }
@@ -59,26 +59,26 @@ public record NotificationEvent(
             return;
         }
         if (entityId == null || payload.extensionRequestId() == null || payload.status() == null
-                || payload.originalDueDate() == null || payload.dueDateBeforeRequest() == null
+                || payload.dueDateBeforeRequest() == null
                 || payload.requestedDueDate() == null || payload.effectiveDueDate() == null
-                || payload.createdAt() == null || payload.createdAt().isAfter(occurredAt)
-                || payload.dueDateBeforeRequest().isBefore(payload.originalDueDate())
+                || payload.requestedAt() == null || payload.requestedAt().isAfter(occurredAt)
+                || (payload.originalDueDate() != null && payload.dueDateBeforeRequest().isBefore(payload.originalDueDate()))
                 || !payload.requestedDueDate().isAfter(payload.dueDateBeforeRequest())) {
             throw invalid();
         }
         if ("INVOICE_EXTENSION_REQUESTED".equals(eventType)) {
-            if (!"PENDING".equals(payload.status()) || payload.reviewedAt() != null
+            if (!"PENDING".equals(payload.status()) || payload.originalDueDate() == null || payload.resolvedAt() != null
                     || !payload.effectiveDueDate().equals(payload.dueDateBeforeRequest())) {
                 throw invalid();
             }
         } else {
-            if (payload.reviewedAt() == null || payload.reviewedAt().isBefore(payload.createdAt())
-                    || payload.reviewedAt().isAfter(occurredAt)) {
+            if (payload.resolvedAt() == null || payload.resolvedAt().isBefore(payload.requestedAt())
+                    || payload.resolvedAt().isAfter(occurredAt)) {
                 throw invalid();
             }
             switch (payload.status()) {
                 case "APPROVED" -> {
-                    if (!payload.requestedDueDate().equals(payload.effectiveDueDate())) throw invalid();
+                    if (payload.originalDueDate() == null || !payload.requestedDueDate().equals(payload.effectiveDueDate())) throw invalid();
                 }
                 case "REJECTED" -> { /* Use Billing's actual effective due date at review. */ }
                 default -> throw invalid();

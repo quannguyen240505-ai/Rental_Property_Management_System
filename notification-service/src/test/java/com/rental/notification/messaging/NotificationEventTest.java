@@ -117,9 +117,9 @@ class NotificationEventTest {
     void rejectsMissingExtensionIdAndWrongEffectiveDate() {
         var p = extensionPayload("INVOICE_EXTENSION_RESOLVED", "APPROVED");
         var missing = new NotificationEvent.Payload(null, null, null, p.status(), p.originalDueDate(),
-                p.dueDateBeforeRequest(), p.requestedDueDate(), p.effectiveDueDate(), p.createdAt(), p.reviewedAt());
+                p.dueDateBeforeRequest(), p.requestedDueDate(), p.effectiveDueDate(), p.requestedAt(), p.resolvedAt());
         var wrongDate = new NotificationEvent.Payload(null, null, p.extensionRequestId(), p.status(), p.originalDueDate(),
-                p.dueDateBeforeRequest(), p.requestedDueDate(), p.dueDateBeforeRequest(), p.createdAt(), p.reviewedAt());
+                p.dueDateBeforeRequest(), p.requestedDueDate(), p.dueDateBeforeRequest(), p.requestedAt(), p.resolvedAt());
         assertThrows(IllegalArgumentException.class, withPayload("INVOICE_EXTENSION_RESOLVED", missing)::validate);
         assertThrows(IllegalArgumentException.class, withPayload("INVOICE_EXTENSION_RESOLVED", wrongDate)::validate);
     }
@@ -145,7 +145,7 @@ class NotificationEventTest {
                 "payload":{"extensionRequestId":"49002f2b-0920-428d-9812-c383615c427e","status":"PENDING",
                 "originalDueDate":"2026-12-08","dueDateBeforeRequest":"2026-12-10",
                 "requestedDueDate":"2026-12-13","effectiveDueDate":"2026-12-10",
-                "createdAt":"2026-12-05T10:00:00Z","reviewedAt":null}}
+                "requestedAt":"2026-12-05T10:00:00Z","resolvedAt":null}}
                 """;
         var mapper = tools.jackson.databind.json.JsonMapper.builder().build();
         var e = mapper.readValue(json, NotificationEvent.class);
