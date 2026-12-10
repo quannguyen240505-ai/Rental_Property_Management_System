@@ -10,7 +10,6 @@ import com.rental.billing.dto.*;
 import com.rental.billing.entity.*;
 import com.rental.billing.service.ManualInvoicePaymentService;
 import com.rental.billing.service.PartialPaymentApprovalService;
-import com.rental.billing.service.ManualPaymentOwnerScope;
 import com.rental.billing.service.PaymentExtensionService;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -22,35 +21,40 @@ class ManualInvoicePaymentMySqlIT extends MySqlIntegrationTestSupport {
     @Autowired PaymentExtensionService extensions;
     UUID invoiceId;
     UUID tenantId;
+    UUID otherPropertyInvoiceId;
     @Autowired com.rental.billing.service.InvoiceAccountService accounts;
     @BeforeEach void invoiceFixture() {
-        installOwnerScope(Map.of(UUID.fromString(owner.getName()), Set.of(UUID.fromString(propertyId))));
         tenantId=UUID.randomUUID();
         var request=new InvoiceRequest(UUID.fromString(propertyId),UUID.fromString(roomId),UUID.randomUUID(),tenantId,
                 "2026-12",List.of(new InvoiceLineRequest(InvoiceLineType.RENT,"IT rent",BigDecimal.ONE,1000000L)));
         invoiceId=UUID.fromString(invoices.create(request,owner).id());invoices.issue(invoiceId,owner);
     }
 
-    private void installOwnerScope(Map<UUID, Set<UUID>> mapping) {
-        var realScope = new ManualPaymentOwnerScope(new ManualPaymentOwnerScope.Assignments(mapping));
-        doAnswer(call -> {
-            realScope.require(call.getArgument(0), call.getArgument(1));
-            return null;
-        }).when(manualOwnerScope).require(anyString(), anyString());
+    @AfterEach void cleanupOtherPropertyFixture() {
+        if (otherPropertyInvoiceId == null || jdbc == null) return;
+        jdbc.update("DELETE FROM manual_payment_request_keys WHERE invoice_id=?", otherPropertyInvoiceId.toString());
+        jdbc.update("DELETE FROM payment_applications WHERE invoice_id=?", otherPropertyInvoiceId.toString());
+        jdbc.update("DELETE FROM partial_payment_approvals WHERE invoice_id=?", otherPropertyInvoiceId.toString());
+        jdbc.update("DELETE FROM invoice_lines WHERE invoice_id=?", otherPropertyInvoiceId.toString());
+        jdbc.update("DELETE FROM invoices WHERE id=?", otherPropertyInvoiceId.toString());
     }
 
-    @Test void approvalAndLookupDenyOwnerOutsideScopeAndWhenMappingMissing() {
-        var request = new PartialPaymentApprovalService.Request(100L, "Agreement");
-        var foreignOwner = new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
-                UUID.randomUUID().toString(), null, owner.getAuthorities());
-        assertEquals(403, assertThrows(ResponseStatusException.class,
-                () -> approvals.approve(invoiceId, UUID.randomUUID(), request, foreignOwner)).getStatusCode().value());
-        assertEquals(403, assertThrows(ResponseStatusException.class,
-                () -> approvals.list(invoiceId, foreignOwner)).getStatusCode().value());
-        installOwnerScope(Map.of());
-        assertEquals(403, assertThrows(ResponseStatusException.class,
-                () -> approvals.approve(invoiceId, UUID.randomUUID(), request, owner)).getStatusCode().value());
-        assertEquals(0, count("SELECT COUNT(*) FROM partial_payment_approvals WHERE invoice_id=?", invoiceId.toString()));
+    @Test void authenticatedBusinessOwnerCanManageAnInvoiceInAnotherProperty() {
+        UUID secondProperty = UUID.randomUUID();
+        var secondRequest = new InvoiceRequest(secondProperty, UUID.randomUUID(), UUID.randomUUID(), tenantId,
+                "2026-12", List.of(new InvoiceLineRequest(InvoiceLineType.RENT, "Other property", BigDecimal.ONE, 1000000L)));
+        UUID secondInvoice = UUID.fromString(invoices.create(secondRequest, owner).id());
+        otherPropertyInvoiceId = secondInvoice;
+        invoices.issue(secondInvoice, owner);
+        assertNotEquals(propertyId, jdbc.queryForObject("SELECT property_id FROM invoices WHERE id=?", String.class,
+                secondInvoice.toString()));
+
+        UUID approval = approvals.approve(secondInvoice, UUID.randomUUID(),
+                new PartialPaymentApprovalService.Request(100L, "Agreement"), owner).id();
+        assertEquals(approval, approvals.list(secondInvoice, owner).getFirst().id());
+        var result = manual.apply(secondInvoice, approvedReceipt(100L, approval, "second-property"), owner);
+        assertEquals(100L, result.paidAmount());
+        assertEquals(1L, count("SELECT COUNT(*) FROM payment_applications WHERE invoice_id=?", secondInvoice.toString()));
     }
     @Test void concurrentSameKeyAppliesMoneyOnlyOnce() throws Exception {
         UUID key=UUID.randomUUID();

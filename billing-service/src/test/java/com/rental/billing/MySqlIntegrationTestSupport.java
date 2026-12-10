@@ -48,8 +48,6 @@ abstract class MySqlIntegrationTestSupport {
     protected com.rental.billing.service.InvoiceContractVerifier contractVerifier;
     @org.springframework.test.context.bean.override.mockito.MockitoBean
     protected com.rental.billing.service.MeterPropertyVerifier meterPropertyVerifier;
-    @org.springframework.test.context.bean.override.mockito.MockitoBean
-    protected com.rental.billing.service.ManualPaymentOwnerScope manualOwnerScope;
     protected JdbcTemplate jdbc;
     @Autowired protected DataSource dataSource;
     @Autowired protected PlatformTransactionManager transactionManager;

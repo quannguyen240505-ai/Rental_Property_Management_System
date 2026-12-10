@@ -1,33 +1,27 @@
 package com.rental.billing.service;
 
-import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
-import org.springframework.boot.context.properties.ConfigurationProperties;
-import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
 
 @Component
-@EnableConfigurationProperties(ManualPaymentOwnerScope.Assignments.class)
 public class ManualPaymentOwnerScope {
-    @ConfigurationProperties("billing.manual-payment")
-    public record Assignments(Map<UUID, Set<UUID>> ownerProperties) {
-        public Assignments {
-            ownerProperties = ownerProperties == null ? Map.of() : Map.copyOf(ownerProperties);
-        }
-    }
+    private final BusinessOwnerAuthorization authorization;
 
-    private final Assignments assignments;
-
-    public ManualPaymentOwnerScope(Assignments assignments) {
-        this.assignments = assignments;
+    public ManualPaymentOwnerScope(BusinessOwnerAuthorization authorization) {
+        this.authorization = authorization;
     }
 
     public void require(String owner, String property) {
-        if (!assignments.ownerProperties().getOrDefault(UUID.fromString(owner), Set.of())
-                .contains(UUID.fromString(property))) {
+        final boolean allowed;
+        try {
+            UUID.fromString(property); // Property is sourced from the invoice, never from the client.
+            allowed = authorization.isBusinessOwner(UUID.fromString(owner));
+        } catch (RuntimeException ex) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "OWNER_AUTHORIZATION_UNAVAILABLE");
+        }
+        if (!allowed) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "MANUAL_PAYMENT_PROPERTY_FORBIDDEN");
         }
     }

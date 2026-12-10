@@ -13,7 +13,6 @@ import com.rental.billing.service.InvoicePaymentCollectionVerificationService;
 import com.rental.billing.service.InvoicePaymentReservationService;
 import com.rental.billing.service.ManualInvoicePaymentService;
 import com.rental.billing.service.OnlineInvoicePaymentService;
-import com.rental.billing.service.OwnerPropertyAuthorization;
 import com.rental.billing.service.PartialPaymentApprovalService;
 import com.rental.billing.service.PaymentExtensionService;
 import com.rental.billing.repository.InvoiceRepository;
@@ -38,7 +37,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -50,7 +48,6 @@ class InvoicePaymentCollectionVerificationMySqlIT extends MySqlIntegrationTestSu
     @Autowired private PaymentExtensionService extensions;
     @Autowired private InvoicePaymentReservationService reservations;
     @Autowired private OnlineInvoicePaymentService online;
-    @MockitoBean private OwnerPropertyAuthorization ownerAuthorization;
     @MockitoSpyBean private InvoiceRepository invoiceRepository;
     @PersistenceContext private EntityManager entityManager;
 
@@ -58,20 +55,23 @@ class InvoicePaymentCollectionVerificationMySqlIT extends MySqlIntegrationTestSu
     private final UUID tenantId = UUID.randomUUID();
     private final Set<UUID> onlineEventIds = new java.util.HashSet<>();
     private final Set<UUID> onlineTransactionIds = new java.util.HashSet<>();
+    private final Set<String> fixturePropertyIds = new java.util.HashSet<>();
+    private final Set<UUID> otherPropertyInvoiceIds = new java.util.HashSet<>();
     private UUID invoiceId;
 
     @BeforeEach
     void seedInvoice() {
         invoiceId = createInvoice();
         when(meterPropertyVerifier.assignedProperties()).thenReturn(List.of(propertyId));
-        when(ownerAuthorization.canManageProperty(UUID.fromString(owner.getName()), UUID.fromString(propertyId)))
-                .thenReturn(true);
+        fixturePropertyIds.add(propertyId);
     }
 
     @AfterEach
     void cleanupVerificationRows() {
         if (jdbc == null || propertyId == null) return;
-        jdbc.update("DELETE FROM invoice_payment_collections WHERE property_id = ?", propertyId);
+        for (String fixturePropertyId : fixturePropertyIds) {
+            jdbc.update("DELETE FROM invoice_payment_collections WHERE property_id = ?", fixturePropertyId);
+        }
         for (UUID transactionId : onlineTransactionIds) {
             jdbc.update("UPDATE billing_online_payment_decisions SET application_id=NULL WHERE payment_transaction_id=?",
                     transactionId.toString());
@@ -80,6 +80,13 @@ class InvoicePaymentCollectionVerificationMySqlIT extends MySqlIntegrationTestSu
         for (UUID eventId : onlineEventIds) {
             jdbc.update("DELETE FROM billing_online_payment_reconciliation WHERE event_id=?", eventId.toString());
             jdbc.update("DELETE FROM billing_online_payment_events WHERE event_id=?", eventId.toString());
+        }
+        for (UUID otherInvoiceId : otherPropertyInvoiceIds) {
+            jdbc.update("DELETE FROM invoice_payment_collections WHERE invoice_id=?", otherInvoiceId.toString());
+            jdbc.update("DELETE FROM payment_applications WHERE invoice_id=?", otherInvoiceId.toString());
+            jdbc.update("DELETE FROM partial_payment_approvals WHERE invoice_id=?", otherInvoiceId.toString());
+            jdbc.update("DELETE FROM invoice_lines WHERE invoice_id=?", otherInvoiceId.toString());
+            jdbc.update("DELETE FROM invoices WHERE id=?", otherInvoiceId.toString());
         }
     }
 
@@ -106,18 +113,23 @@ class InvoicePaymentCollectionVerificationMySqlIT extends MySqlIntegrationTestSu
     }
 
     @Test
-    void ownerOutsidePropertyAndMissingOwnerMappingAreDenied() {
-        var receipt = record(100, null, staffId, "scope-receipt");
-        var otherOwner = actor(UUID.randomUUID(), "OWNER");
-        when(ownerAuthorization.canManageProperty(UUID.fromString(otherOwner.getName()), UUID.fromString(propertyId)))
-                .thenReturn(false);
-        assertStatus(HttpStatus.FORBIDDEN.value(), () -> verification.list(invoiceId, otherOwner));
-        assertStatus(HttpStatus.FORBIDDEN.value(), () -> verification.verify(invoiceId, receipt.id(),
-                verificationRequest(), otherOwner));
-        assertStatus(HttpStatus.FORBIDDEN.value(), () -> verification.verify(invoiceId, receipt.id(),
-                verificationRequest(), actor(UUID.randomUUID(), "OWNER")));
-        assertEquals("PENDING_OWNER_VERIFICATION", collectionStatus(receipt.id()));
-        assertEquals(0, ledgerCount());
+    void businessOwnerCanVerifyAcrossPropertiesWhileStaffScopeRemainsAssigned() {
+        String otherPropertyId = UUID.randomUUID().toString();
+        UUID otherInvoiceId = createInvoice(otherPropertyId);
+        otherPropertyInvoiceIds.add(otherInvoiceId);
+        fixturePropertyIds.add(otherPropertyId);
+        when(meterPropertyVerifier.assignedProperties()).thenReturn(List.of(propertyId, otherPropertyId));
+        var receipt = record(otherInvoiceId, 100, null, staffId, "other-property-receipt");
+
+        assertEquals(receipt.id(), verification.list(otherInvoiceId, owner).getFirst().id());
+        assertEquals("APPLIED", verification.verify(otherInvoiceId, receipt.id(), verificationRequest(), owner).status());
+        assertEquals(100L, invoices.findById(otherInvoiceId, owner).paidAmount());
+
+        var outsideStaff = actor(staffId, "STAFF");
+        when(meterPropertyVerifier.assignedProperties()).thenReturn(List.of(propertyId));
+        assertStatus(HttpStatus.FORBIDDEN.value(), () -> collections.record(otherInvoiceId,
+                new ManualInvoicePaymentService.Request(100L, ManualInvoicePaymentService.Method.CASH,
+                        "unassigned-staff", UUID.randomUUID()), outsideStaff));
     }
 
     @Test
@@ -135,7 +147,6 @@ class InvoicePaymentCollectionVerificationMySqlIT extends MySqlIntegrationTestSu
     @Test
     void collectorCannotVerifyOwnCollection() {
         UUID ownerUserId = UUID.fromString(owner.getName());
-        when(ownerAuthorization.canManageProperty(ownerUserId, UUID.fromString(propertyId))).thenReturn(true);
         var receipt = record(100, null, ownerUserId, "self-receipt");
         assertStatus(HttpStatus.FORBIDDEN.value(), () -> verification.verify(invoiceId, receipt.id(),
                 verificationRequest(), owner));
@@ -390,7 +401,12 @@ class InvoicePaymentCollectionVerificationMySqlIT extends MySqlIntegrationTestSu
     }
 
     private InvoicePaymentCollectionService.Collection record(long amount, UUID approvalId, UUID staffUserId, String reference) {
-        return collections.record(invoiceId, new ManualInvoicePaymentService.Request(amount,
+        return record(invoiceId, amount, approvalId, staffUserId, reference);
+    }
+
+    private InvoicePaymentCollectionService.Collection record(UUID forInvoice, long amount, UUID approvalId,
+            UUID staffUserId, String reference) {
+        return collections.record(forInvoice, new ManualInvoicePaymentService.Request(amount,
                 ManualInvoicePaymentService.Method.CASH, reference, UUID.randomUUID(), approvalId), actor(staffUserId, "STAFF"));
     }
 
@@ -404,7 +420,11 @@ class InvoicePaymentCollectionVerificationMySqlIT extends MySqlIntegrationTestSu
     }
 
     private UUID createInvoice() {
-        var request = new InvoiceRequest(UUID.fromString(propertyId), UUID.fromString(roomId), UUID.randomUUID(), tenantId,
+        return createInvoice(propertyId);
+    }
+
+    private UUID createInvoice(String forPropertyId) {
+        var request = new InvoiceRequest(UUID.fromString(forPropertyId), UUID.randomUUID(), UUID.randomUUID(), tenantId,
                 "2026-12", List.of(new InvoiceLineRequest(InvoiceLineType.RENT, "Rent", BigDecimal.ONE, 100L)));
         UUID id = UUID.fromString(invoices.create(request, owner).id());
         invoices.issue(id, owner);

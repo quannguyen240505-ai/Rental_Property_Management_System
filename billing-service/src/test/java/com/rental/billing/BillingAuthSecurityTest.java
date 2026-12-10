@@ -455,6 +455,31 @@ class BillingAuthSecurityTest {
                 .andExpect(status().isOk());
     }
 
+    @Test
+    void ownerRoutesRequireCurrentActiveAuthRoleAndIgnoreIdentityHeaders() throws Exception {
+        String base = "/api/invoices/" + ROOM_ID + "/payment-collections";
+        String verify = base + "/" + USER_ID + "/verify";
+        String body = "{\"idempotencyKey\":\"" + java.util.UUID.randomUUID() + "\"}";
+
+        activeUser("STAFF"); // Auth's current role has changed or OWNER was revoked.
+        mvc.perform(get(base).header("Authorization", "Bearer owner-token"))
+                .andExpect(status().isForbidden());
+        activeUser("OWNER");
+        authBody = "{\"active\":false}"; // inactive account or revoked token.
+        mvc.perform(get(base).header("Authorization", "Bearer owner-token"))
+                .andExpect(status().isUnauthorized());
+
+        authStatus = 503;
+        mvc.perform(get(base).header("Authorization", "Bearer owner-token"))
+                .andExpect(status().isServiceUnavailable());
+
+        int beforeSpoof = authCalls;
+        mvc.perform(get(base).header("X-User-Id", USER_ID).header("X-Role", "OWNER")
+                        .header("X-Service-Key", KEY))
+                .andExpect(status().isUnauthorized());
+        assertEquals(beforeSpoof, authCalls);
+    }
+
 
     private void activeUser(String role) {
         authBody = """

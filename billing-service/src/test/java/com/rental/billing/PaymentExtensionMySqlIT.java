@@ -39,6 +39,15 @@ class PaymentExtensionMySqlIT extends MySqlIntegrationTestSupport {
     @Autowired PaymentExtensionController controller;
     private final Authentication tenant = auth("TENANT");
     private final LocalDate future = Invoice.businessDate().plusDays(10);
+    private UUID otherPropertyInvoiceId;
+
+    @org.junit.jupiter.api.AfterEach
+    void cleanupOtherPropertyFixture() {
+        if (otherPropertyInvoiceId == null || jdbc == null) return;
+        jdbc.update("DELETE FROM invoice_payment_extensions WHERE invoice_id=?", otherPropertyInvoiceId.toString());
+        jdbc.update("DELETE FROM invoice_lines WHERE invoice_id=?", otherPropertyInvoiceId.toString());
+        jdbc.update("DELETE FROM invoices WHERE id=?", otherPropertyInvoiceId.toString());
+    }
 
     @Test
     void tenantScopeValidationAndHistory() {
@@ -206,21 +215,19 @@ class PaymentExtensionMySqlIT extends MySqlIntegrationTestSupport {
     }
 
     @Test
-    void ownerScopeDeniesUnmappedReviewAndDetails() {
-        UUID id = id(issue());
+    void businessOwnerCanReviewExtensionsAcrossProperties() {
+        var otherPropertyInvoice = invoices.create(new InvoiceRequest(UUID.randomUUID(), UUID.randomUUID(),
+                UUID.randomUUID(), UUID.fromString(tenant.getName()), "2026-12",
+                List.of(new InvoiceLineRequest(InvoiceLineType.RENT, "Other property", BigDecimal.ONE, 100L))), owner);
+        UUID id = id(invoices.issue(id(otherPropertyInvoice), owner));
+        otherPropertyInvoiceId = id;
         var pending = request(id);
-        var scope = new com.rental.billing.service.ManualPaymentOwnerScope(
-                new com.rental.billing.service.ManualPaymentOwnerScope.Assignments(java.util.Map.of()));
-        org.mockito.Mockito.doAnswer(call -> {
-            scope.require(call.getArgument(0), call.getArgument(1));
-            return null;
-        }).when(manualOwnerScope).require(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
-        assertStatus(403, () -> extensions.review(id, pending.id(), Decision.APPROVED, "Agreed", owner));
-        assertStatus(403, () -> extensions.history(id, owner));
-        assertStatus(403, () -> extensions.details(id, owner));
+        assertEquals(Status.APPROVED, extensions.review(id, pending.id(), Decision.APPROVED, "Agreed", owner).status());
+        assertEquals(pending.id(), extensions.history(id, owner).getFirst().id());
+        assertEquals(pending.id(), extensions.details(id, owner).history().getFirst().id());
         assertStatus(403, () -> extensions.details(id, auth("CUSTOMER")));
         assertStatus(403, () -> extensions.details(id, auth("TENANT")));
-        assertEquals(pending, extensions.details(id, tenant).history().getFirst());
+        assertEquals(pending.id(), extensions.details(id, tenant).history().getFirst().id());
     }
 
     @ParameterizedTest

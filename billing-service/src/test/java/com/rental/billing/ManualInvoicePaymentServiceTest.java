@@ -15,6 +15,7 @@ import com.rental.billing.entity.*;
 import com.rental.billing.repository.*;
 import com.rental.billing.service.ManualInvoicePaymentService;
 import com.rental.billing.service.ManualPaymentOwnerScope;
+import com.rental.billing.service.SingleBusinessOwnerAuthorization;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -27,9 +28,8 @@ class ManualInvoicePaymentServiceTest {
         invoice=new Invoice(UUID.randomUUID().toString(),UUID.randomUUID().toString(),UUID.randomUUID().toString(),
                 UUID.randomUUID().toString(),"2026-12",2550000L,owner.toString());
         invoice.issue(LocalDate.now());id=UUID.fromString(invoice.getId());
-        var assignments = new ManualPaymentOwnerScope.Assignments(
-                Map.of(owner, Set.of(UUID.fromString(invoice.getPropertyId()))));
-        service = new ManualInvoicePaymentService(invoices, lines, jdbc, new ManualPaymentOwnerScope(assignments));
+        service = new ManualInvoicePaymentService(invoices, lines, jdbc,
+                new ManualPaymentOwnerScope(new SingleBusinessOwnerAuthorization()));
         when(invoices.findByIdForUpdate(id.toString())).thenReturn(Optional.of(invoice));
         when(jdbc.queryForObject(contains("FROM manual_payment_request_keys"), eq(String.class), anyString()))
                 .thenReturn(id.toString());
@@ -52,15 +52,13 @@ class ManualInvoicePaymentServiceTest {
                 isNull(), eq("PARTIAL_PAYMENT_APPROVAL_REQUIRED"), isNull());
         verify(invoices, never()).flush();
     }
-    @Test void otherOwnerCannotApplyOrLookUpPayment(){
-        Authentication other = new UsernamePasswordAuthenticationToken(UUID.randomUUID().toString(), null,
+    @Test void anyAuthenticatedBusinessOwnerCanManageInvoiceAcrossProperties(){
+        Authentication businessOwner = new UsernamePasswordAuthenticationToken(UUID.randomUUID().toString(), null,
                 List.of(new SimpleGrantedAuthority("ROLE_OWNER")));
         when(invoices.findById(id.toString())).thenReturn(Optional.of(invoice));
-        assertEquals(403, assertThrows(ResponseStatusException.class,
-                () -> service.apply(id, request(2550000), other)).getStatusCode().value());
-        assertEquals(403, assertThrows(ResponseStatusException.class,
-                () -> service.findApplied(id, key, other)).getStatusCode().value());
-        verifyNoInteractions(jdbc);
+        var result = service.apply(id, request(2550000), businessOwner);
+        assertEquals(InvoiceStatus.PAID, result.status());
+        verify(jdbc).update(contains("INSERT INTO payment_applications"), any(Object[].class));
     }
     @Test void sameRetryReturnsCurrentInvoiceWithoutAddingMoneyAgain(){
         invoice.applyPayment(1000000);

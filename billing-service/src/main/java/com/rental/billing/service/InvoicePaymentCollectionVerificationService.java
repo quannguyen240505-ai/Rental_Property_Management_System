@@ -37,14 +37,14 @@ public class InvoicePaymentCollectionVerificationService {
 
     private final InvoiceRepository invoices;
     private final JdbcTemplate jdbc;
-    private final OwnerPropertyAuthorization ownerAuthorization;
+    private final ManualPaymentOwnerScope ownerScope;
     private final TransactionTemplate transaction;
 
     public InvoicePaymentCollectionVerificationService(InvoiceRepository invoices, JdbcTemplate jdbc,
-            OwnerPropertyAuthorization ownerAuthorization, PlatformTransactionManager transactionManager) {
+            ManualPaymentOwnerScope ownerScope, PlatformTransactionManager transactionManager) {
         this.invoices = invoices;
         this.jdbc = jdbc;
-        this.ownerAuthorization = ownerAuthorization;
+        this.ownerScope = ownerScope;
         this.transaction = new TransactionTemplate(transactionManager);
         this.transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
@@ -173,13 +173,7 @@ public class InvoicePaymentCollectionVerificationService {
         String property = jdbc.query("SELECT property_id FROM invoices WHERE id = ?",
                 (row, index) -> row.getString(1), invoiceId.toString()).stream().findFirst()
                 .orElseThrow(InvoicePaymentCollectionVerificationService::missingInvoice);
-        boolean allowed;
-        try {
-            allowed = ownerAuthorization.canManageProperty(UUID.fromString(owner), UUID.fromString(property));
-        } catch (RuntimeException unavailable) {
-            allowed = false;
-        }
-        if (!allowed) throw error(HttpStatus.FORBIDDEN, "OWNER_PROPERTY_FORBIDDEN");
+        ownerScope.require(owner, property);
         return owner;
     }
 
