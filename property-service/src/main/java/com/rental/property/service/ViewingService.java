@@ -107,6 +107,16 @@ public class ViewingService {
         return result.stream().map(this::map).toList();
     }
 
+    /** Management history: OWNER sees all; STAFF sees assigned properties only. */
+    @Transactional(readOnly = true)
+    public List<ViewingResponse> managed(boolean owner, List<UUID> assignedPropertyIds) {
+        List<ViewingAppointment> result = owner
+                ? viewings.findAllByOrderByStartAtAscIdAsc()
+                : assignedPropertyIds.isEmpty() ? List.of()
+                : viewings.findByRoom_Property_IdInOrderByStartAtAscIdAsc(assignedPropertyIds);
+        return result.stream().map(this::map).toList();
+    }
+
     /** Lock order: actor mutex -> STAFF assignments (if STAFF) -> room -> viewing.
      * The actor mutex also covers OWNER (who has no assignment row to lock).
      * READ_COMMITTED avoids stale snapshot overlap counts after lock contention.
@@ -163,6 +173,22 @@ public class ViewingService {
         if (notes != null && notes.length() > 1000) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Notes too long");
         }
+        LocalDateTime current = now();
+
+        if (result == ViewingStatus.COMPLETED
+                && current.isBefore(v.getStartAt())) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Viewing result cannot be recorded before start time");
+        }
+
+        if (result == ViewingStatus.NO_SHOW
+                && current.isBefore(v.getEndAt())) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Viewing result cannot be recorded before end time");
+        }
+
         v.finish(result, notes, actorId);
         return map(viewings.saveAndFlush(v));
     }
