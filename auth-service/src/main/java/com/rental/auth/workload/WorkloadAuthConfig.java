@@ -28,7 +28,13 @@ class WorkloadAuthConfig {
 
     @Bean
     @ConditionalOnProperty(name = "app.workload.enabled", havingValue = "true")
-    WorkloadTokens workloadTokens(WorkloadProperties properties) {
-        return new WorkloadTokens(properties, WorkloadSigningKeys.load(properties.signing()), Clock.systemUTC());
+    WorkloadSigningKeys workloadSigningKeys(WorkloadProperties properties) {
+        return WorkloadSigningKeys.load(properties.signing());
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "app.workload.enabled", havingValue = "true")
+    WorkloadTokens workloadTokens(WorkloadProperties properties, WorkloadSigningKeys signingKeys) {
+        return new WorkloadTokens(properties, signingKeys, Clock.systemUTC());
     }
 }

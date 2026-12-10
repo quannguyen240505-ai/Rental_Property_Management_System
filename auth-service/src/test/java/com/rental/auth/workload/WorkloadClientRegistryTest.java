@@ -1,5 +1,6 @@
 package com.rental.auth.workload;
 
+import java.io.IOException;
 import java.util.Map;
 import java.util.Set;
 
@@ -8,6 +9,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.env.YamlPropertySourceLoader;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.mock.env.MockEnvironment;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 
@@ -62,6 +67,21 @@ class WorkloadClientRegistryTest {
     @Test
     void rejectsAudienceOutsideTheRegistration() {
         assertError("invalid_request", CLIENT, SECRET, "another-service", READ);
+    }
+
+    @Test
+    void keepsAllShippedClientsDisabledWithoutEnvironmentOverrides() throws IOException {
+        var environment = new MockEnvironment();
+        var defaults = new YamlPropertySourceLoader().load("auth defaults", new ClassPathResource("application.yml"));
+        defaults.forEach(environment.getPropertySources()::addLast);
+        var clients = Binder.get(environment).bind("app.workload", WorkloadProperties.class).get().clients();
+        assertThat(clients).hasSize(13).containsKeys("property-rental-lookup", "rental-property-lookup",
+                "property-owner-lookup", "billing-owner-lookup", "gateway-introspection", "billing-introspection",
+                "payment-introspection", "property-introspection", "rental-introspection", "notification-introspection");
+        assertThat(clients.values()).allSatisfy(client -> {
+            assertThat(client.enabled()).isFalse();
+            assertThat(client.secretHash()).isEmpty();
+        });
     }
 
     @Test

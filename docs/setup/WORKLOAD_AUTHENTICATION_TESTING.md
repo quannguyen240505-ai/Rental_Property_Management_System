@@ -10,13 +10,15 @@ Trong STS, mở **Run → Run Configurations → Spring Boot App → Environment
 
 | Biến | Bắt buộc | Mục đích | Ví dụ |
 | --- | --- | --- | --- |
-| `WORKLOAD_AUTH_ENABLED` | Có khi chạy thử WA, mặc định `false` | Bật ký token và xuất JWKS | `true` |
+| `WORKLOAD_AUTH_ENABLED` | Có khi chạy thử WA, mặc định `false` | Bật cấp và xác minh workload JWT tại Auth, đồng thời xuất JWKS | `true` |
 | `WORKLOAD_AUTH_ISSUER` | Có khi bật WA | Issuer của workload JWT | `http://127.0.0.1:8081` |
 | `WORKLOAD_AUTH_TOKEN_TTL_SECONDS` | Tùy chọn, mặc định `300` | Vòng đời token tính bằng giây, từ 1 đến 3600 | `300` |
 | `WORKLOAD_AUTH_ACTIVE_KID` | Có khi bật WA | ID khóa RSA đang ký, duy nhất trong JWKS | `local-test-1` |
 | `WORKLOAD_AUTH_PRIVATE_KEY_PATH` | Có khi bật WA | Đường dẫn file RSA private PEM PKCS#8 | `C:/<test-key-dir>/workload-private.pem` |
 | `WORKLOAD_AUTH_PUBLIC_KEY_PATH` | Có khi bật WA | Đường dẫn file RSA public PEM X.509 | `C:/<test-key-dir>/workload-public.pem` |
 | `WORKLOAD_AUTH_ROTATION_PUBLIC_KEYS` | Tùy chọn | Public key bổ sung theo dạng `kid=path,kid=path` | `local-test-2=C:/<test-key-dir>/next-public.pem` |
+| `WORKLOAD_AUTH_INTROSPECTION_MODE` | Tùy chọn, mặc định `LEGACY` | Chọn `LEGACY`, `TRANSITION` hoặc `WORKLOAD_ONLY` | `TRANSITION` |
+| `AUTH_INTERNAL_SERVICE_KEY` | Bắt buộc khi `LEGACY` hoặc `TRANSITION` | Shared key introspection test, ít nhất 32 byte UTF-8 | `<test-service-key>` |
 | `WORKLOAD_AUTH_PAYMENT_CHECKOUT_ENABLED` | Tùy chọn, mặc định `false` | Bật client checkout | `true` |
 | `WORKLOAD_AUTH_PAYMENT_CHECKOUT_SECRET_HASH` | Có khi bật checkout | Hash BCrypt cost 12 cho checkout | `<bcrypt-cost-12-checkout>` |
 | `WORKLOAD_AUTH_PAYMENT_RECONCILIATION_ENABLED` | Tùy chọn, mặc định `false` | Bật client reconciliation | `true` |
@@ -24,7 +26,22 @@ Trong STS, mở **Run → Run Configurations → Spring Boot App → Environment
 | `WORKLOAD_AUTH_PAYMENT_OUTBOX_ENABLED` | Tùy chọn, mặc định `false` | Bật client outbox | `true` |
 | `WORKLOAD_AUTH_PAYMENT_OUTBOX_SECRET_HASH` | Có khi bật outbox | Hash BCrypt cost 12 cho outbox | `<bcrypt-cost-12-outbox>` |
 
-STS nhận nguyên giá trị hash có ký tự `$`. Với phần xác thực người dùng, điền `AUTH_DB_URL`, `AUTH_DB_USERNAME`, `AUTH_DB_PASSWORD`, `JWT_SECRET` và `AUTH_INTERNAL_SERVICE_KEY` của môi trường test. `AUTH_DB_URL` trỏ tới schema test trên instance MySQL cô lập. Đặt `OWNER_BOOTSTRAP_PASSWORD` và `OWNER_BOOTSTRAP_EMAIL` test nếu cần tạo OWNER cho lần chạy mới. Dùng hai secret riêng, mỗi secret có ít nhất 32 byte UTF-8. Secret ký User JWT chỉ dùng ở Auth.
+Các cờ client dưới đây mặc định `false`. Với từng client cần thử, đặt cờ thành `true` và nhập BCrypt cost 12 hash tương ứng. STS nhận nguyên giá trị hash có ký tự `$`.
+
+| Client | Biến bật client | Biến chứa hash |
+| --- | --- | --- |
+| `property-rental-lookup` | `WORKLOAD_AUTH_PROPERTY_RENTAL_LOOKUP_ENABLED` | `WORKLOAD_AUTH_PROPERTY_RENTAL_LOOKUP_SECRET_HASH` |
+| `rental-property-lookup` | `WORKLOAD_AUTH_RENTAL_PROPERTY_LOOKUP_ENABLED` | `WORKLOAD_AUTH_RENTAL_PROPERTY_LOOKUP_SECRET_HASH` |
+| `property-owner-lookup` | `WORKLOAD_AUTH_PROPERTY_OWNER_LOOKUP_ENABLED` | `WORKLOAD_AUTH_PROPERTY_OWNER_LOOKUP_SECRET_HASH` |
+| `billing-owner-lookup` | `WORKLOAD_AUTH_BILLING_OWNER_LOOKUP_ENABLED` | `WORKLOAD_AUTH_BILLING_OWNER_LOOKUP_SECRET_HASH` |
+| `gateway-introspection` | `WORKLOAD_AUTH_GATEWAY_INTROSPECTION_ENABLED` | `WORKLOAD_AUTH_GATEWAY_INTROSPECTION_SECRET_HASH` |
+| `billing-introspection` | `WORKLOAD_AUTH_BILLING_INTROSPECTION_ENABLED` | `WORKLOAD_AUTH_BILLING_INTROSPECTION_SECRET_HASH` |
+| `payment-introspection` | `WORKLOAD_AUTH_PAYMENT_INTROSPECTION_ENABLED` | `WORKLOAD_AUTH_PAYMENT_INTROSPECTION_SECRET_HASH` |
+| `property-introspection` | `WORKLOAD_AUTH_PROPERTY_INTROSPECTION_ENABLED` | `WORKLOAD_AUTH_PROPERTY_INTROSPECTION_SECRET_HASH` |
+| `rental-introspection` | `WORKLOAD_AUTH_RENTAL_INTROSPECTION_ENABLED` | `WORKLOAD_AUTH_RENTAL_INTROSPECTION_SECRET_HASH` |
+| `notification-introspection` | `WORKLOAD_AUTH_NOTIFICATION_INTROSPECTION_ENABLED` | `WORKLOAD_AUTH_NOTIFICATION_INTROSPECTION_SECRET_HASH` |
+
+Điền `AUTH_DB_URL`, `AUTH_DB_USERNAME`, `AUTH_DB_PASSWORD` và `JWT_SECRET` của môi trường test. Trỏ `AUTH_DB_URL` tới schema test trên MySQL QA cổng `3307`. Cấu hình `AUTH_INTERNAL_SERVICE_KEY` theo chế độ introspection. Secret ký User JWT chỉ dùng ở Auth và dài ít nhất 32 byte UTF-8. Đặt `OWNER_BOOTSTRAP_PASSWORD` và `OWNER_BOOTSTRAP_EMAIL` test nếu cần tạo OWNER cho lần chạy mới.
 
 ### Billing Service
 
@@ -68,7 +85,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not generate the test RSA key' }
 if ($LASTEXITCODE -ne 0) { throw 'Could not export the test public key' }
 ```
 
-Dùng `$waPrivate` và `$waPublic` cho hai biến path trong STS. Đặt ID `local-test-1`. Tạo ba secret ngẫu nhiên 32 byte cùng hash tương thích. Trước khi chạy, build module Auth để Maven tải Spring Security Crypto và Commons Logging vào local repository.
+Dùng `$waPrivate` và `$waPublic` cho hai biến path trong STS. Đặt ID `local-test-1`. Tạo một secret ngẫu nhiên 32 byte và hash BCrypt cho mỗi client cần thử. Trước khi chạy, build module Auth để Maven tải Spring Security Crypto và Commons Logging vào local repository.
 
 ```powershell
 $waRepo = Join-Path $env:USERPROFILE '.m2/repository'
@@ -91,9 +108,15 @@ class HashWorkloadSecret {
 
 $waSecrets = @{}
 $waHashes = @{}
+$waClientIds = @(
+    'payment-checkout', 'payment-reconciliation', 'payment-outbox',
+    'property-rental-lookup', 'rental-property-lookup', 'property-owner-lookup', 'billing-owner-lookup',
+    'gateway-introspection', 'billing-introspection', 'payment-introspection', 'property-introspection',
+    'rental-introspection', 'notification-introspection'
+)
 $waRng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
 try {
-    foreach ($waClient in @('payment-checkout', 'payment-reconciliation', 'payment-outbox')) {
+    foreach ($waClient in $waClientIds) {
         $waBytes = New-Object byte[] 32
         $waRng.GetBytes($waBytes)
         $waSecrets[$waClient] = [Convert]::ToBase64String($waBytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
@@ -105,7 +128,7 @@ try {
 }
 ```
 
-Dùng `Set-Clipboard -Value $waHashes['payment-checkout']` để dán hash vào STS. Dùng `Set-Clipboard -Value $waSecrets['payment-checkout']` để dán secret gốc vào Basic Auth của Postman. Lặp lại với hai ID còn lại. Dùng biến local hoặc Postman Vault cho giá trị test. Xóa clipboard sau khi chuyển giá trị và chỉ xuất bằng chứng đã che credential. Các file Java hỗ trợ và RSA test ở `$waDir` chỉ dùng trong lần chạy local này.
+Dùng `Set-Clipboard -Value $waHashes['payment-checkout']` để dán hash vào STS. Dùng `Set-Clipboard -Value $waSecrets['payment-checkout']` để dán secret gốc vào Basic Auth của Postman. Lặp lại với các ID còn lại cần chạy. Dùng biến local hoặc Postman Vault cho giá trị test. Đặt lại clipboard bằng `Set-Clipboard -Value 'CLEARED'` sau khi chuyển giá trị và chỉ xuất bằng chứng đã che credential. Các file Java hỗ trợ và RSA test ở `$waDir` chỉ dùng trong lần chạy local này.
 
 ## 3. Import Postman và chạy bộ Workload
 
@@ -125,7 +148,7 @@ Dùng `Set-Clipboard -Value $waHashes['payment-checkout']` để dán hash vào 
 | Biến URL | Dùng cho | Giá trị local |
 | --- | --- | --- |
 | `baseUrl` | User API trong Auth Regression, Introspection và Gateway Integration | Template mặc định `http://localhost:8081`. Chọn `http://127.0.0.1:8080` trong environment local khi chạy qua Gateway. |
-| `authBase` | Token, JWKS và các request introspection nội bộ gọi Auth trực tiếp | `http://127.0.0.1:8081` |
+| `authBase` | Token, JWKS, OWNER Lookup và introspection gọi Auth trực tiếp | `http://127.0.0.1:8081` |
 | `billingBase` | API Billing nội bộ gọi trực tiếp | `http://127.0.0.1:8084` |
 | `gatewayBase` | Gateway trong Workload collection | `http://127.0.0.1:8080` |
 | `propertyBaseUrl` | Các nhóm Property, Viewing, Staff Assignment, Room Hold và liên service | Template mặc định `http://localhost:8082` |
@@ -137,7 +160,7 @@ Import [Rental Auth - LOCAL (template)](../../postman/Rental%20Auth%20-%20LOCAL%
 | Bộ | Cách chạy |
 | --- | --- |
 | Auth Regression, 57 request Auth | Import [Auth Regression](../../postman/Rental%20Property%20-%20Auth%20Service%20-%20Automated%20API%20Regression.postman_collection.json). Trong Runner, chọn các folder `01`, `02`, `03`, `04`, `05`, `06`, `07`, `08` theo tên. Dùng `baseUrl` của Auth trực tiếp hoặc Gateway của môi trường test. |
-| Introspection, 30 request | Import [Introspection](../../postman/Rental_Auth_Introspection_30_RUN_COLLECTION.postman_collection.json). Chạy toàn bộ theo thứ tự. `baseUrl` dùng cho API user. `authBase` gọi trực tiếp 14 request `/internal/auth/introspect`. |
+| Introspection, 30 request | Import [Introspection](../../postman/Rental_Auth_Introspection_30_RUN_COLLECTION.postman_collection.json). Dùng `WORKLOAD_AUTH_INTROSPECTION_MODE=LEGACY` cho collection này. `baseUrl` dùng cho API user. `authBase` gọi trực tiếp 14 request `/internal/auth/introspect`. |
 | Gateway Integration, 15 request | Import [Gateway Integration](../../postman/Rental_Property_API_Gateway_15_Tests.postman_collection.json). Dùng bản local của Auth environment với `baseUrl` là Gateway và điền `customerPassword` test. Chạy khi Auth đã đăng ký Eureka. |
 | Auth và liên service, 138 request | Chạy toàn bộ Auth Regression khi Auth, Property và các service downstream cần cho cấu hình test đã sẵn sàng. Kiểm tra `propertyBaseUrl`. Khởi động thêm Gateway và Eureka khi định tuyến qua Gateway. Mốc PASS trước đây áp dụng cho nhóm 57 request Auth, còn kết quả 138 request cần một lượt Runner riêng. |
 
@@ -177,10 +200,10 @@ class VerifyWorkloadJwt {
 }
 '@ | Set-Content -LiteralPath $waVerifier -Encoding ascii
 Get-Clipboard -Raw | & java --class-path $waNimbus $waVerifier (Join-Path $waDir 'jwks.json')
-Set-Clipboard -Value ''
+Set-Clipboard -Value 'CLEARED'
 ```
 
-Đối chiếu `iss` với STS, `aud` với `billing-service`, `sub` và `client_id` với ID được dùng trong Postman, `scope` với scope đã gửi, `exp - iat` với `expires_in` và `jti` giữa hai token cấp cho cùng client. Dùng trường `kid` từ JWKS và `WORKLOAD_AUTH_ACTIVE_KID` để xác nhận khóa đang hoạt động.
+Đối chiếu `iss` với STS, `aud` với audience trong registry, `sub` và `client_id` với ID được dùng trong Postman, `scope` với scope đã gửi, `exp - iat` với `expires_in` và `jti` giữa hai token cấp cho cùng client. Dùng trường `kid` từ JWKS và `WORKLOAD_AUTH_ACTIVE_KID` để xác nhận khóa đang hoạt động.
 
 ## 4. Test cases thủ công
 
@@ -200,10 +223,24 @@ Set-Clipboard -Value ''
 
 Luồng `WA-M09` cấp token mới trong cùng lượt chạy, dọn `userToken` cũ và lưu hai token của lượt đó trong biến run-local. Chạy cả folder để có positive controls. `404` của Billing ở `WA-M09.0D` chỉ xác nhận JWT đã qua security chain và đến MVC khi controller Finance còn thiếu. [Postman Collection Runner](https://learning.postman.com/docs/tests-and-scripts/running-collections/building-workflows/)
 
-Hồ sơ kiểm thử scope chi tiết nằm ở `BillingWorkloadSecurityTest`. Fixture nằm trong `src/test`, chạy bằng MockMvc trong JVM test. Spring Boot chạy từ STS chỉ nạp controller production.
+### Kiểm OWNER Lookup và Introspection mới
+
+1. Chạy Auth ở loopback với RSA test. Bật `property-owner-lookup`, `billing-owner-lookup` và `gateway-introspection` trong cấu hình test. Dùng Auth database QA đã có OWNER đang `ACTIVE` và đăng nhập để lấy User JWT test.
+2. Với mỗi OWNER client, xin token ở `POST {{authBase}}/oauth2/token` và scope `auth.owner.read`. Gọi `GET {{authBase}}/internal/auth/owner` bằng Bearer Workload JWT. Chờ `200` với đúng `ownerUserId` của OWNER trong dữ liệu QA. Dùng fixture `InternalAuthSecurityTest` để kiểm trường hợp `404 OWNER_NOT_FOUND` và `409 OWNER_DATA_CONFLICT`.
+3. Chuẩn bị token `gateway-introspection` với scope `auth.tokens.introspect`. Gọi `POST {{authBase}}/internal/auth/introspect` với JSON `{"token":"<raw-user-jwt>"}`. Thử lần lượt các chế độ dưới đây trên Run Configuration test. Ở mỗi lượt hợp lệ, so sánh `active` và các trường response với contract User JWT.
+
+| Chế độ | Kiểm tra |
+| --- | --- |
+| `LEGACY` | Key hợp lệ trả `200 active:true`. Bearer-only trả `401 INVALID_SERVICE_KEY`. |
+| `TRANSITION` | Key riêng hoặc bearer đúng đều trả `200 active:true`. Gửi cả hai header hoặc bearer lỗi trả `401 UNAUTHORIZED`. Owner lookup JWT dùng làm caller introspection trả `403 ACCESS_DENIED`. |
+| `WORKLOAD_ONLY` | Bearer đúng trả `200 active:true`. Key riêng trả `401 UNAUTHORIZED`. Caller hợp lệ gửi một User JWT đã thu hồi trong body nhận `200 active:false`. |
+
+4. Trả chế độ Auth test về `LEGACY` trước khi chạy lại các collection cũ. Kiểm `GET {{gatewayBase}}/internal/auth/owner` và `POST {{gatewayBase}}/internal/auth/introspect` để xác nhận Gateway chặn đường dẫn nội bộ.
+
+`InternalAuthSecurityTest` và `BillingWorkloadSecurityTest` dùng MockMvc. `WorkloadOAuthEndpointTest` dùng Auth HTTP loopback và mock repository. Có thể chạy targeted mà không cần MySQL.
 
 ```powershell
-.\service-registry\mvnw.cmd -B -ntp -f pom.xml -pl auth-service,api-gateway,billing-service -am '-Dtest=WorkloadClientRegistryTest,WorkloadOAuthEndpointTest,GatewayWorkloadPolicyTest,BillingWorkloadSecurityTest' test
+.\service-registry\mvnw.cmd -B -ntp -f pom.xml -pl auth-service,api-gateway,billing-service -am '-Dtest=WorkloadClientRegistryTest,WorkloadOAuthEndpointTest,InternalAuthSecurityTest,GatewayWorkloadPolicyTest,BillingWorkloadSecurityTest' test
 ```
 
 ## 5. Chạy lại Maven với MySQL QA
