@@ -29,6 +29,16 @@ app:
     service-key: ${AUTH_INTERNAL_SERVICE_KEY}
   property:
     base-url: ${PROPERTY_SERVICE_URL:http://localhost:8082}
+
+  workload:
+    enabled: ${RENTAL_WORKLOAD_ENABLED:false}
+    issuer: ${WORKLOAD_ISSUER:http://127.0.0.1:8081}
+    audience: rental-service
+    jwks-uri: ${WORKLOAD_JWKS_URI:http://127.0.0.1:8081/oauth2/jwks}
+    token-uri: ${WORKLOAD_TOKEN_URI:http://127.0.0.1:8081/oauth2/token}
+    allowed-client-id: ${PROPERTY_RENTAL_CLIENT_ID:}
+    client-id: ${RENTAL_PROPERTY_CLIENT_ID:}
+    client-secret: ${RENTAL_PROPERTY_CLIENT_SECRET:}
 eureka:
   client:
     enabled: ${EUREKA_ENABLED:true}
