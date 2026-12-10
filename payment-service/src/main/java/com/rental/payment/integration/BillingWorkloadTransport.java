@@ -10,6 +10,7 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.stereotype.Component;
@@ -45,6 +46,7 @@ final class BillingWorkloadTransport implements BillingReservationClient, Paymen
     private final PaymentWorkloadTokenProvider tokens;
     private final HttpClient http;
 
+    @Autowired
     BillingWorkloadTransport(
             @Value("${BILLING_BASE_URL:http://localhost:8084}") String billingBaseUrl,
             PaymentWorkloadTokenProvider tokens) {
