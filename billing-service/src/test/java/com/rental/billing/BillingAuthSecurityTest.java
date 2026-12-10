@@ -480,6 +480,41 @@ class BillingAuthSecurityTest {
         assertEquals(beforeSpoof, authCalls);
     }
 
+    @Test
+    void cashHandoverRoutesEnforceStaffAndOwnerRoles() throws Exception {
+        String base = "/api/invoices/" + ROOM_ID + "/payment-collections/" + USER_ID + "/cash-handover";
+        String requestBody = "{\"reference\":\"bag-1\",\"idempotencyKey\":\"" + java.util.UUID.randomUUID() + "\"}";
+        String confirmBody = "{\"idempotencyKey\":\"" + java.util.UUID.randomUUID() + "\"}";
+        var handovers = context.getBean(com.rental.billing.service.InvoicePaymentCashHandoverService.class);
+
+        for (String role : List.of("OWNER", "TENANT", "CUSTOMER")) {
+            activeUser(role);
+            mvc.perform(post(base).header("Authorization", "Bearer cash-handover-test")
+                            .contentType("application/json").content(requestBody))
+                    .andExpect(status().isForbidden());
+        }
+        activeUser("STAFF");
+        mvc.perform(post(base).header("Authorization", "Bearer cash-handover-test")
+                        .contentType("application/json").content(requestBody))
+                .andExpect(status().isCreated());
+        mvc.perform(get(base).header("Authorization", "Bearer cash-handover-test"))
+                .andExpect(status().isOk());
+        mvc.perform(post(base + "/confirm").header("Authorization", "Bearer cash-handover-test")
+                        .contentType("application/json").content(confirmBody))
+                .andExpect(status().isForbidden());
+        verify(handovers).request(eq(java.util.UUID.fromString(ROOM_ID)),
+                eq(java.util.UUID.fromString(USER_ID)), any(), argThat(auth -> USER_ID.equals(auth.getName())));
+
+        activeUser("OWNER");
+        mvc.perform(get(base).header("Authorization", "Bearer cash-handover-test"))
+                .andExpect(status().isOk());
+        mvc.perform(post(base + "/confirm").header("Authorization", "Bearer cash-handover-test")
+                        .contentType("application/json").content(confirmBody))
+                .andExpect(status().isOk());
+        verify(handovers).confirm(eq(java.util.UUID.fromString(ROOM_ID)),
+                eq(java.util.UUID.fromString(USER_ID)), any(), argThat(auth -> USER_ID.equals(auth.getName())));
+    }
+
 
     private void activeUser(String role) {
         authBody = """
@@ -545,6 +580,13 @@ class BillingAuthSecurityTest {
         }
         @Bean com.rental.billing.service.InvoicePaymentCollectionVerificationService collectionVerification() {
             return mock(com.rental.billing.service.InvoicePaymentCollectionVerificationService.class);
+        }
+        @Bean com.rental.billing.service.InvoicePaymentCashHandoverService cashHandovers() {
+            return mock(com.rental.billing.service.InvoicePaymentCashHandoverService.class);
+        }
+        @Bean com.rental.billing.controller.InvoicePaymentCashHandoverController cashHandoverController(
+                com.rental.billing.service.InvoicePaymentCashHandoverService cashHandovers) {
+            return new com.rental.billing.controller.InvoicePaymentCashHandoverController(cashHandovers);
         }
         @Bean com.rental.billing.controller.InvoicePaymentCollectionController collectionController(
                 com.rental.billing.service.InvoicePaymentCollectionService collections,

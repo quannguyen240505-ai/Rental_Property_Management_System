@@ -99,6 +99,10 @@ abstract class MySqlIntegrationTestSupport {
         }
         if (propertyId != null) {
             jdbc.update("""
+                    DELETE h FROM invoice_payment_cash_handovers h
+                    JOIN invoices i ON i.id = h.invoice_id WHERE i.property_id = ?
+                    """, propertyId);
+            jdbc.update("""
                     DELETE k FROM manual_payment_request_keys k
                     JOIN invoices i ON i.id = k.invoice_id WHERE i.property_id = ?
                     """, propertyId);

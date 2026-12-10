@@ -14,7 +14,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 class PaymentExtensionMigrationMySqlIT {
     @Test
-    void upgradesV4ThroughV13AndPreservesBillingEvidence() {
+    void upgradesV4ThroughV14AndPreservesBillingEvidence() {
         String url = System.getenv("BILLING_IT_MIGRATION_DB_URL");
         assumeTrue(url != null, "Requires a separate empty local MySQL migration schema");
         String schema = MySqlIntegrationTestSupport.DatabaseGuard.schema(url);
@@ -251,7 +251,7 @@ class PaymentExtensionMigrationMySqlIT {
                     requested_approval_id, payment_reference, idempotency_key, recorded_at, status, discrepancy_code
                 FROM invoice_payment_collections ORDER BY id
                 """);
-        var v13 = Flyway.configure().dataSource(dataSource).load();
+        var v13 = Flyway.configure().dataSource(dataSource).target("13").load();
         assertEquals(1, v13.migrate().migrationsExecuted);
         assertEquals("13", v13.info().current().getVersion().getVersion());
         assertEquals(v12Collections, jdbc.queryForList("""
@@ -265,6 +265,15 @@ class PaymentExtensionMigrationMySqlIT {
                     AND verified_by IS NULL AND verified_at IS NULL AND payment_application_id IS NULL
                     AND verification_discrepancy_code IS NULL
                 """, Integer.class));
+        var v14 = Flyway.configure().dataSource(dataSource).load();
+        assertEquals(1, v14.migrate().migrationsExecuted);
+        assertEquals("14", v14.info().current().getVersion().getVersion());
+        assertEquals(v12Collections, jdbc.queryForList("""
+                SELECT id, invoice_id, property_id, staff_user_id, amount, payment_method,
+                    requested_approval_id, payment_reference, idempotency_key, recorded_at, status, discrepancy_code
+                FROM invoice_payment_collections ORDER BY id
+                """));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM invoice_payment_cash_handovers", Integer.class));
     }
 
     @Test
