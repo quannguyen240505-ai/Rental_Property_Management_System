@@ -14,7 +14,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 class PaymentExtensionMigrationMySqlIT {
     @Test
-    void upgradesV4ThroughV12AndPreservesInvoiceHistory() {
+    void upgradesV4ThroughV13AndPreservesBillingEvidence() {
         String url = System.getenv("BILLING_IT_MIGRATION_DB_URL");
         assumeTrue(url != null, "Requires a separate empty local MySQL migration schema");
         String schema = MySqlIntegrationTestSupport.DatabaseGuard.schema(url);
@@ -227,7 +227,7 @@ class PaymentExtensionMigrationMySqlIT {
                 SELECT event_id, HEX(body), status, attempts, available_at, lease_token, last_failure, created_at, published_at
                 FROM billing_notification_outbox ORDER BY event_id
                 """);
-        var v12 = Flyway.configure().dataSource(dataSource).load();
+        var v12 = Flyway.configure().dataSource(dataSource).target("12").load();
         assertEquals(1, v12.migrate().migrationsExecuted);
         assertEquals("12", v12.info().current().getVersion().getVersion());
         assertEquals(v10Rows, projections.stream().map(jdbc::queryForList).toList());
@@ -236,6 +236,35 @@ class PaymentExtensionMigrationMySqlIT {
                 FROM billing_notification_outbox ORDER BY event_id
                 """));
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM invoice_payment_collections", Integer.class));
+
+        String historicalInvoice = jdbc.queryForObject("SELECT id FROM invoices ORDER BY id LIMIT 1", String.class);
+        String historicalProperty = jdbc.queryForObject("SELECT property_id FROM invoices WHERE id=?", String.class,
+                historicalInvoice);
+        jdbc.update("""
+                INSERT INTO invoice_payment_collections
+                    (id, invoice_id, property_id, staff_user_id, amount, payment_method,
+                     payment_reference, idempotency_key)
+                VALUES (?, ?, ?, ?, 10, 'CASH', 'historical-v12-receipt', ?)
+                """, uuid(), historicalInvoice, historicalProperty, uuid(), uuid());
+        var v12Collections = jdbc.queryForList("""
+                SELECT id, invoice_id, property_id, staff_user_id, amount, payment_method,
+                    requested_approval_id, payment_reference, idempotency_key, recorded_at, status, discrepancy_code
+                FROM invoice_payment_collections ORDER BY id
+                """);
+        var v13 = Flyway.configure().dataSource(dataSource).load();
+        assertEquals(1, v13.migrate().migrationsExecuted);
+        assertEquals("13", v13.info().current().getVersion().getVersion());
+        assertEquals(v12Collections, jdbc.queryForList("""
+                SELECT id, invoice_id, property_id, staff_user_id, amount, payment_method,
+                    requested_approval_id, payment_reference, idempotency_key, recorded_at, status, discrepancy_code
+                FROM invoice_payment_collections ORDER BY id
+                """));
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM invoice_payment_collections
+                WHERE status='PENDING_OWNER_VERIFICATION' AND verification_idempotency_key IS NULL
+                    AND verified_by IS NULL AND verified_at IS NULL AND payment_application_id IS NULL
+                    AND verification_discrepancy_code IS NULL
+                """, Integer.class));
     }
 
     @Test

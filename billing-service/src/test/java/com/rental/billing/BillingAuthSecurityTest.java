@@ -433,6 +433,28 @@ class BillingAuthSecurityTest {
                 argThat(auth -> USER_ID.equals(auth.getName())));
     }
 
+    @Test
+    void collectionVerificationRoutesRejectNonOwners() throws Exception {
+        String base = "/api/invoices/" + ROOM_ID + "/payment-collections";
+        String verify = base + "/" + USER_ID + "/verify";
+        for (String role : List.of("STAFF", "TENANT", "CUSTOMER")) {
+            activeUser(role);
+            mvc.perform(get(base).header("Authorization", "Bearer verify-test"))
+                    .andExpect(status().isForbidden());
+            mvc.perform(post(verify).header("Authorization", "Bearer verify-test")
+                            .contentType("application/json")
+                            .content("{\"idempotencyKey\":\"" + java.util.UUID.randomUUID() + "\"}"))
+                    .andExpect(status().isForbidden());
+        }
+        activeUser("OWNER");
+        mvc.perform(get(base).header("Authorization", "Bearer verify-test"))
+                .andExpect(status().isOk());
+        mvc.perform(post(verify).header("Authorization", "Bearer verify-test")
+                        .contentType("application/json")
+                        .content("{\"idempotencyKey\":\"" + java.util.UUID.randomUUID() + "\"}"))
+                .andExpect(status().isOk());
+    }
+
 
     private void activeUser(String role) {
         authBody = """
@@ -496,9 +518,13 @@ class BillingAuthSecurityTest {
         @Bean com.rental.billing.service.InvoicePaymentCollectionService collections() {
             return mock(com.rental.billing.service.InvoicePaymentCollectionService.class);
         }
+        @Bean com.rental.billing.service.InvoicePaymentCollectionVerificationService collectionVerification() {
+            return mock(com.rental.billing.service.InvoicePaymentCollectionVerificationService.class);
+        }
         @Bean com.rental.billing.controller.InvoicePaymentCollectionController collectionController(
-                com.rental.billing.service.InvoicePaymentCollectionService collections) {
-            return new com.rental.billing.controller.InvoicePaymentCollectionController(collections);
+                com.rental.billing.service.InvoicePaymentCollectionService collections,
+                com.rental.billing.service.InvoicePaymentCollectionVerificationService verification) {
+            return new com.rental.billing.controller.InvoicePaymentCollectionController(collections, verification);
         }
         @Bean com.rental.billing.service.PartialPaymentApprovalService approvals() {
             return mock(com.rental.billing.service.PartialPaymentApprovalService.class);
