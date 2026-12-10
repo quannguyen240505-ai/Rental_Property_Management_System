@@ -148,7 +148,7 @@ public class OnlinePaymentService {
                                          BillingReservationClient.Request request) {
         if (reservations.isEmpty()) return row;
         try {
-            var known = reservations.get().find(row.id());
+            var known = reservations.get().findForReconciliation(row.id());
             if (known.isEmpty()) return row;
             var reservation = known.get();
             validateReservation(request, reservationId, reservation);

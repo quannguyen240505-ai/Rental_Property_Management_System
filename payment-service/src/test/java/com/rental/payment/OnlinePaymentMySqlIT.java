@@ -229,6 +229,13 @@ class OnlinePaymentMySqlIT {
             }
             return row;
         }
+
+        @Override
+        public Reservation releaseAfterVerifiedClosure(UUID transactionId, Release release) {
+            return rows.computeIfPresent(transactionId, (ignored, current) ->
+                    new Reservation(current.reservationId(), current.request(), Status.RELEASED,
+                            "VERIFIED_ZERO_FUNDS_" + release.status()));
+        }
     }
 
     // Test classpath only. This adapter cannot authenticate or apply a transaction.

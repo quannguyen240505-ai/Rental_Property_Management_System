@@ -191,4 +191,22 @@ class PayOSEvidenceStore {
     String payload(String eventId) {
         return jdbc.queryForObject("SELECT payload FROM payment_verification_outbox WHERE id = ?", String.class, eventId);
     }
+
+    boolean markBillingApplied(UUID transactionId, UUID reservationId, long amount, String currency,
+                               java.time.LocalDateTime appliedAt) {
+        return jdbc.update("""
+                UPDATE payment_transactions SET billing_applied_at = ?
+                WHERE id = ? AND billing_reservation_id = ? AND amount = ? AND currency = ?
+                    AND status = 'SUCCESS' AND billing_applied_at IS NULL
+                """, java.sql.Timestamp.valueOf(appliedAt), transactionId.toString(), reservationId.toString(),
+                amount, currency) == 1;
+    }
+
+    int closeAfterVerifiedRelease(UUID transactionId, UUID reservationId) {
+        return jdbc.update("""
+                UPDATE payment_transactions SET status = 'CANCELLED'
+                WHERE id = ? AND reservation_managed AND status IN ('PENDING','TIMEOUT')
+                    AND provider_create_claimed AND billing_reservation_id = ? AND billing_applied_at IS NULL
+                """, transactionId.toString(), reservationId.toString());
+    }
 }

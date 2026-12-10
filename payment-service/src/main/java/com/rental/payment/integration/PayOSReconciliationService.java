@@ -2,8 +2,10 @@ package com.rental.payment.integration;
 
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.web.server.ResponseStatusException;
 import com.rental.payment.integration.PayOSPaymentProvider.Inquiry;
 import com.rental.payment.integration.PayOSEvidenceStore.Payment;
 import com.rental.payment.integration.PayOSEvidenceStore.Transfer;
@@ -13,15 +15,19 @@ import com.rental.payment.integration.PaymentEvidenceQueue.Work;
 @Service
 public class PayOSReconciliationService {
     public static final int MAX_WEBHOOK_BYTES = 256 * 1024;
+    private static final java.util.Set<String> ZERO_FUNDS_TERMINAL = java.util.Set.of("CANCELLED", "EXPIRED", "FAILED");
 
     private final PayOSCheckoutStore checkouts;
     private final PayOSEvidenceStore evidence;
     private final PaymentEvidenceQueue queue;
+    private final BillingReservationClient billing;
 
-    PayOSReconciliationService(PayOSCheckoutStore checkouts, PayOSEvidenceStore evidence, PaymentEvidenceQueue queue) {
+    PayOSReconciliationService(PayOSCheckoutStore checkouts, PayOSEvidenceStore evidence, PaymentEvidenceQueue queue,
+                              BillingReservationClient billing) {
         this.checkouts = checkouts;
         this.evidence = evidence;
         this.queue = queue;
+        this.billing = billing;
     }
 
     public void receive(PayOSPaymentProvider provider, byte[] body) {
@@ -78,10 +84,12 @@ public class PayOSReconciliationService {
                     continue;
                 }
                 Inquiry result = provider.queryEvidence(id);
+                var release = new AtomicReference<ReleaseCommand>();
                 queue.atomic(() -> {
                     var payment = evidence.lockPayment(id).orElseThrow();
-                    if (queue.lockCurrent(lease)) apply(lease, payment, result);
+                    if (queue.lockCurrent(lease)) release.set(apply(lease, payment, result));
                 });
+                if (release.get() != null) releaseReservation(lease, release.get());
             } catch (PaymentProvider.Unavailable ex) {
                 retryFailure(lease, ex.failure().name());
             } catch (RuntimeException ex) {
@@ -112,15 +120,54 @@ public class PayOSReconciliationService {
         });
     }
 
-    private void apply(Lease lease, Payment payment, Inquiry result) {
+    private record ReleaseCommand(UUID transactionId, UUID reservationId,
+                                  BillingReservationClient.TerminalStatus status, String evidenceReference) {}
+
+    private void releaseReservation(Lease lease, ReleaseCommand command) {
+        try {
+            var request = new BillingReservationClient.Release(command.reservationId(), command.transactionId(),
+                    command.status(), 0, command.evidenceReference());
+            var reservation = billing.releaseAfterVerifiedClosure(command.transactionId(), request);
+            String expectedReason = "VERIFIED_ZERO_FUNDS_" + command.status().name();
+            if (reservation == null || !command.reservationId().equals(reservation.reservationId())
+                    || reservation.status() != BillingReservationClient.Status.RELEASED
+                    || !expectedReason.equals(reservation.resolutionReason())) {
+                finishManual(lease, "BILLING_RELEASE_RESULT_INVALID");
+                return;
+            }
+            queue.atomic(() -> {
+                if (!queue.lockCurrent(lease)) return;
+                if (evidence.closeAfterVerifiedRelease(command.transactionId(), command.reservationId()) != 1) {
+                    queue.manual(lease, "BILLING_RELEASE_LOCAL_STATE_CONFLICT");
+                    return;
+                }
+                queue.done(lease);
+            });
+        } catch (BillingReservationClient.Unavailable ex) {
+            queue.retry(lease, "BILLING_RELEASE_UNAVAILABLE");
+        } catch (ResponseStatusException ex) {
+            finishManual(lease, ex.getStatusCode().value() == 409
+                    ? "BILLING_RELEASE_CONFLICT" : "BILLING_RELEASE_REJECTED");
+        } catch (RuntimeException ex) {
+            queue.retry(lease, "BILLING_RELEASE_UNAVAILABLE");
+        }
+    }
+
+    private void finishManual(Lease lease, String reason) {
+        queue.atomic(() -> {
+            if (queue.lockCurrent(lease)) queue.manual(lease, reason);
+        });
+    }
+
+    private ReleaseCommand apply(Lease lease, Payment payment, Inquiry result) {
         if ("SUCCESS".equals(payment.status()) && !evidence.hasOutbox(payment.id())) {
             report(lease, result, "LEGACY_SUCCESS_WITHOUT_OUTBOX", false);
-            return;
+            return null;
         }
         if (!payment.id().equals(result.transactionId()) || payment.amount() != result.expectedAmount()
                 || !payment.currency().equals(result.currency())) {
             report(lease, result, "INQUIRY_IDENTITY_MISMATCH", false);
-            return;
+            return null;
         }
         if (result.outcome() != PayOSPaymentProvider.InquiryOutcome.EXACT) {
             switch (result.outcome()) {
@@ -135,23 +182,30 @@ public class PayOSReconciliationService {
                     // A signed report of funds contradicts a zero-funds result. Never emit release evidence then.
                     if ("SUCCESS".equals(payment.status()) || !evidence.transfers(payment.id()).isEmpty()) {
                         report(lease, result, "ZERO_FUNDS_CONTRADICTION", false);
+                    } else if (payment.eligible() && ZERO_FUNDS_TERMINAL.contains(result.providerStatus())
+                            && result.receivedAmount() == 0 && result.orderCode() > 0
+                            && result.linkId() != null && result.linkId().matches("[A-Za-z0-9-]{1,36}")) {
+                        String reason = "VERIFIED_ZERO_FUNDS_" + result.providerStatus();
+                        evidence.record(result, reason, result.linkId() + ":0:" + result.providerStatus());
+                        String evidenceReference = "PAYOS:" + result.orderCode() + ":" + result.linkId()
+                                + ":" + result.providerStatus();
+                        return new ReleaseCommand(payment.id(), UUID.fromString(payment.reservationId()),
+                                BillingReservationClient.TerminalStatus.valueOf(result.providerStatus()), evidenceReference);
                     } else {
-                        String reason = payment.eligible() ? "VERIFIED_ZERO_FUNDS_" + result.providerStatus()
-                                : "LEGACY_OR_NO_RESERVATION_ZERO_FUNDS";
-                        report(lease, result, reason, false);
+                        report(lease, result, "LEGACY_OR_NO_RESERVATION_ZERO_FUNDS", false);
                     }
                 }
                 case OVERPAID, TERMINAL_FUNDS, INCONSISTENT, UNKNOWN ->
                         report(lease, result, result.outcome().name(), false);
                 default -> throw new IllegalStateException("Unexpected inquiry outcome");
             }
-            return;
+            return null;
         }
 
         var callbacks = evidence.transfers(payment.id());
         if (evidence.hasIntegrityCase(payment.id())) {
             queue.manual(lease, "INTEGRITY_RECONCILIATION_REQUIRED");
-            return;
+            return null;
         }
         if (!callbacks.isEmpty() && result.transfers().isEmpty()) {
             if (lease.attempt() >= PaymentEvidenceQueue.MAX_ATTEMPTS) {
@@ -159,7 +213,7 @@ public class PayOSReconciliationService {
             } else {
                 queue.retry(lease, "TRANSFER_REFERENCE_UNAVAILABLE");
             }
-            return;
+            return null;
         }
         for (var transfer : callbacks) {
             if (transfer.orderCode() != result.orderCode() || !result.linkId().equals(transfer.linkId())
@@ -167,20 +221,21 @@ public class PayOSReconciliationService {
                     || !Objects.equals(result.transfers().get(transfer.reference()), transfer.amount())) {
                 evidence.record(transfer, "REFERENCE_MISMATCH");
                 queue.manual(lease, "REFERENCE_MISMATCH");
-                return;
+                return null;
             }
         }
         if ("SUCCESS".equals(payment.status())) {
             queue.done(lease);
-            return;
+            return null;
         }
         if (!payment.eligible() || !("PENDING".equals(payment.status()) || "TIMEOUT".equals(payment.status()))) {
             report(lease, result, "REQUIRES_LEGACY_OR_RESERVATION_RECONCILIATION", false);
-            return;
+            return null;
         }
         String reference = result.transfers().size() == 1 ? result.transfers().keySet().iterator().next() : null;
         evidence.promote(payment, result, reference, !callbacks.isEmpty());
         queue.done(lease);
+        return null;
     }
 
     private void report(Lease lease, Inquiry result, String reason, boolean retry) {

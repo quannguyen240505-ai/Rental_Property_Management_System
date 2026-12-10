@@ -11,13 +11,18 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -43,6 +48,8 @@ class PayOSWebhookMySqlIT {
     private final ConcurrentLinkedQueue<Reply> replies = new ConcurrentLinkedQueue<>();
     private final ConcurrentLinkedQueue<String> paths = new ConcurrentLinkedQueue<>();
     private final AtomicInteger unexpectedCalls = new AtomicInteger();
+    private final AtomicInteger releaseCalls = new AtomicInteger();
+    private volatile BillingReservationClient.Release releasedEvidence;
     private DriverManagerDataSource source;
     private JdbcTemplate db;
     private HttpServer http;
@@ -112,6 +119,8 @@ class PayOSWebhookMySqlIT {
         replies.clear();
         paths.clear();
         unexpectedCalls.set(0);
+        releaseCalls.set(0);
+        releasedEvidence = null;
         http = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         http.createContext("/", exchange -> {
             try (exchange) {
@@ -138,13 +147,27 @@ class PayOSWebhookMySqlIT {
         checkouts = new PayOSCheckoutStore(jdbc);
         evidence = new PayOSEvidenceStore(jdbc);
         queue = new PaymentEvidenceQueue(jdbc, new JdbcTransactionManager(source));
-        service = new PayOSReconciliationService(checkouts, evidence, queue);
+        service = new PayOSReconciliationService(checkouts, evidence, queue, billingReservations());
         provider = new PayOSPaymentProvider(checkouts, HttpClient.newHttpClient(),
                 URI.create("http://127.0.0.1:" + http.getAddress().getPort()), "stub-client", "stub-api",
                 SECRET, "https://fixture.invalid/return", "https://fixture.invalid/cancel", timeout);
         var beans = new StaticListableBeanFactory(Map.of("payos", provider));
         mvc = MockMvcBuilders.standaloneSetup(new PayOSWebhookController(
                 beans.getBeanProvider(PayOSPaymentProvider.class), service)).build();
+    }
+
+    private BillingReservationClient billingReservations() {
+        return new BillingReservationClient() {
+            @Override public Reservation reserve(Request request) { throw new Unavailable(); }
+            @Override public Optional<Reservation> find(UUID transactionId) { return Optional.empty(); }
+            @Override public Reservation prepareCheckout(UUID transactionId, UUID reservationId) { throw new Unavailable(); }
+            @Override public Reservation releaseAfterVerifiedClosure(UUID transactionId, Release release) {
+                releaseCalls.incrementAndGet();
+                releasedEvidence = release;
+                return new Reservation(release.reservationId(), null, Status.RELEASED,
+                        "VERIFIED_ZERO_FUNDS_" + release.status().name());
+            }
+        };
     }
 
     @AfterEach
@@ -244,11 +267,128 @@ class PayOSWebhookMySqlIT {
         new PaymentVerificationOutbox(queue, evidence).dispatch((id, payload) -> {
             assertEquals(event, id);
             assertEquals(event.toString(), JSON.readTree(payload).get("eventId").stringValue());
-            return id;
+            return validAck(id, payload);
         }, 1);
         assertEquals("DONE", state("payment_verification_outbox"));
-        assertNull(db.queryForObject("SELECT billing_applied_at FROM payment_transactions WHERE id=?",
+        assertNotNull(db.queryForObject("SELECT billing_applied_at FROM payment_transactions WHERE id=?",
                 java.sql.Timestamp.class, order.id().toString()));
+    }
+
+    @Test
+    void invalidFullAckCannotCompleteOutboxOrMarkPaymentApplied() throws Exception {
+        var order = successfulOrderWithOutbox();
+        String payload = db.queryForObject("SELECT payload FROM payment_verification_outbox", String.class);
+        UUID eventId = UUID.fromString(db.queryForObject("SELECT id FROM payment_verification_outbox", String.class));
+        var valid = validAck(eventId, payload);
+        var invalid = new BillingWorkloadTransport.BillingAck(valid.eventId(), valid.paymentTransactionId(),
+                valid.applicationId(), UUID.randomUUID(), valid.reservationId(), valid.appliedAmount(),
+                valid.currency(), valid.appliedAt());
+        new PaymentVerificationOutbox(queue, evidence).dispatch((id, body) -> invalid, 1);
+        assertEquals("MANUAL", state("payment_verification_outbox"));
+        assertNull(billingAppliedAt(order));
+    }
+
+    @Test
+    void billingAppliedTimestampAndOutboxCompletionRollbackTogether() throws Exception {
+        var order = successfulOrderWithOutbox();
+        db.execute("ALTER TABLE payment_transactions ADD CONSTRAINT it_block_billing_ack CHECK (billing_applied_at IS NULL)");
+        try {
+            String payload = db.queryForObject("SELECT payload FROM payment_verification_outbox", String.class);
+            UUID eventId = UUID.fromString(db.queryForObject("SELECT id FROM payment_verification_outbox", String.class));
+            new PaymentVerificationOutbox(queue, evidence).dispatch((id, body) -> validAck(id, body), 1);
+            assertEquals("READY", state("payment_verification_outbox"));
+            assertNull(billingAppliedAt(order));
+        } finally {
+            db.execute("ALTER TABLE payment_transactions DROP CHECK it_block_billing_ack");
+        }
+    }
+
+    @Test
+    void staleOutboxWorkerCannotCompleteAfterLeaseRecoveryBySecondWorker() throws Exception {
+        var order = successfulOrderWithOutbox();
+        UUID eventId = UUID.fromString(db.queryForObject("SELECT id FROM payment_verification_outbox", String.class));
+        CountDownLatch firstDeliveryEntered = new CountDownLatch(1);
+        CountDownLatch secondDeliveryEntered = new CountDownLatch(1);
+        CountDownLatch firstCanReturn = new CountDownLatch(1);
+        CountDownLatch secondCanReturn = new CountDownLatch(1);
+        AtomicInteger deliveryCalls = new AtomicInteger();
+        ExecutorService workers = Executors.newFixedThreadPool(2);
+        Future<?> first = null;
+        Future<?> second = null;
+        try {
+            first = workers.submit(() -> new PaymentVerificationOutbox(queue, evidence).dispatch((id, body) -> {
+                deliveryCalls.incrementAndGet();
+                firstDeliveryEntered.countDown();
+                await(firstCanReturn);
+                return validAck(id, body);
+            }, 1));
+            awaitDeliveryOrWorkerFailure(firstDeliveryEntered, first);
+            expire("payment_verification_outbox", eventId.toString());
+            second = workers.submit(() -> new PaymentVerificationOutbox(queue, evidence).dispatch((id, body) -> {
+                deliveryCalls.incrementAndGet();
+                secondDeliveryEntered.countDown();
+                await(secondCanReturn);
+                return validAck(id, body);
+            }, 1));
+            awaitDeliveryOrWorkerFailure(secondDeliveryEntered, second);
+
+            firstCanReturn.countDown();
+            first.get(10, TimeUnit.SECONDS);
+            assertEquals("PROCESSING", state("payment_verification_outbox"));
+            assertNull(billingAppliedAt(order));
+
+            secondCanReturn.countDown();
+            second.get(10, TimeUnit.SECONDS);
+            assertEquals("DONE", state("payment_verification_outbox"));
+            assertNotNull(billingAppliedAt(order));
+            assertEquals(2, deliveryCalls.get());
+        } finally {
+            firstCanReturn.countDown();
+            secondCanReturn.countDown();
+            workers.shutdownNow();
+        }
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            if (!latch.await(5, TimeUnit.SECONDS)) throw new AssertionError("outbox delivery latch timed out");
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError("outbox delivery interrupted", ex);
+        }
+    }
+
+    private static void awaitDeliveryOrWorkerFailure(CountDownLatch entered, Future<?> worker) throws Exception {
+        if (!entered.await(5, TimeUnit.SECONDS)) {
+            // Surface a worker exception instead of disguising it as a latch timeout.
+            worker.get(1, TimeUnit.SECONDS);
+            fail("outbox worker completed without entering delivery");
+        }
+    }
+
+    private Order successfulOrderWithOutbox() throws Exception {
+        var order = order(true);
+        respond(order, "PAID", 3000, order.reference(), 0);
+        db.update("INSERT INTO payment_inquiry_jobs (id) VALUES (?)", order.id().toString());
+        service.process(provider, INQUIRY, 1);
+        assertEquals("SUCCESS", paymentStatus(order));
+        assertEquals(1, count("payment_verification_outbox"));
+        due("payment_verification_outbox");
+        return order;
+    }
+
+    private java.sql.Timestamp billingAppliedAt(Order order) {
+        return db.queryForObject("SELECT billing_applied_at FROM payment_transactions WHERE id=?",
+                java.sql.Timestamp.class, order.id().toString());
+    }
+
+    private BillingWorkloadTransport.BillingAck validAck(UUID eventId, String payload) {
+        var event = JSON.readTree(payload);
+        return new BillingWorkloadTransport.BillingAck(eventId,
+                UUID.fromString(event.get("paymentTransactionId").stringValue()), UUID.randomUUID(),
+                UUID.fromString(event.get("invoiceId").stringValue()),
+                UUID.fromString(event.get("reservationId").stringValue()), event.get("amount").longValue(),
+                event.get("currency").stringValue(), LocalDateTime.now().withNano(0));
     }
 
     @Test
@@ -284,7 +424,11 @@ class PayOSWebhookMySqlIT {
         db.update("INSERT INTO payment_inquiry_jobs (id) VALUES (?)", expired.id().toString());
         service.process(provider, INQUIRY, 1);
         assertEquals(1, cases("VERIFIED_ZERO_FUNDS_EXPIRED"));
-        assertEquals("PENDING", paymentStatus(expired));
+        assertEquals("CANCELLED", paymentStatus(expired));
+        assertEquals(1, releaseCalls.get());
+        assertEquals(BillingReservationClient.TerminalStatus.EXPIRED, releasedEvidence.status());
+        assertEquals(0, releasedEvidence.amountReceived());
+        assertTrue(releasedEvidence.evidenceReference().startsWith("PAYOS:"));
         assertEquals(0, count("payment_verification_outbox"));
     }
 
@@ -297,6 +441,7 @@ class PayOSWebhookMySqlIT {
         service.process(provider, INQUIRY, 1);
         assertEquals("GET /v2/payment-requests/" + order.code(), paths.poll());
         assertEquals("PENDING", paymentStatus(order));
+        assertEquals(0, releaseCalls.get(), "Timeout must never be treated as verified zero-funds release evidence");
         assertEquals("READY", state("payment_inquiry_jobs"));
         assertEquals("TIMEOUT", db.queryForObject("SELECT last_error FROM payment_inquiry_jobs", String.class));
         assertTrue(db.queryForObject("SELECT next_retry_at > CURRENT_TIMESTAMP(6) FROM payment_inquiry_jobs", Boolean.class));

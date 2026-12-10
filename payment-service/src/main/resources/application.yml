@@ -45,3 +45,6 @@ property:
 
 billing:
   base-url: ${BILLING_BASE_URL:http://localhost:8084}
+
+payment:
+  billing-outbox-enabled: ${PAYMENT_BILLING_OUTBOX_ENABLED:false}
