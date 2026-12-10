@@ -40,7 +40,8 @@ app:
   google:
     client-id: ${GOOGLE_CLIENT_ID:}
   internal:
-    service-key: ${AUTH_INTERNAL_SERVICE_KEY}
+    service-key: ${AUTH_INTERNAL_SERVICE_KEY:}
+    introspection-mode: ${WORKLOAD_AUTH_INTROSPECTION_MODE:LEGACY}
   workload:
     enabled: ${WORKLOAD_AUTH_ENABLED:false}
     issuer: ${WORKLOAD_AUTH_ISSUER:}
@@ -66,6 +67,56 @@ app:
         secret-hash: ${WORKLOAD_AUTH_PAYMENT_OUTBOX_SECRET_HASH:}
         audience: billing-service
         scopes: [billing.ledger.apply, billing.ledger.ack.read]
+      property-rental-lookup:
+        enabled: ${WORKLOAD_AUTH_PROPERTY_RENTAL_LOOKUP_ENABLED:false}
+        secret-hash: ${WORKLOAD_AUTH_PROPERTY_RENTAL_LOOKUP_SECRET_HASH:}
+        audience: rental-service
+        scopes: [rental.tenants.read]
+      rental-property-lookup:
+        enabled: ${WORKLOAD_AUTH_RENTAL_PROPERTY_LOOKUP_ENABLED:false}
+        secret-hash: ${WORKLOAD_AUTH_RENTAL_PROPERTY_LOOKUP_SECRET_HASH:}
+        audience: property-service
+        scopes: [property.rooms.read]
+      property-owner-lookup:
+        enabled: ${WORKLOAD_AUTH_PROPERTY_OWNER_LOOKUP_ENABLED:false}
+        secret-hash: ${WORKLOAD_AUTH_PROPERTY_OWNER_LOOKUP_SECRET_HASH:}
+        audience: auth-service
+        scopes: [auth.owner.read]
+      billing-owner-lookup:
+        enabled: ${WORKLOAD_AUTH_BILLING_OWNER_LOOKUP_ENABLED:false}
+        secret-hash: ${WORKLOAD_AUTH_BILLING_OWNER_LOOKUP_SECRET_HASH:}
+        audience: auth-service
+        scopes: [auth.owner.read]
+      gateway-introspection:
+        enabled: ${WORKLOAD_AUTH_GATEWAY_INTROSPECTION_ENABLED:false}
+        secret-hash: ${WORKLOAD_AUTH_GATEWAY_INTROSPECTION_SECRET_HASH:}
+        audience: auth-service
+        scopes: [auth.tokens.introspect]
+      billing-introspection:
+        enabled: ${WORKLOAD_AUTH_BILLING_INTROSPECTION_ENABLED:false}
+        secret-hash: ${WORKLOAD_AUTH_BILLING_INTROSPECTION_SECRET_HASH:}
+        audience: auth-service
+        scopes: [auth.tokens.introspect]
+      payment-introspection:
+        enabled: ${WORKLOAD_AUTH_PAYMENT_INTROSPECTION_ENABLED:false}
+        secret-hash: ${WORKLOAD_AUTH_PAYMENT_INTROSPECTION_SECRET_HASH:}
+        audience: auth-service
+        scopes: [auth.tokens.introspect]
+      property-introspection:
+        enabled: ${WORKLOAD_AUTH_PROPERTY_INTROSPECTION_ENABLED:false}
+        secret-hash: ${WORKLOAD_AUTH_PROPERTY_INTROSPECTION_SECRET_HASH:}
+        audience: auth-service
+        scopes: [auth.tokens.introspect]
+      rental-introspection:
+        enabled: ${WORKLOAD_AUTH_RENTAL_INTROSPECTION_ENABLED:false}
+        secret-hash: ${WORKLOAD_AUTH_RENTAL_INTROSPECTION_SECRET_HASH:}
+        audience: auth-service
+        scopes: [auth.tokens.introspect]
+      notification-introspection:
+        enabled: ${WORKLOAD_AUTH_NOTIFICATION_INTROSPECTION_ENABLED:false}
+        secret-hash: ${WORKLOAD_AUTH_NOTIFICATION_INTROSPECTION_SECRET_HASH:}
+        audience: auth-service
+        scopes: [auth.tokens.introspect]
   bootstrap:
     owner:
       username: ${OWNER_BOOTSTRAP_USERNAME:owner}

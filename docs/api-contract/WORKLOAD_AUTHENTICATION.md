@@ -1,11 +1,12 @@
-# Workload Authentication — Payment → Auth → Billing
+# Workload Authentication nội bộ
 
 | Luồng | Hợp đồng xác thực |
 | --- | --- |
-| Payment → Auth | `client_secret_basic` và grant `client_credentials` tại `POST /oauth2/token` |
+| Workload → Auth | `client_secret_basic` và grant `client_credentials` tại `POST /oauth2/token` |
 | Payment → Billing | `Authorization: Bearer <workload-access-token>` trên mạng nội bộ |
 | Billing → Auth | Tải public signing keys từ `GET /oauth2/jwks` |
-| Frontend → Gateway và các User API | User JWT HS256, quyền người dùng và `tokenVersion`. Gateway và Billing xác thực qua `POST /internal/auth/introspect` với `X-Service-Key`. |
+| Property và Billing → Auth | OWNER Lookup qua `GET /internal/auth/owner` với Workload JWT |
+| Service nghiệp vụ và Gateway → Auth | Introspection User JWT HS256 qua `POST /internal/auth/introspect`. Caller dùng `X-Service-Key` theo mặc định và chuyển dần sang Workload JWT. |
 
 Billing có chain riêng cho `/internal` và `/internal/**`. Cờ `WORKLOAD_BILLING_INTERNAL_ENABLED` mặc định `false`. Cả sáu thao tác trong bảng scope cần controller và transport của Finance trước khi triển khai. Fixture HTTP trong test chỉ dùng để xác minh chính sách bảo mật.
 
@@ -18,6 +19,18 @@ Auth đọc registry từ `app.workload.clients`. Mỗi mục có `enabled`, `se
 | `payment-checkout` | `billing-service` | `billing.reservations.reserve`, `billing.reservations.read`, `billing.reservations.prepare` |
 | `payment-reconciliation` | `billing-service` | `billing.reservations.read`, `billing.reservations.release` |
 | `payment-outbox` | `billing-service` | `billing.ledger.apply`, `billing.ledger.ack.read` |
+| `property-rental-lookup` | `rental-service` | `rental.tenants.read` |
+| `rental-property-lookup` | `property-service` | `property.rooms.read` |
+| `property-owner-lookup` | `auth-service` | `auth.owner.read` |
+| `billing-owner-lookup` | `auth-service` | `auth.owner.read` |
+| `gateway-introspection` | `auth-service` | `auth.tokens.introspect` |
+| `billing-introspection` | `auth-service` | `auth.tokens.introspect` |
+| `payment-introspection` | `auth-service` | `auth.tokens.introspect` |
+| `property-introspection` | `auth-service` | `auth.tokens.introspect` |
+| `rental-introspection` | `auth-service` | `auth.tokens.introspect` |
+| `notification-introspection` | `auth-service` | `auth.tokens.introspect` |
+
+Mỗi client dùng credential độc lập và mặc định tắt. Auth lưu BCrypt hash qua biến môi trường. Service gọi giữ secret gốc trong cấu hình riêng. [Biến môi trường STS](../setup/WORKLOAD_AUTHENTICATION_TESTING.md)
 
 Registry được nạp khi Auth khởi động. Thêm client bằng cấu hình nội bộ, chẳng hạn qua `SPRING_APPLICATION_JSON` với một mục `app.workload.clients.<client-id>` có đủ bốn trường. Việc tắt client chặn cấp token mới sau khi triển khai cấu hình. Token đã phát hành được xác minh đến `exp` cộng clock skew khi khóa công khai còn hiệu lực.
 
@@ -65,6 +78,8 @@ Tất cả response từ `POST /oauth2/token` có `Cache-Control: no-store` và 
 
 OAuth lỗi có dạng `{"error":"invalid_client"}`.
 
+Cache access token trong bộ nhớ theo `(client ID, audience, scope)`. Xin token mới khoảng 30 giây trước khi hết hạn dựa trên `expires_in`. Với TTL dev ≤ 30 giây, xin token cho từng lần gọi. Lưu thông tin xác thực ngoài log, payload nghiệp vụ và dữ liệu gửi cho Frontend.
+
 ## 3. JWT và JWKS
 
 | JWT header | Giá trị |
@@ -75,8 +90,8 @@ OAuth lỗi có dạng `{"error":"invalid_client"}`.
 
 | JWT claim | Giá trị |
 | --- | --- |
-| `iss` | Issuer workload cấu hình đồng nhất tại Auth và Billing |
-| `aud` | Mảng chứa đúng audience đã đăng ký, mặc định `billing-service` |
+| `iss` | Issuer workload cấu hình đồng nhất tại Auth và resource service |
+| `aud` | Đúng một audience đã đăng ký cho client |
 | `sub`, `client_id` | Cùng là ID của workload client |
 | `iat`, `exp` | NumericDate UTC. TTL mặc định 300 giây, cấu hình từ 1 đến 3600 giây. |
 | `jti` | UUID riêng cho mỗi token |
@@ -143,9 +158,54 @@ Khi bật chain trong môi trường thử nghiệm, request được authorizat
 - Xác minh rate limits của hai endpoint OAuth2 ở private ingress và loại `Authorization`, form token, query string nhạy cảm khỏi access log/APM. Khi kiểm tra rollout, xác minh cả truy cập từ public ingress lẫn truy cập trực tiếp đến service port.
 - Chỉ bật `WORKLOAD_BILLING_INTERNAL_ENABLED` trên môi trường triển khai sau khi review controller Finance, transport, kiểm tra reservation/evidence/ACK, test E2E cô lập, TLS/network policy và diễn tập rotation. Cổng checkout payOS thuộc quy trình phát hành Finance.
 
-## 6. Handover cho Quốc
+## 6. API nội bộ Auth
+
+Auth yêu cầu `RS256`, `typ=at+jwt`, `kid` đã đăng ký, `iss` khớp `WORKLOAD_AUTH_ISSUER` và audience duy nhất `auth-service`. Chain kiểm tra `iat`, `exp`, `nbf` nếu có, skew tối đa 30 giây, TTL tối đa 3600 giây, `sub == client_id`, `jti` và `scope`. Claim `role` hoặc `roles` bị từ chối. Bộ public key gồm khóa đang ký và các khóa rotation đã nạp khi Auth khởi động. Auth xác minh trong process. Các resource service khác đọc `GET /oauth2/jwks` nội bộ và kiểm tra audience của chính service đó.
+
+### OWNER Lookup
+
+| Thuộc tính | Contract |
+| --- | --- |
+| Request | `GET /internal/auth/owner` trực tiếp đến Auth, `Authorization: Bearer <workload-jwt>` |
+| Client và scope | `property-owner-lookup` hoặc `billing-owner-lookup` với `auth.owner.read` |
+| Thành công | `200` và `{"ownerUserId":"<uuid>"}`. UUID lấy từ Auth database. |
+| `401 UNAUTHORIZED` | Thiếu JWT, JWT không hợp lệ, User JWT hoặc gửi `X-Service-Key`. |
+| `403 ACCESS_DENIED` | Workload JWT hợp lệ và caller hoặc scope ngoài quyền. |
+| `404 OWNER_NOT_FOUND` | Không có tài khoản `OWNER` ở trạng thái `ACTIVE`. |
+| `409 OWNER_DATA_CONFLICT` | Có nhiều hơn một tài khoản `OWNER` đang hoạt động. |
+
+Lookup chỉ đọc dữ liệu. Mỗi lỗi dùng envelope Auth gồm `code`, `message` và `timestamp`. Body thành công chỉ có `ownerUserId`.
+
+### Introspection và migration
+
+`POST /internal/auth/introspect` giữ `Content-Type: application/json` và body `{"token":"<raw-user-jwt>"}`. Với `Authorization: Bearer <workload-jwt>`, JWT ngoài header xác thực service gọi. Auth vẫn dùng bộ xác minh User JWT HS256 hiện có để xử lý token trong body. JWT hợp lệ trả `200` với `active: true` cùng `userId`, `username`, `role` và `expiresAt`. JWT hết hạn, bị thu hồi hoặc tài khoản/role/tokenVersion không còn hợp lệ trả `200` với `active: false` và bốn trường còn lại là `null`.
+
+| `WORKLOAD_AUTH_INTROSPECTION_MODE` | Credential được chấp nhận |
+| --- | --- |
+| `LEGACY` mặc định | Một `X-Service-Key` hợp lệ. Caller gửi JWT trong body theo contract cũ. |
+| `TRANSITION` | Một `X-Service-Key` hợp lệ hoặc một `Authorization: Bearer <workload-jwt>` hợp lệ. |
+| `WORKLOAD_ONLY` | Một `Authorization: Bearer <workload-jwt>` hợp lệ. Auth có thể chạy với `AUTH_INTERNAL_SERVICE_KEY` rỗng ở chế độ này. |
+
+Workload JWT dùng `auth.tokens.introspect` và client từ nhóm `*-introspection` trong registry mặc định. Auth từ chối credential trùng hoặc gửi cả hai loại header với `401 UNAUTHORIZED`. Trong `TRANSITION`, khi có `Authorization`, Auth xác minh bearer và từ chối nếu không hợp lệ. Nhánh xác thực bằng key chỉ áp dụng cho request thiếu header `Authorization`. Request thiếu hoặc sai key ở nhánh legacy giữ `401 INVALID_SERVICE_KEY`, kể cả bearer-only ở `LEGACY`. Caller đã xác thực nhưng thiếu scope hoặc identity trả `403 ACCESS_DENIED`. Lỗi body giữ `400 VALIDATION_ERROR` cho token thiếu/rỗng và `400 INVALID_JSON` cho JSON sai.
+
+Gateway, Billing, Payment, Property, Rental và Notification hiện có lời gọi introspection bằng shared key. Bắt đầu ở `LEGACY`, chuẩn bị key set và credential riêng, rồi dùng `TRANSITION` để chuyển từng caller sang bearer-only. Chỉ chuyển `WORKLOAD_ONLY` sau khi kiểm chứng cả sáu adapter trong môi trường tích hợp. Phương án quay về `TRANSITION` cần shared key hợp lệ. Giữ giới hạn TLS, mạng riêng, rotation và rate limiting trước khi mở luồng mới.
+
+## 7. Handover
+
+### Quốc
 
 1. Dùng URL Auth nội bộ và secret riêng cho từng client. Áp dụng bảng scope theo thao tác. URL JWKS dùng ở Billing. Các biến và giá trị ví dụ có trong [hướng dẫn cấu hình](../setup/WORKLOAD_AUTHENTICATION_TESTING.md#1-cấu-hình-spring-tool-suite).
-2. Cache access token trong bộ nhớ theo bộ `(client ID, audience, scope)`. Xin token mới khoảng 30 giây trước khi hết hạn dựa trên `expires_in`. Với TTL dev ≤ 30 giây, xin token theo lần gọi. Lưu payload hoặc kết quả nghiệp vụ theo hợp đồng Finance và giữ thông tin xác thực ngoài các bản ghi đó.
+2. Cache và gia hạn theo mục cấp access token. Lưu payload hoặc kết quả nghiệp vụ theo hợp đồng Finance và giữ thông tin xác thực ngoài các bản ghi đó.
 3. Với `invalid_client` hoặc `invalid_scope`, kiểm tra cấu hình cấp quyền. `401` từ Billing yêu cầu xử lý xác thực và kiểm tra thời hạn. `403` báo vấn đề phân quyền. `503` là lỗi tạm thời. Xử lý retry theo idempotency của thao tác và quy trình khôi phục Finance. `409` giữ nghĩa xung đột nghiệp vụ.
 4. Các hạng mục tích hợp còn lại gồm token adapter/cache/renewal trong Payment, transport, controller Billing, vòng đời reservation, ledger/ACK, evidence khi release và test E2E. Xem [checkpoint Finance Backend #35](https://github.com/quannguyen240505-ai/Rental_Property_Management_System/pull/35).
+5. Billing dùng `billing-owner-lookup` để lấy UUID OWNER. Billing và Payment dùng lần lượt `billing-introspection` và `payment-introspection` với credential riêng khi chuyển adapter. Ba client Payment → Billing tiếp tục dùng scope ở mục 4.
+
+### Sáng
+
+- Nhánh tenant recipients có `GET /internal/properties/{propertyId}/tenant-user-ids?asOf=YYYY-MM-DD`. `propertyId` là UUID, `asOf` là ngày ISO bắt buộc. Response `200` gồm `propertyId`, `asOf` và `tenantUserIds`. Khi tích hợp workload tại Rental, giới hạn caller `property-rental-lookup`, audience `rental-service`, scope `rental.tenants.read`. [Controller trên nhánh tenant recipients](https://github.com/quannguyen240505-ai/Rental_Property_Management_System/blob/e03e6b6f5fb2b1afaea1370c3204088d563787af/rental-service/src/main/java/com/rental/rental/controller/InternalTenantRecipientController.java)
+- Rental dùng `rental-introspection` khi migrate introspection. Dùng `rental-property-lookup` cho room lookup sau khi xác nhận contract với Thiện.
+
+### Thiện
+
+- Property dùng `property-owner-lookup` cho OWNER Lookup, `property-rental-lookup` cho tenant recipients và `property-introspection` khi chuyển adapter xác thực User JWT.
+- Room lookup dự kiến `GET /internal/rooms/{roomId}` cho `rental-property-lookup`, audience `property-service`, scope `property.rooms.read`. Thiện xác nhận path, trường trả về và trạng thái lỗi với Sáng trước khi triển khai. Luồng kiểm tra điều kiện ký hợp đồng hiện có dùng `GET /api/rooms/{roomId}/contract-eligibility` theo contract User JWT.

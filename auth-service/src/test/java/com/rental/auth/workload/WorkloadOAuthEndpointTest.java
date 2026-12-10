@@ -15,10 +15,12 @@ import java.security.KeyPairGenerator;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.Base64;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import com.nimbusds.jose.JWSAlgorithm;
@@ -28,7 +30,12 @@ import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jwt.SignedJWT;
 import com.rental.auth.config.SecurityConfig;
 import com.rental.auth.controller.InternalAuthController;
+import com.rental.auth.entity.AppUser;
+import com.rental.auth.enums.Role;
+import com.rental.auth.enums.UserStatus;
+import com.rental.auth.exception.ApiExceptionHandler;
 import com.rental.auth.repository.UserRepository;
+import com.rental.auth.service.OwnerLookupService;
 import com.rental.auth.service.TokenIntrospectionService;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
@@ -59,6 +66,7 @@ import tools.jackson.databind.json.JsonMapper;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 @SpringBootTest(classes = WorkloadOAuthEndpointTest.TestApplication.class,
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -74,10 +82,11 @@ class WorkloadOAuthEndpointTest {
     private static final String NEXT = "next-test-key";
     private static final String READ = "billing.reservations.read";
     private static final String GRANT = "grant_type=client_credentials";
-    private static final Map<String, String> SECRETS = Map.of(
-            "payment-checkout", "test:checkout+" + UUID.randomUUID(),
-            "payment-reconciliation", "test-reconciliation-" + UUID.randomUUID(),
-            "payment-outbox", "test-outbox-" + UUID.randomUUID());
+    private static final Map<String, String> SECRETS = Stream.of("payment-checkout", "payment-reconciliation", "payment-outbox",
+            "property-rental-lookup", "rental-property-lookup", "property-owner-lookup", "billing-owner-lookup",
+            "gateway-introspection", "billing-introspection", "payment-introspection", "property-introspection",
+            "rental-introspection", "notification-introspection")
+            .collect(Collectors.toUnmodifiableMap(id -> id, id -> "test:credential+" + UUID.randomUUID()));
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final HttpClient HTTP = HttpClient.newHttpClient();
 
@@ -89,6 +98,9 @@ class WorkloadOAuthEndpointTest {
 
     @Autowired
     WorkloadOAuthController controller;
+
+    @Autowired
+    UserRepository users;
 
     @DynamicPropertySource
     static void workloadConfiguration(DynamicPropertyRegistry props) throws Exception {
@@ -115,12 +127,22 @@ class WorkloadOAuthEndpointTest {
 
     @ParameterizedTest
     @CsvSource({
-            "payment-checkout, billing.reservations.reserve billing.reservations.read billing.reservations.prepare",
-            "payment-reconciliation, billing.reservations.read billing.reservations.release",
-            "payment-outbox, billing.ledger.apply billing.ledger.ack.read"})
-    void issuesSignedClientCredentialsToken(String client, String scope) throws Exception {
+            "payment-checkout, billing-service, billing.reservations.reserve billing.reservations.read billing.reservations.prepare",
+            "payment-reconciliation, billing-service, billing.reservations.read billing.reservations.release",
+            "payment-outbox, billing-service, billing.ledger.apply billing.ledger.ack.read",
+            "property-rental-lookup, rental-service, rental.tenants.read",
+            "rental-property-lookup, property-service, property.rooms.read",
+            "property-owner-lookup, auth-service, auth.owner.read",
+            "billing-owner-lookup, auth-service, auth.owner.read",
+            "gateway-introspection, auth-service, auth.tokens.introspect",
+            "billing-introspection, auth-service, auth.tokens.introspect",
+            "payment-introspection, auth-service, auth.tokens.introspect",
+            "property-introspection, auth-service, auth.tokens.introspect",
+            "rental-introspection, auth-service, auth.tokens.introspect",
+            "notification-introspection, auth-service, auth.tokens.introspect"})
+    void issuesSignedClientCredentialsToken(String client, String audience, String scope) throws Exception {
         var response = token("/oauth2/token", basic(client, SECRETS.get(client)), "application/x-www-form-urlencoded",
-                GRANT + "&audience=billing-service&scope=" + encode(scope));
+                GRANT + "&audience=" + audience + "&scope=" + encode(scope));
         assertThat(response.statusCode()).isEqualTo(200);
         assertNoStore(response);
         var result = JSON.readTree(response.body());
@@ -136,7 +158,7 @@ class WorkloadOAuthEndpointTest {
         assertThat(jwt.verify(new RSASSAVerifier(publicKey(jwks(), CURRENT)))).isTrue();
         var claims = jwt.getJWTClaimsSet();
         assertThat(claims.getIssuer()).isEqualTo(ISSUER);
-        assertThat(claims.getAudience()).containsExactly(AUDIENCE);
+        assertThat(claims.getAudience()).containsExactly(audience);
         assertThat(claims.getSubject()).isEqualTo(client);
         assertThat(claims.getStringClaim("client_id")).isEqualTo(client);
         assertThat(claims.getStringClaim("scope")).isEqualTo(scope);
@@ -166,6 +188,9 @@ class WorkloadOAuthEndpointTest {
         String good = basic("payment-checkout", SECRETS.get("payment-checkout"));
         String body = GRANT + "&scope=" + READ;
         String withoutSeparator = Base64.getEncoder().encodeToString("test-credential".getBytes(StandardCharsets.UTF_8));
+        String ownerClient = "property-owner-lookup";
+        String owner = basic(ownerClient, SECRETS.get(ownerClient));
+        String ownerBody = GRANT + "&scope=auth.owner.read";
         return Stream.of(
                 Arguments.of(url, null, form, body, 401, "invalid_client"),
                 Arguments.of(url, "Basic", form, body, 401, "invalid_client"),
@@ -187,7 +212,31 @@ class WorkloadOAuthEndpointTest {
                 Arguments.of(url, good, null, body, 400, "invalid_request"),
                 Arguments.of(url + "?client_secret=placeholder", good, form, body, 400, "invalid_request"),
                 Arguments.of(url, good, form, body + "&client_secret=placeholder", 400, "invalid_request"),
-                Arguments.of(url, good, form, body + "&audience=another-service", 400, "invalid_request"));
+                Arguments.of(url, good, form, body + "&audience=another-service", 400, "invalid_request"),
+                Arguments.of(url, basic(ownerClient, "incorrect-test-secret"), form, ownerBody, 401, "invalid_client"),
+                Arguments.of(url, basic(ownerClient, SECRETS.get("billing-owner-lookup")), form, ownerBody, 401, "invalid_client"),
+                Arguments.of(url, owner, form, GRANT + "&scope=auth.tokens.introspect", 400, "invalid_scope"),
+                Arguments.of(url, owner, form, ownerBody + "&audience=billing-service", 400, "invalid_request"),
+                Arguments.of(url, owner, form, ownerBody + "&audience=auth-service+billing-service", 400, "invalid_request"));
+    }
+
+    @Test
+    void acceptsAnIssuedOwnerLookupTokenWithTheLocalKeySet() throws Exception {
+        UUID ownerId = UUID.randomUUID();
+        var owner = mock(AppUser.class);
+        when(owner.getId()).thenReturn(ownerId);
+        when(owner.getStatus()).thenReturn(UserStatus.ACTIVE);
+        when(users.findAllByRole(Role.OWNER)).thenReturn(List.of(owner));
+
+        String client = "billing-owner-lookup";
+        var issued = token("/oauth2/token", basic(client, SECRETS.get(client)), "application/x-www-form-urlencoded",
+                GRANT + "&scope=auth.owner.read");
+        assertThat(issued.statusCode()).isEqualTo(200);
+        String accessToken = JSON.readTree(issued.body()).get("access_token").asString();
+        var lookup = send(request("/internal/auth/owner").header("Authorization", "Bearer " + accessToken).GET());
+        assertThat(lookup.statusCode()).isEqualTo(200);
+        assertThat(JSON.readTree(lookup.body()).propertyNames()).containsExactly("ownerUserId");
+        assertThat(JSON.readTree(lookup.body()).get("ownerUserId").asString()).isEqualTo(ownerId.toString());
     }
 
     @Test
@@ -327,8 +376,9 @@ class WorkloadOAuthEndpointTest {
 
     @Configuration(proxyBeanMethods = false)
     @EnableAutoConfiguration(exclude = DataSourceAutoConfiguration.class)
-    @Import({WorkloadAuthConfig.class, WorkloadOAuthController.class, SecurityConfig.class,
-            InternalAuthController.class, TokenIntrospectionService.class, UserApiFixture.class})
+    @Import({WorkloadAuthConfig.class, WorkloadOAuthController.class, InternalWorkloadSecurityConfig.class,
+            SecurityConfig.class, InternalAuthController.class, TokenIntrospectionService.class,
+            OwnerLookupService.class, ApiExceptionHandler.class, UserApiFixture.class})
     static class TestApplication {
         @Bean
         UserRepository userRepository() {
