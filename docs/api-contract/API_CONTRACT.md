@@ -307,7 +307,7 @@ Không có endpoint `POST /api/public/viewing-appointments` hoặc endpoint `res
 | `POST` | `/api/invoices/{id}/issue` | OWNER | Phát hành hóa đơn `ISSUED` | IMPLEMENTED |
 | `POST` | `/api/invoices/{id}/manual-payments` | OWNER nghiệp vụ toàn cục | Ghi nhận tiền mặt/chuyển khoản thực nhận | IMPLEMENTED |
 | `POST` | `/api/invoices/{id}/payment-collections` | STAFF được Property phân công khu của hóa đơn | Lưu khoản đã thực nhận chờ OWNER xác minh | IMPLEMENTED SOA-10D.1 |
-| `GET` | `/api/invoices/{id}/payment-collections` | OWNER nghiệp vụ toàn cục | Tra cứu bằng chứng collection và trạng thái đối soát | SOA-10D.2 |
+| `GET` | `/api/invoices/{id}/payment-collections` | OWNER nghiệp vụ toàn cục; STAFF đang được phân công property của invoice chỉ xem collection do chính principal UUID đó ghi nhận | Tra cứu bằng chứng collection và trạng thái đối soát. STAFF được lọc tại truy vấn theo `invoiceId` + `staffUserId`; không trả tổng hoặc metadata của collection người khác. Auth/Property không khả dụng hoặc assignment bị thu hồi thì fail-closed. | SOA-10D.2 / SOA-10D.4.1 |
 | `POST` | `/api/invoices/{id}/payment-collections/{collectionId}/verify` | OWNER nghiệp vụ toàn cục; khác STAFF đã ghi nhận | Xác minh và apply ledger nếu đủ điều kiện; body `{ "idempotencyKey": "<UUID>" }` | SOA-10D.2 |
 | `POST` | `/api/invoices/{id}/payment-collections/{collectionId}/cash-handover` | STAFF được giao property, chủ sở hữu collection | Ghi nhận đã bàn giao toàn bộ khoản tiền mặt; body `{ "reference": "...", "idempotencyKey": "<UUID>" }` | SOA-10D.3 |
 | `GET` | `/api/invoices/{id}/payment-collections/{collectionId}/cash-handover` | OWNER nghiệp vụ toàn cục hoặc STAFF tạo collection được giao property | Tra cứu chứng từ bàn giao và xác nhận | SOA-10D.3 |

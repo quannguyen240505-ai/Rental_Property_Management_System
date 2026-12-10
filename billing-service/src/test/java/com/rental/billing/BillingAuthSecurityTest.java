@@ -434,13 +434,14 @@ class BillingAuthSecurityTest {
     }
 
     @Test
-    void collectionVerificationRoutesRejectNonOwners() throws Exception {
+    void collectionHistoryAllowsStaffButVerificationRemainsOwnerOnly() throws Exception {
         String base = "/api/invoices/" + ROOM_ID + "/payment-collections";
         String verify = base + "/" + USER_ID + "/verify";
         for (String role : List.of("STAFF", "TENANT", "CUSTOMER")) {
             activeUser(role);
-            mvc.perform(get(base).header("Authorization", "Bearer verify-test"))
-                    .andExpect(status().isForbidden());
+            var history = mvc.perform(get(base).header("Authorization", "Bearer verify-test"));
+            if ("STAFF".equals(role)) history.andExpect(status().isOk());
+            else history.andExpect(status().isForbidden());
             mvc.perform(post(verify).header("Authorization", "Bearer verify-test")
                             .contentType("application/json")
                             .content("{\"idempotencyKey\":\"" + java.util.UUID.randomUUID() + "\"}"))
@@ -463,6 +464,9 @@ class BillingAuthSecurityTest {
 
         activeUser("STAFF"); // Auth's current role has changed or OWNER was revoked.
         mvc.perform(get(base).header("Authorization", "Bearer owner-token"))
+                .andExpect(status().isOk());
+        mvc.perform(post(verify).header("Authorization", "Bearer owner-token")
+                        .contentType("application/json").content("{\"idempotencyKey\":\"" + java.util.UUID.randomUUID() + "\"}"))
                 .andExpect(status().isForbidden());
         activeUser("OWNER");
         authBody = "{\"active\":false}"; // inactive account or revoked token.
@@ -473,6 +477,22 @@ class BillingAuthSecurityTest {
         mvc.perform(get(base).header("Authorization", "Bearer owner-token"))
                 .andExpect(status().isServiceUnavailable());
 
+        int beforeSpoof = authCalls;
+        mvc.perform(get(base).header("X-User-Id", USER_ID).header("X-Role", "OWNER")
+                        .header("X-Service-Key", KEY))
+                .andExpect(status().isUnauthorized());
+        assertEquals(beforeSpoof, authCalls);
+    }
+
+    @Test
+    void staffCollectionHistoryRequiresCurrentAuthAndIgnoresIdentityHeaders() throws Exception {
+        String base = "/api/invoices/" + ROOM_ID + "/payment-collections";
+        mvc.perform(get(base).header("X-User-Id", USER_ID).header("X-Role", "STAFF"))
+                .andExpect(status().isUnauthorized());
+        activeUser("STAFF");
+        authStatus = 503;
+        mvc.perform(get(base).header("Authorization", "Bearer staff-history-token"))
+                .andExpect(status().isServiceUnavailable());
         int beforeSpoof = authCalls;
         mvc.perform(get(base).header("X-User-Id", USER_ID).header("X-Role", "OWNER")
                         .header("X-Service-Key", KEY))

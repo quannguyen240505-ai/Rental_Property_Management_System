@@ -135,13 +135,46 @@ class InvoicePaymentCollectionVerificationMySqlIT extends MySqlIntegrationTestSu
     @Test
     void staffTenantAndCustomerCannotListOrVerify() {
         var receipt = record(100, null, staffId, "role-receipt");
-        for (String role : List.of("STAFF", "TENANT", "CUSTOMER")) {
+        assertTrue(verification.list(invoiceId, actor(UUID.randomUUID(), "STAFF")).isEmpty());
+        for (String role : List.of("TENANT", "CUSTOMER")) {
             var actor = actor(UUID.randomUUID(), role);
             assertStatus(HttpStatus.FORBIDDEN.value(), () -> verification.list(invoiceId, actor));
             assertStatus(HttpStatus.FORBIDDEN.value(), () -> verification.verify(invoiceId, receipt.id(),
                     verificationRequest(), actor));
         }
         assertEquals("PENDING_OWNER_VERIFICATION", collectionStatus(receipt.id()));
+    }
+
+    @Test
+    void staffHistoryIsFilteredByInvoiceAndAuthenticatedStaffAfterCurrentAssignmentCheck() {
+        UUID otherStaffId = UUID.randomUUID();
+        var own = record(100, null, staffId, "staff-own-history");
+        var coworker = record(100, null, otherStaffId, "coworker-history");
+        UUID otherInvoice = createInvoice(propertyId);
+        otherPropertyInvoiceIds.add(otherInvoice);
+        var anotherInvoiceReceipt = record(otherInvoice, 100, null, staffId, "other-invoice-history");
+        String outsideProperty = UUID.randomUUID().toString();
+        UUID outsideInvoice = createInvoice(outsideProperty);
+        otherPropertyInvoiceIds.add(outsideInvoice);
+        fixturePropertyIds.add(outsideProperty);
+        when(meterPropertyVerifier.assignedProperties()).thenReturn(List.of(outsideProperty));
+        record(outsideInvoice, 100, null, staffId, "outside-property-history");
+        when(meterPropertyVerifier.assignedProperties()).thenReturn(List.of(propertyId));
+
+        var staffRows = verification.list(invoiceId, actor(staffId, "STAFF"));
+        assertEquals(List.of(own.id()), staffRows.stream().map(InvoicePaymentCollectionVerificationService.CollectionView::id).toList());
+        assertFalse(staffRows.stream().anyMatch(row -> row.id().equals(coworker.id())));
+        assertEquals(List.of(anotherInvoiceReceipt.id()), verification.list(otherInvoice, actor(staffId, "STAFF"))
+                .stream().map(InvoicePaymentCollectionVerificationService.CollectionView::id).toList());
+        assertStatus(HttpStatus.FORBIDDEN.value(), () -> verification.list(outsideInvoice, actor(staffId, "STAFF")));
+        assertEquals(2, verification.list(invoiceId, owner).size());
+
+        // Revoked assignment and unavailable Property context fail closed, even for old records.
+        when(meterPropertyVerifier.assignedProperties()).thenReturn(List.of());
+        assertStatus(HttpStatus.FORBIDDEN.value(), () -> verification.list(invoiceId, actor(staffId, "STAFF")));
+        when(meterPropertyVerifier.assignedProperties()).thenThrow(
+                new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "PROPERTY_CONTEXT_UNAVAILABLE"));
+        assertStatus(HttpStatus.SERVICE_UNAVAILABLE.value(), () -> verification.list(invoiceId, actor(staffId, "STAFF")));
     }
 
     @Test

@@ -38,21 +38,45 @@ public class InvoicePaymentCollectionVerificationService {
     private final InvoiceRepository invoices;
     private final JdbcTemplate jdbc;
     private final ManualPaymentOwnerScope ownerScope;
+    private final MeterPropertyVerifier staffPropertyScope;
     private final TransactionTemplate transaction;
 
     public InvoicePaymentCollectionVerificationService(InvoiceRepository invoices, JdbcTemplate jdbc,
-            ManualPaymentOwnerScope ownerScope, PlatformTransactionManager transactionManager) {
+            ManualPaymentOwnerScope ownerScope, MeterPropertyVerifier staffPropertyScope,
+            PlatformTransactionManager transactionManager) {
         this.invoices = invoices;
         this.jdbc = jdbc;
         this.ownerScope = ownerScope;
+        this.staffPropertyScope = staffPropertyScope;
         this.transaction = new TransactionTemplate(transactionManager);
         this.transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
 
     public List<CollectionView> list(UUID invoiceId, Authentication auth) {
-        authorizeInvoice(invoiceId, auth);
-        return jdbc.query("SELECT * FROM invoice_payment_collections WHERE invoice_id = ? ORDER BY recorded_at, id",
-                InvoicePaymentCollectionVerificationService::map, invoiceId.toString());
+        String user = BillingAccess.user(auth);
+        if (BillingAccess.role(auth, "OWNER")) {
+            String property = invoiceProperty(invoiceId);
+            ownerScope.require(user, property);
+            return jdbc.query("SELECT * FROM invoice_payment_collections WHERE invoice_id = ? ORDER BY recorded_at, id",
+                    InvoicePaymentCollectionVerificationService::map, invoiceId.toString());
+        }
+        if (!BillingAccess.role(auth, "STAFF")) throw error(HttpStatus.FORBIDDEN, "FORBIDDEN");
+        String property = invoiceProperty(invoiceId);
+        // Property assignment is resolved remotely before querying collections; fail closed on
+        // missing bearer, Auth/Property outage, or a revoked assignment.
+        if (!staffPropertyScope.assignedProperties().contains(property)) {
+            throw error(HttpStatus.FORBIDDEN, "STAFF_PROPERTY_FORBIDDEN");
+        }
+        return jdbc.query("""
+                SELECT * FROM invoice_payment_collections
+                WHERE invoice_id = ? AND staff_user_id = ? ORDER BY recorded_at, id
+                """, InvoicePaymentCollectionVerificationService::map, invoiceId.toString(), user);
+    }
+
+    private String invoiceProperty(UUID invoiceId) {
+        return jdbc.query("SELECT property_id FROM invoices WHERE id = ?", (row, index) -> row.getString(1),
+                invoiceId.toString()).stream().findFirst()
+                .orElseThrow(InvoicePaymentCollectionVerificationService::missingInvoice);
     }
 
     public VerificationResult verify(UUID invoiceId, UUID collectionId, VerificationRequest request,
