@@ -14,16 +14,18 @@ Release records resolution time and reason. For provider closure, a trusted reco
 
 ## Internal API contract
 
-These routes describe the Payment-to-Billing contract. SOA-13A exposes no controller for them, and Billing SecurityConfig explicitly denies their path. User bearer tokens, role headers and caller-supplied service headers cannot authorize any operation. The shared Auth introspection key authorizes access to introspection. It does not give Billing a Payment workload principal or operation-specific grants.
+These routes describe the Payment-to-Billing contract. SOA-13C.2-B.2 implements the Billing controllers. `WORKLOAD_BILLING_INTERNAL_ENABLED` remains `false` by default; while disabled, the workload chain denies every `/internal/**` request and the user API chain also denies these routes. When enabled, only the configured workload JWT, client identity and operation scope authorize each method. User bearer tokens, role headers and `X-Service-Key` cannot authorize these operations. The shared Auth introspection key authorizes access to introspection only.
 
-| Method and route | Future authenticated operation |
+| Method and route | Authenticated operation |
 | --- | --- |
-| PUT /internal/payment-reservations/{paymentTransactionId} | Reserve idempotently using invoiceId, tenantUserId, amount and currency. Return the immutable request and decision. |
+| PUT /internal/payment-reservations/{paymentTransactionId} | Body: `invoiceId`, `tenantUserId`, positive integer `amount`, `currency=VND`. Transaction UUID comes from the path. Reserve idempotently and return the immutable request and decision. |
 | GET /internal/payment-reservations/{paymentTransactionId} | Retrieve the reservation/decision by Payment transaction UUID. |
-| POST /internal/payment-reservations/{paymentTransactionId}/prepare | Check reservationId and authorize the provider create attempt idempotently. |
-| POST /internal/payment-reservations/{paymentTransactionId}/release | Check reservationId. Before prepare, release under the invoice lock. After prepare, resolve only against a trusted verified terminal zero-funds evidence record. |
+| POST /internal/payment-reservations/{paymentTransactionId}/prepare | Body: `reservationId`. Authorize the provider create attempt idempotently under the invoice lock. |
+| POST /internal/payment-reservations/{paymentTransactionId}/release | Body: `reservationId`, matching `paymentTransactionId`, terminal `status` (`CANCELLED`, `EXPIRED`, `FAILED`), `amountReceived=0`, and nonblank `evidenceReference` up to 120 characters. Resolve only a started checkout against the trusted reconciliation workload's verified terminal zero-funds evidence. `TIMEOUT` and missing-order statuses are invalid and never release a reservation. |
 
-The response includes reservationId, invoiceId, paymentTransactionId, tenantUserId, requested amount, reserved amount, currency, status, createdAt, resolvedAt and resolutionReason. Initial business rejection is a durable REJECTED decision. Payload reuse for an existing transaction conflicts. Tenant mismatch is forbidden. A missing invoice/transaction is 404. A transport failure leaves the outcome unknown. Before exposure, authorize a cryptographically authenticated Payment service identity for reserve, lookup and prepare, and restrict release to the trusted reconciliation workflow. Service credentials and evidence retrieval are a rollout dependency.
+`POST /internal/online-payment-applications` accepts the `PaymentSucceeded` v1 evidence object. A semantically rejected event is durably recorded for reconciliation and returns `409`; it never returns an ACK. A successful response contains the `Ack` only after the existing `OnlineInvoicePaymentService` transaction commits. `GET /internal/online-payment-applications/{eventId}` reads that persisted ACK and returns `404` when no applied ACK exists; it never applies ledger entries.
+
+Reservation responses include reservationId, invoiceId, paymentTransactionId, tenantUserId, requested amount, reserved amount, currency, status, createdAt, resolvedAt and resolutionReason. Initial business rejection is a durable REJECTED decision. Payload reuse for an existing transaction conflicts. Tenant mismatch is forbidden. A missing invoice/transaction is 404. A transport failure leaves the outcome unknown. Release evidence remains an attestation from the authenticated reconciliation workload; Billing checks the path/body transaction identity, reservation identity, terminal state and zero amount. No route interprets timeout or a missing provider order as zero-funds evidence.
 
 ## Recovery and manual collection
 
