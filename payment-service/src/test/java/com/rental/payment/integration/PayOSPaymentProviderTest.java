@@ -27,6 +27,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.mock.env.MockEnvironment;
 import tools.jackson.databind.json.JsonMapper;
 
 class PayOSPaymentProviderTest {
@@ -205,6 +206,36 @@ class PayOSPaymentProviderTest {
         assertFalse(configured(env));
         env.put("PAYOS_API_KEY", "stub-api");
         assertTrue(configured(env));
+    }
+
+    @Test
+    void configuredTestAdapterUsesLocalHttpMock() throws Exception {
+        var env = new MockEnvironment()
+                .withProperty("PAYOS_CLIENT_ID", "stub-client")
+                .withProperty("PAYOS_API_KEY", "stub-api")
+                .withProperty("PAYOS_CHECKSUM_KEY", KEY)
+                .withProperty("PAYOS_RETURN_URL", RETURN)
+                .withProperty("PAYOS_CANCEL_URL", CANCEL)
+                .withProperty("PAYOS_TEST_BASE_URL", "http://127.0.0.1:" + server.getAddress().getPort());
+        assertEquals(URI.create("https://api-merchant.payos.vn"), PayOSConfiguration.providerBaseUri(env));
+        env.setActiveProfiles("test");
+        var configured = new PayOSConfiguration().payOSPaymentProvider(store, env);
+        useOrder(LINK);
+        reply(inquiry("PAID", 3000));
+        assertEquals(PaymentProvider.Status.SUCCESS, configured.query(transaction).status());
+        sent("GET", "/" + LINK);
+    }
+
+    @Test
+    void testProfileRequiresLoopbackMockOrigin() {
+        var env = new MockEnvironment();
+        env.setActiveProfiles("test");
+        assertThrows(IllegalStateException.class, () -> PayOSConfiguration.providerBaseUri(env));
+        for (String url : List.of("https://api-merchant.payos.vn", "http://example.com:8080",
+                "http://127.0.0.1:8080/path", "http://127.0.0.1:0", "http://127.0.0.1:65536")) {
+            env.setProperty("PAYOS_TEST_BASE_URL", url);
+            assertThrows(IllegalArgumentException.class, () -> PayOSConfiguration.providerBaseUri(env));
+        }
     }
 
     private boolean configured(Map<String, Object> env) {

@@ -18,10 +18,27 @@ class PayOSConfiguration {
     PayOSPaymentProvider payOSPaymentProvider(PayOSCheckoutStore store, Environment env) {
         var http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3))
                 .followRedirects(HttpClient.Redirect.NEVER).build();
-        return new PayOSPaymentProvider(store, http, URI.create("https://api-merchant.payos.vn"),
+        return new PayOSPaymentProvider(store, http, providerBaseUri(env),
                 env.getRequiredProperty("PAYOS_CLIENT_ID"), env.getRequiredProperty("PAYOS_API_KEY"),
                 env.getRequiredProperty("PAYOS_CHECKSUM_KEY"), env.getRequiredProperty("PAYOS_RETURN_URL"),
                 env.getRequiredProperty("PAYOS_CANCEL_URL"), Duration.ofSeconds(8));
+    }
+
+    static URI providerBaseUri(Environment env) {
+        if (!env.matchesProfiles("test")) {
+            return URI.create("https://api-merchant.payos.vn");
+        }
+
+        // Require a local mock in test so a missing override cannot contact PayOS.
+        String mockUrl = env.getRequiredProperty("PAYOS_TEST_BASE_URL");
+        if (!mockUrl.matches("http://(127\\.0\\.0\\.1|\\[::1\\]):[0-9]{1,5}/?")) {
+            throw new IllegalArgumentException("PAYOS_TEST_BASE_URL must be a loopback HTTP origin with a port");
+        }
+        URI mockUri = URI.create(mockUrl);
+        if (mockUri.getPort() < 1 || mockUri.getPort() > 65535) {
+            throw new IllegalArgumentException("PAYOS_TEST_BASE_URL port must be between 1 and 65535");
+        }
+        return mockUri;
     }
 
     static class Enabled implements Condition {
