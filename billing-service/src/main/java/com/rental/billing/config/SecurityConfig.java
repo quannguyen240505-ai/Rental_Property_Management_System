@@ -27,9 +27,14 @@ public class SecurityConfig {
     @Bean
     public OpaqueTokenIntrospector tokenIntrospector(
             @Value("${auth.base-url:http://localhost:8081}") String baseUrl,
-            @Value("${auth.service-key}") String serviceKey) {
-
-        return new AuthTokenIntrospector(baseUrl, serviceKey);
+            @Value("${auth.service-key:}") String serviceKey,
+            @Value("${BILLING_AUTH_INTROSPECTION_MODE:LEGACY}") String mode,
+            @Value("${WORKLOAD_BILLING_INTROSPECTION_CLIENT_SECRET:}") String secret) {
+        return switch (mode) {
+            case "LEGACY" -> new AuthTokenIntrospector(baseUrl, serviceKey);
+            case "TRANSITION" -> AuthTokenIntrospector.workload(baseUrl, secret);
+            default -> throw new IllegalArgumentException("Invalid BILLING_AUTH_INTROSPECTION_MODE");
+        };
     }
 
     @Bean

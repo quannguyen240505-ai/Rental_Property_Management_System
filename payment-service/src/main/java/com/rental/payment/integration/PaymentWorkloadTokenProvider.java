@@ -22,7 +22,7 @@ import org.springframework.stereotype.Component;
 
 import tools.jackson.databind.json.JsonMapper;
 
-/** Acquires Auth workload tokens for future Payment-to-Billing transports. */
+/** Acquires and caches Auth workload tokens per client, audience and scope. */
 @Component
 public final class PaymentWorkloadTokenProvider {
     public static final String AUDIENCE = "billing-service";
@@ -37,7 +37,9 @@ public final class PaymentWorkloadTokenProvider {
         RECONCILIATION("payment-reconciliation", "WORKLOAD_PAYMENT_RECONCILIATION_CLIENT_SECRET",
                 "billing.reservations.read billing.reservations.release"),
         OUTBOX("payment-outbox", "WORKLOAD_PAYMENT_OUTBOX_CLIENT_SECRET",
-                "billing.ledger.apply billing.ledger.ack.read");
+                "billing.ledger.apply billing.ledger.ack.read"),
+        INTROSPECTION("payment-introspection", "WORKLOAD_PAYMENT_INTROSPECTION_CLIENT_SECRET",
+                "auth.tokens.introspect");
 
         private final String clientId;
         private final String secretEnvironmentVariable;
@@ -51,6 +53,7 @@ public final class PaymentWorkloadTokenProvider {
 
         public String clientId() { return clientId; }
         public String scope() { return scope; }
+        public String audience() { return this == INTROSPECTION ? "auth-service" : AUDIENCE; }
         String secretEnvironmentVariable() { return secretEnvironmentVariable; }
     }
 
@@ -75,23 +78,36 @@ public final class PaymentWorkloadTokenProvider {
             @Value("${WORKLOAD_PAYMENT_TOKEN_URL:}") String tokenUrl,
             @Value("${WORKLOAD_PAYMENT_CHECKOUT_CLIENT_SECRET:}") String checkoutSecret,
             @Value("${WORKLOAD_PAYMENT_RECONCILIATION_CLIENT_SECRET:}") String reconciliationSecret,
-            @Value("${WORKLOAD_PAYMENT_OUTBOX_CLIENT_SECRET:}") String outboxSecret) {
+            @Value("${WORKLOAD_PAYMENT_OUTBOX_CLIENT_SECRET:}") String outboxSecret,
+            @Value("${WORKLOAD_PAYMENT_INTROSPECTION_CLIENT_SECRET:}") String introspectionSecret) {
         this(tokenUrl, Map.of(Client.CHECKOUT, checkoutSecret,
-                Client.RECONCILIATION, reconciliationSecret, Client.OUTBOX, outboxSecret),
+                Client.RECONCILIATION, reconciliationSecret, Client.OUTBOX, outboxSecret,
+                Client.INTROSPECTION, introspectionSecret),
                 HttpClient.newBuilder().connectTimeout(CONNECT_TIMEOUT)
                         .followRedirects(HttpClient.Redirect.NEVER).build(), Clock.systemUTC());
     }
 
     PaymentWorkloadTokenProvider(String tokenUrl, Map<Client, String> secrets, HttpClient http, Clock clock) {
-        this.tokenUri = tokenUrl == null || tokenUrl.isBlank() ? null : validateTokenUri(tokenUrl);
+        this.tokenUri = tokenUrl == null || tokenUrl.isBlank() ? null : validateWorkloadEndpoint(tokenUrl);
         this.secrets = Map.copyOf(secrets);
         this.http = http;
         this.clock = clock;
     }
 
+    public void requireIntrospectionConfiguration() {
+        requireCredential(Client.INTROSPECTION);
+    }
+
+    private String requireCredential(Client client) {
+        String secret = secrets.get(client);
+        if (secret == null || secret.isBlank()) throw new MissingCredential(client.secretEnvironmentVariable());
+        if (tokenUri == null) throw new MissingCredential("WORKLOAD_PAYMENT_TOKEN_URL");
+        return secret;
+    }
+
     public AccessToken token(Client client) {
         if (client == null) throw new IllegalArgumentException("Workload client is required");
-        CacheKey key = new CacheKey(client, AUDIENCE, client.scope());
+        CacheKey key = new CacheKey(client, client.audience(), client.scope());
         Instant now = clock.instant();
         CachedToken cached = cache.get(key);
         if (cached != null && cached.reusableAt(now)) return accessToken(cached);
@@ -123,19 +139,16 @@ public final class PaymentWorkloadTokenProvider {
     /** Removes only the matching cached token, so a late 401 cannot evict a newer token. */
     public void invalidate(Client client, String rejectedToken) {
         if (client == null || rejectedToken == null || rejectedToken.isBlank()) return;
-        CacheKey key = new CacheKey(client, AUDIENCE, client.scope());
+        CacheKey key = new CacheKey(client, client.audience(), client.scope());
         cache.computeIfPresent(key, (ignored, cached) -> cached.value().equals(rejectedToken) ? null : cached);
     }
 
     private CachedToken requestToken(Client client) {
-        String secret = secrets.get(client);
-        if (secret == null || secret.isBlank()) throw new MissingCredential(client.secretEnvironmentVariable());
-        if (tokenUri == null) throw new MissingCredential("WORKLOAD_PAYMENT_TOKEN_URL");
-
+        String secret = requireCredential(client);
         String basic = formEncode(client.clientId()) + ":" + formEncode(secret);
         String authorization = "Basic " + Base64.getEncoder().encodeToString(basic.getBytes(StandardCharsets.UTF_8));
         String form = "grant_type=client_credentials&scope=" + formEncode(client.scope())
-                + "&audience=" + formEncode(AUDIENCE);
+                + "&audience=" + formEncode(client.audience());
         HttpRequest request = HttpRequest.newBuilder(tokenUri).timeout(REQUEST_TIMEOUT)
                 .header("Authorization", authorization)
                 .header("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
@@ -197,18 +210,18 @@ public final class PaymentWorkloadTokenProvider {
         return URLEncoder.encode(value, StandardCharsets.UTF_8);
     }
 
-    private static URI validateTokenUri(String value) {
+    public static URI validateWorkloadEndpoint(String value) {
         try {
             URI uri = URI.create(value);
             String scheme = uri.getScheme();
             String host = uri.getHost();
             boolean loopbackHttp = "http".equalsIgnoreCase(scheme)
-                    && ("localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host) || "::1".equals(host));
+                    && ("localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host) || "[::1]".equals(host));
             if (host == null || uri.getRawUserInfo() != null || uri.getRawQuery() != null || uri.getRawFragment() != null
                     || !("https".equalsIgnoreCase(scheme) || loopbackHttp)) throw new IllegalArgumentException();
             return uri;
         } catch (RuntimeException ex) {
-            throw new IllegalArgumentException("Invalid workload token endpoint configuration");
+            throw new IllegalArgumentException("Invalid workload endpoint configuration");
         }
     }
 

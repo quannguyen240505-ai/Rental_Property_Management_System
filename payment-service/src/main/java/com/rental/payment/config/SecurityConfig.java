@@ -3,6 +3,8 @@ package com.rental.payment.config;
 import java.io.IOException;
 
 import com.rental.payment.controller.PayOSWebhookController;
+import com.rental.payment.integration.PaymentWorkloadTokenProvider;
+import org.springframework.beans.factory.ObjectProvider;
 
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletResponse;
@@ -30,9 +32,14 @@ public class SecurityConfig {
     @Bean
     public OpaqueTokenIntrospector tokenIntrospector(
             @Value("${auth.base-url:http://localhost:8081}") String baseUrl,
-            @Value("${auth.service-key}") String serviceKey) {
-
-        return new AuthTokenIntrospector(baseUrl, serviceKey);
+            @Value("${auth.service-key:}") String serviceKey,
+            @Value("${PAYMENT_AUTH_INTROSPECTION_MODE:LEGACY}") String mode,
+            ObjectProvider<PaymentWorkloadTokenProvider> tokens) {
+        return switch (mode) {
+            case "LEGACY" -> new AuthTokenIntrospector(baseUrl, serviceKey);
+            case "TRANSITION" -> AuthTokenIntrospector.workload(baseUrl, tokens.getObject());
+            default -> throw new IllegalArgumentException("Invalid PAYMENT_AUTH_INTROSPECTION_MODE");
+        };
     }
 
     @Bean
