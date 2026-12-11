@@ -24,13 +24,13 @@ public class CheckoutSettlement {
     @Column(name = "used_room_on_checkout_date")
     private Boolean usedRoomOnCheckoutDate;
 
-    @Column(name = "applied_deposit", nullable = false)
+    @Column(name = "applied_deposit")
     private Long appliedDeposit;
 
-    @Column(name = "deduction_amount", nullable = false)
+    @Column(name = "deduction_amount")
     private Long deductionAmount;
 
-    @Column(name = "refund_due", nullable = false)
+    @Column(name = "refund_due")
     private Long refundDue;
 
     @Column(name = "notes", length = 1000)

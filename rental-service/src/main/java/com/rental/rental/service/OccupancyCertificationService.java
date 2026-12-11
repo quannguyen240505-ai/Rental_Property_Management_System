@@ -121,9 +121,7 @@ public class OccupancyCertificationService {
         // Early checkout must have a recorded, completed settlement.
         LocalDate effectiveEnd = end;
         if (end.isAfter(LocalDate.now(clock))) {
-            if (contract.getStatus() != ContractStatus.ENDED) {
-                throw conflict("Billing period has not ended yet");
-            }
+
             CheckoutSettlement checkout = settlements.findByContract_Id(contractId)
                     .orElseThrow(() -> conflict("Billing period has not ended yet"));
             if (checkout.getCheckoutDate() == null

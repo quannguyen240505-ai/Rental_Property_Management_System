@@ -39,15 +39,11 @@ public class CheckoutSettlementService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public CheckoutSettlementResponse checkout(UUID contractId, CheckoutRequest request) {
-        if (request == null || request.checkoutDate() == null || request.deductionAmount() == null) {
-            throw new IllegalArgumentException("Checkout date and deduction amount are required");
+        if (request == null || request.checkoutDate() == null) {
+            throw new IllegalArgumentException("Checkout date is required");
         }
         if (request.usedRoomOnCheckoutDate() == null) {
-            throw new IllegalArgumentException(
-                    "Checkout day usage confirmation is required");
-        }
-        if (request.deductionAmount() < 0) {
-            throw new IllegalArgumentException("Deduction amount cannot be negative");
+            throw new IllegalArgumentException("Checkout day usage confirmation is required");
         }
         if (request.notes() != null && request.notes().length() > 1000) {
             throw new IllegalArgumentException("Notes cannot exceed 1000 characters");
@@ -65,24 +61,16 @@ public class CheckoutSettlementService {
             throw new IllegalArgumentException("Checkout date cannot precede contract start date");
         }
 
-        Long sum = depositRepository.sumAppliedAmountByContractId(contractId);
-        long applied = sum == null ? 0L : sum;
-        if (request.deductionAmount() > applied) {
-            throw new ContractConflictException("Deduction amount exceeds applied deposit");
+        // Rental records actual handover only. Finance owns all settlement amounts.
+        if (settlementRepository.findByContract_Id(contractId).isPresent()) {
+            throw new ContractConflictException("Checkout handover already confirmed");
         }
-
         CheckoutSettlement settlement = new CheckoutSettlement();
         settlement.setContract(contract);
         settlement.setCheckoutDate(request.checkoutDate());
-        settlement.setUsedRoomOnCheckoutDate(
-                request.usedRoomOnCheckoutDate());
-        settlement.setAppliedDeposit(applied);
-        settlement.setDeductionAmount(request.deductionAmount());
-        settlement.setRefundDue(applied - request.deductionAmount());
+        settlement.setUsedRoomOnCheckoutDate(request.usedRoomOnCheckoutDate());
         settlement.setNotes(request.notes());
-
-        contract.setStatus(ContractStatus.ENDED);
-        contractRepository.save(contract);
+        // Financial columns deliberately remain NULL until owned by Finance.
         CheckoutSettlement saved = settlementRepository.saveAndFlush(settlement);
         return toResponse(saved);
     }
