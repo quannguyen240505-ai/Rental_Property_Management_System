@@ -1,6 +1,6 @@
 # Property pricing recipient lookup (transport foundation)
 
-Baseline: Pricing checkpoint `faad6ce`. This transport and manual worker foundation does not migrate the database, start scheduled jobs, or publish RabbitMQ messages.
+Baseline: Pricing checkpoint `faad6ce`. The transport, worker and opt-in scheduler do not require a database migration. Scheduled jobs are disabled by default.
 
 | Lookup | Client | Audience | Scope | Endpoint |
 | --- | --- | --- | --- | --- |
@@ -21,8 +21,16 @@ Enable the corresponding Auth registry entries separately with BCrypt hashes. Th
 
 ## Manual recipient worker (default off)
 
-`PROPERTY_NOTIFICATION_RECIPIENTS_WORKER_ENABLED=true` together with `PROPERTY_NOTIFICATION_RECIPIENTS_ENABLED=true` registers an idle `PricingRecipientWorker` bean. Neither flag starts execution. There is no public HTTP endpoint, startup runner or scheduled task. Call `resolveOne()` only outside a transaction; it claims a single intent, looks up distinct primary tenant Auth user IDs in Rental for the claim property and effective date, and persists the snapshot using the existing fenced transaction. This follows the existing tenant notification contract; owner lookup remains a separate capability and is not called or added to the snapshot by this worker.
+`PROPERTY_NOTIFICATION_RECIPIENTS_WORKER_ENABLED=true` together with `PROPERTY_NOTIFICATION_RECIPIENTS_ENABLED=true` registers an idle `PricingRecipientWorker` bean. Neither flag alone starts execution. There is no public HTTP endpoint or startup runner. Call `resolveOne()` only outside a transaction; it claims a single intent, looks up distinct primary tenant Auth user IDs in Rental for the claim property and effective date, and persists the snapshot using the existing fenced transaction. This follows the existing tenant notification contract; owner lookup remains a separate capability and is not called or added to the snapshot by this worker.
 
 A valid empty tenant list resolves with zero deliveries. Transport/Auth errors record LOOKUP_ERROR; malformed tenant data records INVALID_RESPONSE. Both use the existing bounded retry policy. A stale lease cannot overwrite another worker's result. FAILURE_RECORDED means the retry or terminal failure was recorded, not successful delivery. Database exceptions propagate; rollback and lease expiry permit recovery. Interrupted lookup preserves the interrupt and leaves the lease to expire. No RabbitMQ publication is performed here.
 
-Scheduler wiring, inbound Room Lookup integration, real Auth/Rental lookup, operational monitoring and live end-to-end validation are separate gates. The snapshot reflects the first successfully committed lookup, not a guarantee of future tenancy. Do not enable this configuration in production before those checks and deployment review.
+Inbound Room Lookup integration, real Auth/Rental lookup, operational monitoring and live end-to-end validation remain separate gates. The snapshot reflects the first successfully committed lookup, not a guarantee of future tenancy. Do not enable this configuration in production before those checks and deployment review.
+
+## Scheduled outbox processing (default off)
+
+Set `PROPERTY_NOTIFICATION_SCHEDULER_ENABLED=true` only in an explicitly approved environment. The recipient transport and worker flags above and `PROPERTY_NOTIFICATION_PUBLISHER_ENABLED=true` (with explicit host, port, username, password and virtual-host settings) must also be enabled. Missing worker or publisher dependencies fail application startup. The publisher and worker are idle without scheduler activation.
+
+A dedicated two-thread scheduler runs independent recipient and dispatch polls, each initially delayed 5 seconds and with a 5-second fixed delay after completion. Each poll attempts at most five items and stops early when no work is available. Same-stage overlapping invocations are skipped within one JVM; different instances coordinate via the existing database claims and lease tokens. No outer transaction is held across HTTP or RabbitMQ. An unexpected runtime exception stops that batch, logs only a sanitized stage warning and allows subsequent polling; lease recovery and durable retry state remain authoritative. Interruption stops further attempts; shutdown cancels scheduled work and waits up to 10 seconds for scheduler termination. No change to the recipient policy, event identity, retry budgets or migrations.
+
+Before enabling, verify the dedicated QA database, broker topology and credentials, actual Auth/Rental integration, and operational visibility of failed intents/deliveries. Scheduler timing is not a guarantee of delivery latency. A successful poll or broker confirmation is not proof of consumer persistence.
