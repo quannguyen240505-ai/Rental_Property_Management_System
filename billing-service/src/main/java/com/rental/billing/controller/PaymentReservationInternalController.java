@@ -1,5 +1,6 @@
 package com.rental.billing.controller;
 
+import java.math.BigDecimal;
 import java.util.UUID;
 
 import com.rental.billing.service.InvoicePaymentReservationService;
@@ -8,8 +9,7 @@ import com.rental.billing.service.InvoicePaymentReservationService.Request;
 import com.rental.billing.service.InvoicePaymentReservationService.TerminalStatus;
 import com.rental.billing.service.InvoicePaymentReservationService.VerifiedClosure;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.Max;
-import jakarta.validation.constraints.Min;
+
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -51,12 +51,23 @@ public class PaymentReservationInternalController {
         return reservations.prepareCheckout(paymentTransactionId, body.reservationId());
     }
 
-    /** Only verified terminal zero-funds evidence can resolve a started provider checkout. */
     @PostMapping("/{paymentTransactionId}/release")
     public Reservation release(@PathVariable UUID paymentTransactionId, @Valid @RequestBody ReleaseRequest body) {
+        if (!paymentTransactionId.equals(body.paymentTransactionId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "PAYMENT_TRANSACTION_ID_MISMATCH");
+        }
+        if (body.reason() == ReleaseReason.NO_PROVIDER_ATTEMPT) {
+            if (body.status() != null || body.amountReceived() != null || body.evidenceReference() != null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "UNEXPECTED_PROVIDER_EVIDENCE");
+            }
+            return reservations.releaseBeforeCheckout(paymentTransactionId, body.reservationId());
+        }
+        if (body.status() == null || body.amountReceived() == null || body.amountReceived().signum() != 0
+                || body.evidenceReference() == null || body.evidenceReference().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "ZERO_FUNDS_EVIDENCE_REQUIRED");
+        }
         return reservations.releaseAfterVerifiedClosure(paymentTransactionId, body.reservationId(),
-                new VerifiedClosure(body.paymentTransactionId(), body.status(), body.amountReceived(),
-                        body.evidenceReference()));
+                new VerifiedClosure(paymentTransactionId, body.status(), 0, body.evidenceReference()));
     }
 
     public record ReserveRequest(
@@ -67,10 +78,13 @@ public class PaymentReservationInternalController {
 
     public record PrepareRequest(@NotNull UUID reservationId) {}
 
+    public enum ReleaseReason { NO_PROVIDER_ATTEMPT }
+
     public record ReleaseRequest(
             @NotNull UUID reservationId,
             @NotNull UUID paymentTransactionId,
-            @NotNull TerminalStatus status,
-            @Min(0) @Max(0) long amountReceived,
-            @NotBlank @Size(max = 120) String evidenceReference) {}
+            ReleaseReason reason,
+            TerminalStatus status,
+            BigDecimal amountReceived,
+            @Size(max = 120) String evidenceReference) {}
 }

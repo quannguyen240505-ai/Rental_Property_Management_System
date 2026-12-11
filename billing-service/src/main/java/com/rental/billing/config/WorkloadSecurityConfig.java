@@ -76,7 +76,8 @@ class WorkloadSecurityConfig {
                         .requestMatchers(HttpMethod.POST, RESERVATION + "/prepare").hasAuthority("SCOPE_billing.reservations.prepare")
                         .requestMatchers(HttpMethod.POST, RESERVATION + "/release").access((authentication, context) -> {
                             var principal = authentication.get();
-                            return new AuthorizationDecision("payment-reconciliation".equals(principal.getName())
+                            return new AuthorizationDecision("billing-service".equals(audience)
+                                    && "payment-reconciliation".equals(principal.getName())
                                     && principal.getAuthorities().stream()
                                             .anyMatch(grant -> RELEASE_SCOPE.equals(grant.getAuthority())));
                         })

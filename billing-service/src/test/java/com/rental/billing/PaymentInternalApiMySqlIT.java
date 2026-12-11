@@ -94,32 +94,93 @@ class PaymentInternalApiMySqlIT extends MySqlIntegrationTestSupport {
                 {"reservationId":"%s","paymentTransactionId":"%s","status":"CANCELLED",
                  "amountReceived":0,"evidenceReference":"verified-inquiry:case-%s"}
                 """.formatted(reservationId, tx, tx);
-        mvc.perform(post("/internal/payment-reservations/{id}/release", tx).contentType("application/json").content(closure))
-                .andExpect(status().isOk());
-        mvc.perform(post("/internal/payment-reservations/{id}/release", tx).contentType("application/json").content(closure))
-                .andExpect(status().isOk());
+        String first = release(tx, closure, 200).getResponse().getContentAsString();
+        assertEquals(first, release(tx, closure, 200).getResponse().getContentAsString());
         assertEquals("RELEASED", reservations.find(tx).orElseThrow().status().name());
+        assertEquals("VERIFIED_ZERO_FUNDS_CANCELLED", reservations.find(tx).orElseThrow().resolutionReason());
+        assertEquals("verified-inquiry:case-" + tx, jdbc.queryForObject("""
+                SELECT resolution_evidence_reference FROM invoice_payment_reservations WHERE id=?
+                """, String.class, reservationId));
         assertEquals(1000, invoices.findById(invoice, owner).outstandingAmount());
         assertEquals(0, count("SELECT COUNT(*) FROM payment_applications WHERE invoice_id=?", invoice.toString()));
+    }
+
+    @Test
+    void releasesBeforePrepareAndReplaysOriginalDecision() throws Exception {
+        var tx = transaction();
+        var reserved = reservations.reserve(new InvoicePaymentReservationService.Request(invoice, tx, tenant, 1000, "VND"));
+        var id = reserved.reservationId();
+        release(tx, closure(tx, id), 409);
+        release(tx, noAttempt(UUID.randomUUID(), id), 409);
+        release(tx, noAttempt(tx, UUID.randomUUID()), 409);
+        release(tx, noAttempt(tx, id).replace("}", ",\"amountReceived\":0}"), 400);
+        release(tx, noAttempt(tx, id).replace(id.toString(), ""), 400);
+
+        String released = release(tx, noAttempt(tx, id), 200).getResponse().getContentAsString();
+        var event = JSON.readTree(released);
+        assertEquals("RELEASED", event.path("status").asString());
+        assertEquals("NO_PROVIDER_ATTEMPT", event.path("resolutionReason").asString());
+        assertFalse(event.path("resolvedAt").isNull());
+        assertEquals(released, release(tx, noAttempt(tx, id), 200).getResponse().getContentAsString());
+        assertNull(jdbc.queryForObject("""
+                SELECT resolution_evidence_reference FROM invoice_payment_reservations WHERE id=?
+                """, String.class, id.toString()));
+        assertEquals(1000, invoices.findById(invoice, owner).outstandingAmount());
+    }
+
+    @Test
+    void rejectsBothReleaseFormsOnRejectedOrAppliedReservation() throws Exception {
+        var rejectedTx = transaction();
+        var rejected = reservations.reserve(new InvoicePaymentReservationService.Request(invoice, rejectedTx, tenant, 1, "VND"));
+        assertEquals(InvoicePaymentReservationService.Status.REJECTED, rejected.status());
+        release(rejectedTx, noAttempt(rejectedTx, rejected.reservationId()), 409);
+        release(rejectedTx, closure(rejectedTx, rejected.reservationId()), 409);
+        assertEquals(rejected, reservations.find(rejectedTx).orElseThrow());
+
+        var event = preparedEvent();
+        assertEquals(200, postApply(JSON.writeValueAsString(event)));
+        var applied = reservations.find(event.paymentTransactionId()).orElseThrow();
+        assertEquals(InvoicePaymentReservationService.Status.APPLIED, applied.status());
+        release(event.paymentTransactionId(), noAttempt(event.paymentTransactionId(), event.reservationId()), 409);
+        release(event.paymentTransactionId(), closure(event.paymentTransactionId(), event.reservationId()), 409);
+        assertEquals(applied, reservations.find(event.paymentTransactionId()).orElseThrow());
+    }
+
+    private MvcResult release(UUID tx, String body, int expectedStatus) throws Exception {
+        return mvc.perform(post("/internal/payment-reservations/{id}/release", tx).contentType("application/json").content(body))
+                .andExpect(status().is(expectedStatus)).andReturn();
+    }
+
+    private String noAttempt(UUID tx, UUID reservationId) {
+        return JSON.writeValueAsString(java.util.Map.of("paymentTransactionId", tx, "reservationId", reservationId,
+                "reason", "NO_PROVIDER_ATTEMPT"));
+    }
+
+    private String closure(UUID tx, UUID reservationId) {
+        return """
+                {"paymentTransactionId":"%s","reservationId":"%s","status":"EXPIRED",
+                 "amountReceived":0,"evidenceReference":"verified-inquiry:case"}
+                """.formatted(tx, reservationId);
     }
 
     @Test
     void releaseRejectsTimeoutMissingOrderAndNonzeroFundsWithoutUnlockingReservation() throws Exception {
         var prepared = createReservationAndPrepare();
         UUID tx = prepared.request().paymentTransactionId();
-        String base = "\"" + prepared.reservationId() + "\",\"paymentTransactionId\":\"" + tx + "\"";
-        for (String statusName : List.of("TIMEOUT", "ORDER_NOT_FOUND")) {
-            mvc.perform(post("/internal/payment-reservations/{id}/release", tx).contentType("application/json")
-                            .content("""
-                                    {"reservationId":%s,"status":"%s","amountReceived":0,"evidenceReference":"case-ref"}
-                                    """.formatted(base, statusName)))
-                    .andExpect(status().isBadRequest());
+        var id = prepared.reservationId();
+        release(tx, noAttempt(tx, id), 409);
+        var unknownTx = UUID.randomUUID();
+        release(unknownTx, closure(unknownTx, id), 404);
+        var body = closure(tx, id);
+        for (String statusName : List.of("TIMEOUT", "ORDER_NOT_FOUND", "LOST_RESPONSE")) {
+            release(tx, body.replace("EXPIRED", statusName), 400);
         }
-        mvc.perform(post("/internal/payment-reservations/{id}/release", tx).contentType("application/json")
-                        .content("""
-                                {"reservationId":%s,"status":"FAILED","amountReceived":1,"evidenceReference":"case-ref"}
-                                """.formatted(base)))
-                .andExpect(status().isBadRequest());
+        for (String value : List.of("1", "0.1", "-0.1", "null")) {
+            release(tx, body.replace("\"amountReceived\":0", "\"amountReceived\":" + value), 400);
+        }
+        release(tx, body.replace("\"amountReceived\":0,", ""), 400);
+        release(tx, body.replace("verified-inquiry:case", " "), 400);
+        release(tx, body.replace("verified-inquiry:case", "x".repeat(121)), 400);
         assertEquals(InvoicePaymentReservationService.Status.CHECKOUT_STARTED, reservations.find(tx).orElseThrow().status());
         assertEquals(1000, invoices.findById(invoice, owner).outstandingAmount());
     }

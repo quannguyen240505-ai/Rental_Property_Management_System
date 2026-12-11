@@ -9,6 +9,9 @@ import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import com.rental.billing.dto.InvoiceLineRequest;
 import com.rental.billing.dto.InvoiceRequest;
 import com.rental.billing.entity.InvoiceLineType;
@@ -186,23 +189,43 @@ class InvoicePaymentReservationMySqlIT extends MySqlIntegrationTestSupport {
         assertEquals(0, ledgerCount());
     }
 
-    @Test
-    void prepareAndReleaseAreSerializedOnTheSameInvoice() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void prepareAndReleaseAreSerializedOnTheSameInvoice(boolean prepareFirst) throws Exception {
         invoices.issue(invoice, owner);
         var initial = reservations.reserve(request(1000));
         UUID tx = initial.request().paymentTransactionId();
         UUID id = initial.reservationId();
-        var results = race(() -> reservations.prepareCheckout(tx, id).status().name(), () -> {
-            try {
-                return reservations.releaseBeforeCheckout(tx, id).status().name();
-            } catch (ResponseStatusException ex) {
-                return ex.getReason();
-            }
-        });
-        if (results.getFirst().equals(CHECKOUT_STARTED.name())) {
-            assertEquals("RESERVATION_RELEASE_NOT_ALLOWED", results.getLast());
-        } else {
-            assertEquals(List.of(RELEASED.name(), RELEASED.name()), results);
+        var firstTransition = new CountDownLatch(1);
+        var commitFirst = new CountDownLatch(1);
+        var secondEntered = new CountDownLatch(1);
+        var first = workers.submit(() -> newTransaction().execute(status -> {
+            var result = prepareFirst ? reservations.prepareCheckout(tx, id) : reservations.releaseBeforeCheckout(tx, id);
+            firstTransition.countDown();
+            awaitSignal(commitFirst);
+            return result;
+        }));
+        try {
+            awaitSignal(firstTransition);
+            var second = workers.submit(() -> {
+                secondEntered.countDown();
+                try {
+                    return prepareFirst ? reservations.releaseBeforeCheckout(tx, id).status().name()
+                            : reservations.prepareCheckout(tx, id).status().name();
+                } catch (ResponseStatusException ex) {
+                    return ex.getReason();
+                }
+            });
+            awaitSignal(secondEntered);
+            assertThrows(TimeoutException.class, () -> second.get(250, TimeUnit.MILLISECONDS));
+            commitFirst.countDown();
+            var winner = first.get(15, TimeUnit.SECONDS);
+            assertEquals(prepareFirst ? CHECKOUT_STARTED : RELEASED, winner.status());
+            assertEquals(prepareFirst ? "RESERVATION_RELEASE_NOT_ALLOWED" : RELEASED.name(),
+                    second.get(15, TimeUnit.SECONDS));
+            assertEquals(winner, reservations.find(tx).orElseThrow());
+        } finally {
+            commitFirst.countDown();
         }
     }
 
