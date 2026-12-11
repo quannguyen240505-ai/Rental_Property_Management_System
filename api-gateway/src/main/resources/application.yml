@@ -45,7 +45,7 @@ spring:
             - id: payment-service
               uri: lb://PAYMENT-SERVICE
               predicates:
-                - Path=/api/payments,/api/payments/**,/api/deposit-receipts,/api/deposit-receipts/**
+                - Path=/api/payments,/api/payments/**,/api/deposit-receipts,/api/deposit-receipts/**,/api/cash-handovers,/api/cash-handovers/**
 
             # Notification
             - id: notification-service

@@ -313,25 +313,93 @@ Không có endpoint `POST /api/public/viewing-appointments` hoặc endpoint `res
 |---|---|---|---|---|
 | `POST` | `/api/meter-readings` | OWNER/STAFF theo khu | Ghi điện/nước theo kỳ, kèm ảnh minh chứng | DESIGN |
 | `GET` | `/api/meter-readings?roomId={id}&period={yyyy-MM}` | OWNER/STAFF theo khu; TENANT có hợp đồng liên quan | Tra cứu chỉ số theo kỳ | DESIGN |
-| `POST` | `/api/invoices` | OWNER/STAFF theo khu | Lập hóa đơn `DRAFT` theo kỳ, lưu giá snapshot | DESIGN |
+| `POST` | `/api/invoices` | OWNER | Lập hóa đơn `DRAFT` theo kỳ hoặc thay bản nháp đã hủy bằng `replacesInvoiceId` | IMPLEMENTED |
 | `GET` | `/api/invoices` | OWNER/STAFF theo khu | Danh sách hóa đơn/phân trang | DESIGN |
 | `GET` | `/api/invoices/{id}` | OWNER/STAFF theo khu; TENANT sở hữu | Chi tiết hóa đơn | DESIGN |
 | `GET` | `/api/invoices/me` | TENANT | Danh sách hóa đơn của tôi | DESIGN |
-| `POST` | `/api/invoices/{id}/issue` | OWNER/STAFF theo khu được phép | Phát hành hóa đơn `ISSUED` | DESIGN |
-| `POST` | `/api/invoices/{id}/manual-payments` | OWNER/STAFF theo khu | Ghi nhận tiền mặt/chuyển khoản đã xác nhận | DESIGN |
+| `POST` | `/api/invoices/{id}/issue` | OWNER | Phát hành hóa đơn `ISSUED` | IMPLEMENTED |
+| `POST` | `/api/invoices/{id}/manual-payments` | OWNER nghiệp vụ toàn cục | Ghi nhận tiền mặt/chuyển khoản thực nhận | IMPLEMENTED |
+| `POST` | `/api/invoices/{id}/payment-collections` | STAFF được Property phân công khu của hóa đơn | Lưu khoản đã thực nhận chờ OWNER xác minh | IMPLEMENTED SOA-10D.1 |
+| `GET` | `/api/invoices/{id}/payment-collections` | OWNER nghiệp vụ toàn cục; STAFF đang được phân công property của invoice chỉ xem collection do chính principal UUID đó ghi nhận | Tra cứu bằng chứng collection và trạng thái đối soát. STAFF được lọc tại truy vấn theo `invoiceId` + `staffUserId`; không trả tổng hoặc metadata của collection người khác. Auth/Property không khả dụng hoặc assignment bị thu hồi thì fail-closed. | SOA-10D.2 / SOA-10D.4.1 |
+| `POST` | `/api/invoices/{id}/payment-collections/{collectionId}/verify` | OWNER nghiệp vụ toàn cục; khác STAFF đã ghi nhận | Xác minh và apply ledger nếu đủ điều kiện; body `{ "idempotencyKey": "<UUID>" }` | SOA-10D.2 |
+| `POST` | `/api/invoices/{id}/payment-collections/{collectionId}/cash-handover` | STAFF được giao property, chủ sở hữu collection | Ghi nhận đã bàn giao toàn bộ khoản tiền mặt; body `{ "reference": "...", "idempotencyKey": "<UUID>" }` | SOA-10D.3 |
+| `GET` | `/api/invoices/{id}/payment-collections/{collectionId}/cash-handover` | OWNER nghiệp vụ toàn cục hoặc STAFF tạo collection được giao property | Tra cứu chứng từ bàn giao và xác nhận | SOA-10D.3 |
+| `POST` | `/api/invoices/{id}/payment-collections/{collectionId}/cash-handover/confirm` | OWNER nghiệp vụ toàn cục, khác STAFF bàn giao | Xác nhận đã nhận tiền; body `{ "idempotencyKey": "<UUID>" }` | SOA-10D.3 |
+| `GET` | `/api/invoices/{id}/manual-payments/{key}` | OWNER nghiệp vụ toàn cục | Tra cứu kết quả ghi nhận theo UUID idempotency | IMPLEMENTED |
+| `PUT` | `/api/invoices/{id}/partial-payment-approvals/{approvalId}` | OWNER nghiệp vụ toàn cục | Ghi nhận phê duyệt trước khi thu tiền | IMPLEMENTED |
+| `GET` | `/api/invoices/{id}/partial-payment-approvals` | OWNER nghiệp vụ toàn cục | Lịch sử phê duyệt và liên kết ledger | IMPLEMENTED |
 | `GET` | `/api/debts` | OWNER/STAFF theo khu | Tổng hợp công nợ theo quyền | DESIGN |
 | `GET` | `/api/debts/me` | TENANT | Công nợ của tôi | DESIGN |
+| `POST` | `/api/invoices/{id}/payment-extensions` | TENANT sở hữu hóa đơn còn dư nợ | Gửi yêu cầu xin gia hạn | IMPLEMENTED |
+| `GET` | `/api/invoices/{id}/payment-extensions` | OWNER nghiệp vụ toàn cục; TENANT sở hữu hóa đơn đã phát hành | Lịch sử yêu cầu | IMPLEMENTED |
+| `GET` | `/api/invoices/{id}/payment-extensions/details` | OWNER nghiệp vụ toàn cục; TENANT sở hữu hóa đơn đã phát hành | Hạn gốc, hạn hiệu lực, giới hạn, số lần duyệt và lịch sử | IMPLEMENTED |
+| `POST` | `/api/invoices/{id}/payment-extensions/{requestId}/approve` | OWNER nghiệp vụ toàn cục | Chấp thuận và cập nhật hạn hiệu lực | IMPLEMENTED |
+| `POST` | `/api/invoices/{id}/payment-extensions/{requestId}/reject` | OWNER nghiệp vụ toàn cục | Từ chối và giữ nguyên hạn | IMPLEMENTED |
 
-**Quy tắc:** Chỉ số mới không nhỏ hơn kỳ trước; không có hai chỉ số cùng loại/phòng/kỳ. Không phát hành trùng hóa đơn cùng hợp đồng/kỳ. Hóa đơn `DRAFT → ISSUED → PARTIALLY_PAID/PAID` (và `OVERDUE`, `CANCELLED` theo điều kiện). Không điều chỉnh số tiền hóa đơn đã phát hành dựa trên thay đổi bảng giá sau đó.
+**STAFF invoice payment collection (SOA-10D.1).** POST nhận `amount` (số nguyên VND dương), `paymentMethod` (`CASH` hoặc `BANK_TRANSFER`), `reference` (không rỗng, tối đa 100 ký tự), `idempotencyKey` (UUID) và `approvalId` (UUID tùy chọn). Billing lấy STAFF Auth UUID từ principal và property từ invoice, rồi kiểm tra danh sách khu do Property trả bằng bearer STAFF. Thiếu scope hoặc Property lỗi thì từ chối ghi. OWNER tiếp tục dùng manual payments.
+
+HTTP 200 trả collection gồm `id`, `invoiceId`, `propertyId`, `staffUserId`, `amount`, `paymentMethod`, `approvalId`, `reference`, `idempotencyKey`, `recordedAt` (UTC), `status=PENDING_OWNER_VERIFICATION` và `discrepancyCode` (nullable). Retry cùng key và dữ liệu chuẩn hóa trả lại bản ghi gốc. Đổi invoice, STAFF hoặc payload với cùng key trả 409. Dữ liệu đầu vào sai trả 400. Khoản thực nhận đủ dữ liệu vẫn được lưu khi có sai lệch như invoice đã tất toán, reservation đang hoạt động, chứng từ trùng hoặc approval thiếu/sai/đã dùng. Mã sai lệch là kết quả tại thời điểm ghi, cần đánh giá lại khi xác minh.
+
+STAFF chỉ được thu từng phần sau khi OWNER phê duyệt. Collection chỉ lưu bằng chứng thực nhận và không giữ hoặc tiêu thụ approval. SOA-10D.2 phải kiểm tra lại approval, dư nợ, reservation và chứng từ dưới khóa invoice, đồng thời áp dụng ledger tối đa một lần cho mỗi collection và mỗi approval. Bàn giao tiền mặt độc lập với công nợ. Collection chưa xác minh không thay đổi điều kiện checkout.
+
+**OWNER authorization và collection verification (SOA-OWNER.1 / SOA-10D.2).** Hệ thống có một OWNER nghiệp vụ toàn cục; OWNER được quản lý mọi property. Billing lấy Auth UUID và role từ bearer đã introspect bởi Auth Service. Auth xác minh chữ ký/issuer/expiry, user tồn tại và ACTIVE, tokenVersion chưa bị thu hồi, và role trong token khớp role hiện hành trong Auth DB. Auth chỉ bootstrap OWNER khi chưa có OWNER và API quản trị không tạo, sửa role hoặc khóa OWNER. Billing không dùng OWNER–Property mapping/snapshot; property lấy từ invoice. `SingleBusinessOwnerAuthorization` chấp nhận UUID OWNER hợp lệ mà `BillingAccess.owner` đã xác thực; Auth unavailable trả 503 trước khi vào nghiệp vụ, token inactive trả 401, role khác trả 403. Header identity tự khai không cấp quyền. Cơ chế Auth hiện không có constraint DB hoặc introspection claim để phát hiện nhiều OWNER do dữ liệu lịch sử/can thiệp ngoài API; cần xác nhận production Auth DB duy trì singleton. STAFF assignment theo Property và TENANT invoice ownership không đổi. Người STAFF đã ghi nhận không được tự xác minh. Quyết định lưu `APPLIED` hoặc `RECONCILIATION_REQUIRED`, verifier, thời điểm quyết định, decision idempotency key và ledger application ID nếu có. Retry cùng OWNER/key trả quyết định trước; key khác hoặc quyết định khác trả 409.
+
+Verification khóa invoice trước collection và tái kiểm tra trạng thái, dư nợ, reservation, approval, reference và trạng thái thanh toán hiện tại. Full payment đủ điều kiện ghi `payment_applications` hiện có và cập nhật invoice/collection cùng transaction; tất toán đóng extension đang `PENDING`. Sai lệch giữ nguyên chứng từ và được lưu riêng dưới `verificationDiscrepancyCode`; không hoàn tiền, sửa ledger cũ hoặc giải phóng reservation. Approval partial được kiểm tra invoice, property, amount, thời điểm `approved_at` so với `recorded_at` và trạng thái USED. Schema hiện tại V13 chưa có `actualReceivedAt`; `recordedAt` không chứng minh lúc nhận tiền. Vì vậy partial payment, kể cả approval trước `recordedAt`, được giữ `RECONCILIATION_REQUIRED` với `ACTUAL_RECEIPT_TIME_UNPROVEN`, không ghi ledger và không tiêu thụ approval. Không backfill thời điểm thực nhận.
+
+**Invoice cash handover (SOA-10D.3).** STAFF bàn giao toàn bộ số tiền của đúng một collection `CASH`; request không nhận amount từ client. Chứng từ lưu collection/reference gốc, reference bàn giao, collection/invoice/property, STAFF, request key và thời điểm `handedOverAt`. OWNER lấy UUID từ Auth-introspected principal, phải khác STAFF, và xác nhận với idempotency key; lưu `confirmedBy`, `confirmedAt` và trạng thái `CONFIRMED`. Trạng thái đi từ `PENDING_OWNER_CONFIRMATION` sang `CONFIRMED`. Mỗi collection chỉ có một handover; request/retry khớp trả lại cùng bản ghi. Không hỗ trợ chia nhỏ một collection thành nhiều lần bàn giao. Bất kỳ collection tiền mặt nào, kể cả `RECONCILIATION_REQUIRED` do invoice/reservation/approval discrepancy, vẫn có thể được bàn giao vì discrepancy không chứng minh rằng STAFF chưa giữ tiền. Bank transfer bị từ chối. Handover chỉ quản lý custody: không tạo ledger, đổi debt/status, consume approval, đóng extension, giải phóng reservation hoặc hoàn tiền. Migration V14 tạo schema rỗng, không backfill lịch sử.
+
+**Đề xuất riêng cho VER-08 (chưa triển khai):** bổ sung thời điểm server-attested khi STAFF xác nhận vừa nhận tiền, kèm chứng từ bất biến (reference và metadata/hash của ảnh/biên nhận nếu có) và audit actor/time; không nhận client timestamp làm bằng chứng. OWNER attestation phải ghi actor/time và chỉ cho áp dụng partial approval nếu approval được tạo trước thời điểm thực nhận đã được xác thực. Migration thêm cột nullable, không backfill V12/V13; collection cũ tiếp tục reconciliation thủ công. Thiết kế cần được thống nhất trước khi thay đổi schema/nghiệp vụ.
+
+
+Chi tiết hợp đồng gia hạn, quyền và lỗi API được ghi trong [Invoice lifecycle](INVOICE_LIFECYCLE.md#payment-extensions). Contract sự kiện và structured payload đề xuất được ghi trong [Billing notification events](INVOICE_LIFECYCLE.md#billing-notification-events-soa-11d3-ab). Quyền STAFF lập và phát hành hóa đơn đang chờ Rental Billing Context. Hai thao tác này cùng ghi nhận thanh toán thủ công hiện vẫn dành cho OWNER.
+
+**Quy tắc:** Chỉ số mới không nhỏ hơn kỳ trước; không có hai chỉ số cùng loại/phòng/kỳ. Mỗi hợp đồng/kỳ có tối đa một hóa đơn chưa hủy. OWNER có thể lập bản thay thế có liên kết với bản nháp đã hủy theo [Invoice lifecycle](INVOICE_LIFECYCLE.md#replacing-a-cancelled-draft). Hóa đơn `DRAFT → ISSUED → PARTIALLY_PAID/PAID` (và `OVERDUE`, `CANCELLED` theo điều kiện). Không điều chỉnh số tiền hóa đơn đã phát hành dựa trên thay đổi bảng giá sau đó.
+
+### Manual invoice payment (SOA-10C)
+
+- POST là xác nhận đã thực nhận tiền ngoài hệ thống. Chỉ gửi sau khi OWNER kiểm tra tiền mặt hoặc chuyển khoản. Yêu cầu dự định thanh toán và checkout online dùng luồng riêng. Payload gồm `amount` là số nguyên VND dương, `paymentMethod` là `CASH` hoặc `BANK_TRANSFER`, `reference` tối đa 100 ký tự và `idempotencyKey` là UUID.
+- OWNER manual payment, partial approval, payment extension history/review, STAFF collection history/verification dùng cùng Auth-introspected OWNER principal. Không còn cấu hình hay snapshot `owner-properties`; `ManualPaymentOwnerScope` dùng global business-owner port. STAFF collection vẫn kiểm tra assignment Property trực tiếp qua bearer; TENANT vẫn phải sở hữu invoice. OWNER authorization phụ thuộc Auth introspection đang sẵn sàng và Auth data duy trì đúng một OWNER nghiệp vụ.
+- Retry cùng khóa dùng lại cùng hóa đơn, số tiền, phương thức, tham chiếu sau khi trim, UUID người ghi nhận và `approvalId` nếu có. Billing so sánh trực tiếp các trường đã lưu. Khớp với ledger trả hóa đơn hiện tại mà không ghi lần thứ hai. Payload khác với bản ghi đã ràng buộc trả `409 IDEMPOTENCY_KEY_REUSED`. Khi kết quả chưa rõ, giữ khóa và payload để tra cứu hoặc gửi lại. Rollback kỹ thuật giải phóng khóa đã tạo trong transaction để có thể retry.
+- GET trả hóa đơn hiện tại nếu tìm thấy giao dịch manual đã áp dụng theo khóa và hóa đơn, `409 MANUAL_PAYMENT_RECONCILIATION_REQUIRED` nếu khoản đã được lưu đối soát theo khóa gốc của OWNER, hoặc `404` khi không có kết quả tương ứng. FE chỉ cập nhật công nợ từ phản hồi backend hoặc tải lại. Phản hồi đối soát không cập nhật công nợ.
+- Billing dùng cùng khóa hóa đơn với online reservation và online ledger. Khoản hợp lệ bằng toàn bộ dư nợ được áp dụng trong một transaction cùng ledger, hóa đơn và việc đóng extension `PENDING` sang `CLOSED_PAID`. Khoản đã thực nhận nhưng gặp reservation online còn hiệu lực, vượt dư nợ, hóa đơn không thể thanh toán hoặc thiếu phê duyệt từng phần được lưu đối soát và trả `409 MANUAL_PAYMENT_RECONCILIATION_REQUIRED`. Đối soát giữ bằng chứng, không tự ghi giảm công nợ và không tự hoàn tiền.
+- Billing V9 thêm `manual_payment_request_keys` để tuần tự hóa cùng khóa qua ledger và reconciliation. Migration chỉ thêm bảng, giữ nguyên dữ liệu lịch sử và các migration cũ. Payment ở V8.
+- SOA-10C.2 bổ sung luồng phê duyệt từng phần trước khi thu. Xem [Partial payment approval](#partial-payment-approval-soa-10c2).
+
+### Partial payment approval (SOA-10C.2)
+
+- PUT dùng `approvalId` là UUID do client tạo, giữ nguyên khi retry. Body ví dụ `{"amount":300000,"reason":"Hai bên đã thống nhất khoản đầu đợt"}`. `amount` là số nguyên VND dương và nhỏ hơn dư nợ tại lúc phê duyệt. `reason` không rỗng, tối đa 500 ký tự. Server lấy OWNER từ principal và khu trọ từ hóa đơn trong database. Thao tác này không ghi ledger hoặc reconciliation.
+- PUT và GET trả dữ liệu phê duyệt gồm `id`, `invoiceId`, `propertyId`, `approvedBy`, `amount`, `reason`, `approvedAt` (UTC), `status` và `applicationId` (nullable). GET trả mảng theo thời gian giảm dần. `AVAILABLE` nghĩa là chưa sử dụng. Dư nợ và reservation vẫn được kiểm tra lại lúc ghi nhận tiền. Retry PUT cùng OWNER, invoice, amount và reason đã chuẩn hóa trả bản ghi hiện tại, kể cả sau khi đã sử dụng. Đổi payload trả `409 APPROVAL_ID_REUSED`. Dữ liệu đầu vào không hợp lệ trả 400, thiếu quyền hoặc mapping trả 403, hóa đơn không tồn tại trả 404, số tiền không còn là một phần dư nợ trả `409 APPROVAL_AMOUNT_MUST_BE_PARTIAL` khi tạo mới.
+- Sau khi OWNER xác minh tiền đã nhận, gửi POST manual payment với `approvalId` nếu áp dụng phê duyệt. Ví dụ `{"amount":300000,"paymentMethod":"CASH","reference":"QA-RECEIPT-01","idempotencyKey":"10000000-0000-4000-8000-000000000001","approvalId":"10000000-0000-4000-8000-000000000002"}`. Không gửi POST này để thử khả năng thanh toán hoặc chỉ để lưu thỏa thuận.
+- **Thiết kế MVP chờ Leader xác nhận:** mỗi phê duyệt cho phép một khoản thu đúng số tiền, thuộc cùng hóa đơn và khu trọ. Billing kiểm tra phạm vi OWNER ghi nhận, khóa hóa đơn, kiểm tra dư nợ và reservation, liên kết approval với payment application và cập nhật hóa đơn trong cùng transaction. Trạng thái `USED` được suy ra từ ledger đã commit. Nếu lỗi kỹ thuật, toàn bộ khoản ghi và liên kết rollback. Không thêm hết hạn, hủy phê duyệt hoặc yêu cầu từ TENANT.
+- Khoản đã thực nhận mà không thể apply giữ evidence trong manual reconciliation, gồm approval UUID đã gửi nếu có. API trả `409 MANUAL_PAYMENT_RECONCILIATION_REQUIRED`. Lý do lưu gồm approval thiếu, sai hóa đơn, sai amount, đã dùng, reservation active hoặc số thu lớn hơn dư nợ. Khoản không hợp lệ ở tầng request hoặc thao tác chỉ tạo approval không tạo evidence thực nhận. Không release, hoàn tiền hoặc sửa ledger tự động.
+- Billing V10 thêm bảng approval, FK/unique nullable từ ledger và trường UUID approval đã gửi trên reconciliation. Dữ liệu lịch sử giữ nguyên, không backfill approval. Payment giữ V8. Online vẫn yêu cầu toàn bộ dư nợ. Billing giữ trạng thái lưu `PARTIALLY_PAID` sau lần thu một phần; API hiện có tiếp tục diễn giải hóa đơn đã quá hạn là `OVERDUE`. Sau tất toán, `PAID` đóng extension đang `PENDING`.
+- Không dùng OWNER–Property mapping. Blocker production còn lại là xác nhận dữ liệu Auth thực tế chỉ có một OWNER và giải quyết VER-08; Auth API hiện chặn các thay đổi OWNER qua API nhưng không có unique constraint hoặc kiểm tra singleton trong từng introspection. Workload transport Payment–Billing và checkout thật vẫn khóa. Cash handover cơ bản được triển khai trong SOA-10D.3; actualReceivedAt và quy tắc gia hạn 2 lần/15 ngày vẫn ngoài phạm vi.
+- MAN-02, MAN-04 và MAN-05 **PASS trong QA**. Test Billing MySQL áp dụng approval mới, xác minh `PARTIALLY_PAID` và dư nợ thực tế, rồi ghi hai khoản từng phần với approval độc lập và tất toán với ba bút toán lịch sử.
+
+| Tiêu chí SOA-10C.2 | Kết quả QA và phạm vi |
+|---|---|
+| PART-01–06 | PASS. Tạo approval không thay đổi công nợ, kiểm tra role, phạm vi, mặc định từ chối và dữ liệu không hợp lệ. |
+| PART-07–13 | PASS. Điều kiện apply, approval sai hoặc đã dùng, idempotency và conflict. |
+| PART-14–18 | PASS. Dư nợ sau nhiều khoản từng phần, manual/online tất toán và đóng extension. |
+| PART-19–24 | PASS. Race cùng approval, reservation và online ledger, rollback/retry, bảo toàn bằng chứng đối soát. |
+| PART-25 | PASS. MySQL từ schema sạch và V9→V10 với dữ liệu lịch sử, gồm ACK đã commit. |
+| PART-26–28 | PASS. Hai thao tác FE độc lập, quyền hiển thị, validation, retry và conflict. |
+| PART-29–32 | PASS. Billing, Payment, Angular regression, package/build và kiểm tra khóa workload/checkout thật. |
 
 ## 7. Payment — Quốc (`payment-service`)
 
+[Online payment foundation](ONLINE_PAYMENT_FOUNDATION.md) and [payOS configuration](PAYOS_CONFIGURATION.md) describe the SOA-12B adapter, access scope and FR-20 decision. TENANT pays the full outstanding VND amount. Manual partial payment requires OWNER approval. STAFF cannot authorize it.
+
+SOA-13A adds [Billing payment reservation](BILLING_PAYMENT_RESERVATION.md), including the internal reserve, lookup, prepare and release contract. SOA-13C.2-B.2 implements the six secured Billing internal controllers, and SOA-13C.2-B.3 connects Payment with workload-specific transport and full durable ACK validation. `WORKLOAD_BILLING_INTERNAL_ENABLED` and `PAYMENT_BILLING_OUTBOX_ENABLED` remain `false` by default. New TENANT checkout with real payOS still returns 503. Return and cancel URLs are informational. SOA-13B implements webhook verification, durable deduplication, inquiry and a Payment outbox. SOA-13C.1 adds Billing ledger apply and durable ACK in the domain. Adapter evidence remains internal. Payment returns a nullable qrPayload on both online checkout responses when the authenticated TENANT has a payable PENDING reservation and validated Provider QR metadata. See [payOS webhook and reconciliation](PAYOS_WEBHOOK_RECONCILIATION.md).
+
+Billing's internal reservation and online ledger/ACK routes remain disabled by default behind the workload authentication gate. Real checkout stays disabled. See the SOA-10C manual payment contract above for reported collections blocked by an active reservation.
+
 | Method | Path | Quyền | Nội dung | Trạng thái |
 |---|---|---|---|---|
-| `POST` | `/api/payments/transactions` | TENANT sở hữu hóa đơn còn nợ | Khởi tạo thanh toán sandbox, header `Idempotency-Key` | DESIGN |
-| `GET` | `/api/payments/transactions/{id}` | TENANT sở hữu; OWNER/STAFF theo khu | Tra cứu trạng thái giao dịch | DESIGN |
+| `POST` | `/api/payments/transactions` | TENANT sở hữu hóa đơn còn nợ | Khởi tạo PENDING với adapter được cấu hình, header UUID `Idempotency-Key` | SOA-12A foundation |
+| `GET` | `/api/payments/transactions/{id}` | TENANT sở hữu | Trạng thái giao dịch và xác nhận đã áp vào Billing | SOA-12A foundation |
 | `GET` | `/api/payments/me` | TENANT | Lịch sử thanh toán của tôi | DESIGN |
-| `POST` | `/api/payments/provider/callback` | Payment Provider (xác thực webhook) | Nhận/cập nhật kết quả mô phỏng, không dùng JWT người dùng | DESIGN |
+| `POST` | `/api/payments/provider/payos/webhook` | payOS HMAC-SHA256 | Returns 204 after durable inbox commit or verified retry. Maximum JSON body 256 KiB. | SOA-13B, disabled by default |
 
 **Quy tắc:** `PENDING`/`FAILED`/`CANCELLED`/timeout **không giảm công nợ**. Chỉ `SUCCESS` đã xác minh mới ghi nhận vào Billing Service **đúng một lần**; không tạo thanh toán kép khi callback lặp. `Idempotency-Key`, mã giao dịch phía provider, chữ ký/xác thực callback, timeout và retry phải được thống nhất trước khi tích hợp thật. Thao tác thanh toán thủ công thuộc Billing, **không** tự gắn `SUCCESS` cho giao dịch provider.
 
@@ -340,11 +408,22 @@ Không có endpoint `POST /api/public/viewing-appointments` hoặc endpoint `res
 ```http
 POST /api/payments/transactions
 Authorization: Bearer <token>
-Idempotency-Key: demo-invoice-001
+Idempotency-Key: 11111111-1111-4111-8111-111111111111
 Content-Type: application/json
 
 {"invoiceId":"<uuid>","amount":2200000}
 ```
+
+### Billing online ledger ACK
+
+SOA-13C.1 consumes the verified `PaymentSucceeded` v1 evidence under the same invoice lock as reservation and manual payment. The Payment workload must establish authenticity before invoking this domain operation. The proposed `POST /internal/online-payment-applications` and `GET /internal/online-payment-applications/{eventId}` are explicitly denied and have no production controller.
+
+The verified event includes eventId, eventType, schemaVersion, paymentTransactionId, invoiceId, propertyId, reservationId, amount, currency, provider, orderCode, paymentLinkId, optional providerReference and verifiedAt. Billing requires PAYOS, VND, a matching CHECKOUT_STARTED reservation, the correct active invoice and entire outstanding amount. Billing obtains tenant identity from the reservation and invoice. It commits the payment application, invoice PAID, reservation APPLIED and pending extension CLOSED_PAID in one transaction.
+
+The ACK includes eventId, paymentTransactionId, applicationId, invoiceId, reservationId, appliedAmount, currency and appliedAt. appliedAt follows Billing ledger timestamp semantics. A retry of identical evidence returns the original application ID and timestamp. A new eventId for identical transaction evidence gets an ACK tied to that delivery and the same application. Both identity bindings are durable. Lookup returns an ACK only for a matching committed application. Business conflict returns a durable reconciliation result and no ACK. A transport implementation should map that result to HTTP 409. A lost ACK can be recovered by replay or lookup.
+
+Billing preserves the original and effective due dates, invoice lines and payment history. Conflicting or unappliable receipts remain OPEN for reconciliation. Workload authorization, dispatcher wiring and Payment's billingApplied update remain SOA-13C.2.
+
 
 ## 8. Notification — Quân (`notification-service`)
 
