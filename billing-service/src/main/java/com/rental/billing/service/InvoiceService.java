@@ -3,6 +3,7 @@ package com.rental.billing.service;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -64,7 +65,8 @@ public class InvoiceService {
 
         UUID replacementSource = request.replacesInvoiceId();
         if (replacementSource != null) {
-            verifyReplacementSource(replacementSource, contractId, request.billingPeriod());
+            verifyReplacementSource(replacementSource, contractId,
+                    source -> request.billingPeriod().equals(source.getBillingPeriod()));
         }
         if (invoiceRepository.existsByContractIdAndBillingPeriodAndStatusNot(
                 contractId, request.billingPeriod(), InvoiceStatus.CANCELLED)) {
@@ -119,6 +121,10 @@ public class InvoiceService {
                     ex);
         }
 
+        return persistDraft(invoice, lines);
+    }
+
+    InvoiceResponse persistDraft(Invoice invoice, List<InvoiceLine> lines) {
         try {
             invoiceRepository.saveAndFlush(invoice);
             lineRepository.saveAllAndFlush(lines);
@@ -130,7 +136,8 @@ public class InvoiceService {
                 if (cause instanceof SQLException sql
                         && sql.getErrorCode() == 1062
                         && sql.getMessage() != null) {
-                    if (sql.getMessage().contains("uk_invoice_active_contract_period")) {
+                    if (sql.getMessage().contains("uk_invoice_active_contract_period")
+                            || sql.getMessage().contains("uk_invoice_active_rental_period")) {
                         throw duplicateInvoice();
                     }
                     if (sql.getMessage().contains("uk_invoice_replaces")) {
@@ -147,9 +154,9 @@ public class InvoiceService {
         return InvoiceResponse.fromEntity(invoice, lines);
     }
 
-    private void verifyReplacementSource(UUID id, String contractId, String period) {
+    void verifyReplacementSource(UUID id, String contractId, Predicate<Invoice> matchesPeriod) {
         Invoice source = lockInvoice(id);
-        if (!contractId.equals(source.getContractId()) || !period.equals(source.getBillingPeriod())) {
+        if (!contractId.equals(source.getContractId()) || !matchesPeriod.test(source)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "REPLACEMENT_SOURCE_MISMATCH");
         }
         if (source.getStatus() != InvoiceStatus.CANCELLED || source.getIssueDate() != null
@@ -228,6 +235,9 @@ public class InvoiceService {
 
         Invoice invoice = lockInvoice(id);
         requireDraft(invoice, "INVOICE_NOT_ISSUABLE");
+        if (invoice.getRentalPeriodNumber() != null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "RENTAL_PERIOD_INVOICE_NOT_ISSUABLE");
+        }
 
         List<InvoiceLine> lines =
                 lineRepository.findByInvoice_IdOrderByIdAsc(
@@ -305,7 +315,7 @@ public class InvoiceService {
         }
     }
 
-    private ResponseStatusException duplicateInvoice() {
+    static ResponseStatusException duplicateInvoice() {
         return new ResponseStatusException(
                 HttpStatus.CONFLICT,
                 "Hợp đồng đã có hóa đơn trong kỳ");

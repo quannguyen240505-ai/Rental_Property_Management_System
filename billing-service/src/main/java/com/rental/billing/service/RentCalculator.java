@@ -11,8 +11,7 @@ public final class RentCalculator {
     public record RentCharge(long fullPeriodDays, long billableDays, long amountVnd) {}
 
     public static RentCharge calculate(ContractBillingContext context) {
-        validateTerms(context);
-        validateCertification(context);
+        validate(context);
 
         long fullPeriodDays = ChronoUnit.DAYS.between(context.periodStart(), context.periodEndExclusive());
         long billableDays = ChronoUnit.DAYS.between(context.periodStart(), context.billableUntilExclusive());
@@ -22,6 +21,11 @@ public final class RentCalculator {
                 .divide(BigDecimal.valueOf(fullPeriodDays), 0, RoundingMode.HALF_UP)
                 .longValueExact();
         return new RentCharge(fullPeriodDays, billableDays, amount);
+    }
+
+    static void validate(ContractBillingContext context) {
+        validateTerms(context);
+        validateCertification(context);
     }
 
     private static void validateTerms(ContractBillingContext context) {

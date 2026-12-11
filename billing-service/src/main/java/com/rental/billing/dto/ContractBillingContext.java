@@ -5,9 +5,14 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
-/** Billing projection of Rental's certified ContractBillingContextResponse (24ad3d6). */
+/** Billing representation of Rental's certified ContractBillingContextResponse (24ad3d6). */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record ContractBillingContext(
+        UUID contractId,
+        UUID propertyId,
+        UUID roomId,
+        UUID tenantUserId,
+        String contractStatus,
         LocalDate startDate,
         LocalDate endDate,
         Integer periodNumber,

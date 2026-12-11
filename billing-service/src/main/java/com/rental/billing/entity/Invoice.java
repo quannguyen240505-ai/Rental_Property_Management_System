@@ -39,9 +39,12 @@ public class Invoice {
     @Column(name = "tenant_user_id", nullable = false, length = 36)
     private String tenantUserId;
 
-    @Column(name = "billing_period", nullable = false,
+    @Column(name = "billing_period",
             columnDefinition = "CHAR(7)")
     private String billingPeriod;
+
+    @Column(name = "rental_period_number", updatable = false)
+    private Integer rentalPeriodNumber;
 
     @Column(name = "replaces_invoice_id", length = 36, updatable = false)
     private String replacesInvoiceId;
@@ -114,6 +117,18 @@ public class Invoice {
         this.totalAmount = totalAmount;
         this.createdBy = createdBy;
         this.replacesInvoiceId = replacesInvoiceId;
+    }
+
+    public static Invoice rentalDraft(String propertyId, String roomId, String contractId, String tenantUserId,
+            int periodNumber, long rentAmount, String createdBy, String replacesInvoiceId) {
+        var invoice = new Invoice(propertyId, roomId, contractId, tenantUserId, null, rentAmount, createdBy,
+                replacesInvoiceId);
+        invoice.rentalPeriodNumber = periodNumber;
+        return invoice;
+    }
+
+    public Integer getRentalPeriodNumber() {
+        return rentalPeriodNumber;
     }
 
     public String getReplacesInvoiceId() {

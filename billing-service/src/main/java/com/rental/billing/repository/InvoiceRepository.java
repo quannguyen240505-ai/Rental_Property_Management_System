@@ -32,6 +32,9 @@ public interface InvoiceRepository
 
     boolean existsByContractIdAndBillingPeriodAndStatusNot(String contractId, String billingPeriod, InvoiceStatus status);
 
+    boolean existsByContractIdAndRentalPeriodNumber(String contractId, Integer rentalPeriodNumber);
+    boolean existsByContractIdAndRentalPeriodNumberAndStatusNot(String contractId, Integer rentalPeriodNumber,
+            InvoiceStatus status);
     boolean existsByReplacesInvoiceId(String replacesInvoiceId);
 
     @Query(value = "SELECT COUNT(*) FROM payment_applications WHERE invoice_id = :id", nativeQuery = true)

@@ -76,15 +76,15 @@ class RentCalculatorTest {
         var occupancy = List.of(new OccupancyInterval(OCCUPANT, start, end));
         var badOccupancy = List.of(new OccupancyInterval(OCCUPANT, start.minusDays(1), end));
         for (var invalid : List.of(
-                new ContractBillingContext(start, end, 1, start, end, end, 1000L, 1, occupancy, null),
-                new ContractBillingContext(start, end, 1, start, end, end, 1000L, 1, List.of(), FINGERPRINT),
-                new ContractBillingContext(start, end, 1, start, end, end, 1000L, 1, badOccupancy, FINGERPRINT))) {
+                new ContractBillingContext(null, null, null, null, null, start, end, 1, start, end, end, 1000L, 1, occupancy, null),
+                new ContractBillingContext(null, null, null, null, null, start, end, 1, start, end, end, 1000L, 1, List.of(), FINGERPRINT),
+                new ContractBillingContext(null, null, null, null, null, start, end, 1, start, end, end, 1000L, 1, badOccupancy, FINGERPRINT))) {
             assertThrows(IllegalArgumentException.class, () -> RentCalculator.calculate(invalid));
         }
     }
 
     private static ContractBillingContext context(LocalDate start, LocalDate end, LocalDate actualEnd, Long rent) {
-        return new ContractBillingContext(start, actualEnd, 1, start, end, actualEnd, rent, 1,
+        return new ContractBillingContext(null, null, null, null, null, start, actualEnd, 1, start, end, actualEnd, rent, 1,
                 List.of(new OccupancyInterval(OCCUPANT, start, actualEnd)), FINGERPRINT);
     }
 }
