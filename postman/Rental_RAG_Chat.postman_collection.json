@@ -1,0 +1,51 @@
+{
+  "info": {
+    "name": "Rental RAG Chat — Local",
+    "description": "Gửi request qua Gateway. Lưu User JWT đăng nhập trong Postman Local Vault dưới tên rental-user-jwt. Request hỏi hóa đơn có thể trả 503 AI_GENERATION_NOT_CONFIGURED khi có context và Gemini chưa được cấu hình.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [{"key": "token", "value": "{{vault:rental-user-jwt}}", "type": "string"}]
+  },
+  "variable": [{"key": "gateway_base_url", "value": "http://localhost:8080"}],
+  "item": [
+    {
+      "name": "Hỏi về phát hành hóa đơn",
+      "request": {
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "body": {"mode": "raw", "raw": "{\"question\":\"Khi phát hành, hóa đơn DRAFT chuyển sang trạng thái nào?\"}"},
+        "url": "{{gateway_base_url}}/api/ai/chat"
+      }
+    },
+    {
+      "name": "Hỏi ngoài chủ đề",
+      "request": {
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "body": {"mode": "raw", "raw": "{\"question\":\"Ai vô địch World Cup 2018?\"}"},
+        "url": "{{gateway_base_url}}/api/ai/chat"
+      }
+    },
+    {
+      "name": "Câu hỏi rỗng — 400",
+      "request": {
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "body": {"mode": "raw", "raw": "{\"question\":\"\"}"},
+        "url": "{{gateway_base_url}}/api/ai/chat"
+      }
+    },
+    {
+      "name": "Thiếu User JWT — 401",
+      "request": {
+        "auth": {"type": "noauth"},
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "body": {"mode": "raw", "raw": "{\"question\":\"Tìm phòng ở đâu?\"}"},
+        "url": "{{gateway_base_url}}/api/ai/chat"
+      }
+    }
+  ]
+}

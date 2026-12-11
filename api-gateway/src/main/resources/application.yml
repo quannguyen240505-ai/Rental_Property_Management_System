@@ -53,6 +53,19 @@ spring:
               predicates:
                 - Path=/api/notifications,/api/notifications/**
 
+            - id: ai-service
+              uri: lb://AI-SERVICE
+              predicates:
+                - Path=/api/ai/chat
+                - Method=POST
+              filters:
+                - name: RequestSize
+                  args:
+                    maxSize: 16KB
+              metadata:
+                connect-timeout: 2000
+                response-timeout: 35000
+
           # Remove untrusted internal headers
           default-filters:
             - RemoveRequestHeader=X-Service-Key

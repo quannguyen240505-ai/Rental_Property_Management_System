@@ -29,6 +29,7 @@
         <module>notification-service</module>
         <module>rental-service</module>
         <module>property-service</module>
+        <module>ai-service</module>
     </modules>
 
     <dependencyManagement>
