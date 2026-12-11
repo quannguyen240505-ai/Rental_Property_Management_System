@@ -45,6 +45,7 @@ class OccupancyCertificationServiceTest {
     @Mock
     RentalContractAccessService access;
 
+    @Mock CheckoutSettlementRepository settlements;
     OccupancyCertificationService service;
 
     UUID contractId;
@@ -70,6 +71,7 @@ class OccupancyCertificationServiceTest {
                 snapshots,
                 occupancy,
                 access,
+                settlements,
                 fixedClock
         );
 
@@ -471,4 +473,52 @@ class OccupancyCertificationServiceTest {
         verify(snapshots, never()).save(any());
     }
 
+    @Test
+    void certifiesCompletedEarlyCheckoutBeforeFullPeriodEnd() {
+        mockContract();
+        mockSnapshot();
+        contract.setStatus(ContractStatus.ENDED);
+        snapshot.setPeriodEndExclusive(LocalDate.of(2027, 2, 1));
+        CheckoutSettlement checkout = new CheckoutSettlement();
+        checkout.setCheckoutDate(LocalDate.of(2026, 12, 20));
+        checkout.setUsedRoomOnCheckoutDate(false);
+        when(settlements.findByContract_Id(contractId)).thenReturn(Optional.of(checkout));
+        when(occupancy.findByContract_IdOrderByOccupiedFromAsc(contractId))
+                .thenReturn(List.of(primaryInterval(
+                        LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 20))));
+        when(snapshots.save(snapshot)).thenReturn(snapshot);
+        var certified = service.certify(contractId, 1, true, "Early checkout verified");
+        assertTrue(certified.getOccupancyCertified());
+    }
+
+    @Test
+    void refusesEarlyCheckoutCertificationWhenEffectiveEndIsFuture() {
+        mockContract();
+        mockSnapshot();
+        contract.setStatus(ContractStatus.ENDED);
+        snapshot.setPeriodEndExclusive(LocalDate.of(2027, 2, 1));
+        CheckoutSettlement checkout = new CheckoutSettlement();
+        checkout.setCheckoutDate(LocalDate.of(2027, 1, 10));
+        checkout.setUsedRoomOnCheckoutDate(true);
+        when(settlements.findByContract_Id(contractId)).thenReturn(Optional.of(checkout));
+        var error = assertThrows(ResponseStatusException.class,
+                () -> service.certify(contractId, 1, true, "Too soon"));
+        assertEquals(409, error.getStatusCode().value());
+        verify(snapshots, never()).save(any());
+    }
+
+    @Test
+    void refusesEarlyCheckoutCertificationWhenUsageIsUnknown() {
+        mockContract();
+        mockSnapshot();
+        contract.setStatus(ContractStatus.ENDED);
+        snapshot.setPeriodEndExclusive(LocalDate.of(2027, 2, 1));
+        CheckoutSettlement checkout = new CheckoutSettlement();
+        checkout.setCheckoutDate(LocalDate.of(2026, 12, 20));
+        when(settlements.findByContract_Id(contractId)).thenReturn(Optional.of(checkout));
+        var error = assertThrows(ResponseStatusException.class,
+                () -> service.certify(contractId, 1, true, "Legacy record"));
+        assertEquals(409, error.getStatusCode().value());
+        verify(snapshots, never()).save(any());
+    }
 }

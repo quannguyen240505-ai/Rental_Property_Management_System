@@ -27,6 +27,7 @@ public class OccupancyCertificationService {
     private final ContractOccupancyIntervalRepository occupancy;
     private final RentalContractAccessService access;
     private final Clock clock;
+    private final CheckoutSettlementRepository settlements;
 
 
     @Autowired
@@ -34,15 +35,10 @@ public class OccupancyCertificationService {
             RentalContractRepository contracts,
             BillingPeriodSnapshotRepository snapshots,
             ContractOccupancyIntervalRepository occupancy,
-            RentalContractAccessService access) {
-
-        this(
-                contracts,
-                snapshots,
-                occupancy,
-                access,
-                Clock.system(java.time.ZoneId.of("Asia/Ho_Chi_Minh"))
-        );
+            RentalContractAccessService access,
+            CheckoutSettlementRepository settlements) {
+        this(contracts, snapshots, occupancy, access, settlements,
+                Clock.system(java.time.ZoneId.of("Asia/Ho_Chi_Minh")));
     }
 
     // Constructor cho phép cố định thời gian khi test.
@@ -51,6 +47,7 @@ public class OccupancyCertificationService {
             BillingPeriodSnapshotRepository snapshots,
             ContractOccupancyIntervalRepository occupancy,
             RentalContractAccessService access,
+            CheckoutSettlementRepository settlements,
             Clock clock) {
 
         this.contracts = contracts;
@@ -58,6 +55,7 @@ public class OccupancyCertificationService {
         this.occupancy = occupancy;
         this.access = access;
         this.clock = clock;
+        this.settlements = settlements;
     }
 
     @Transactional
@@ -119,11 +117,29 @@ public class OccupancyCertificationService {
             throw conflict("Invalid billing period dates");
         }
 
-        // Only completed billing periods can be certified.
-        // Period end is exclusive.
+        // A period may be certified only after its effective billable end.
+        // Early checkout must have a recorded, completed settlement.
+        LocalDate effectiveEnd = end;
         if (end.isAfter(LocalDate.now(clock))) {
-            throw conflict(
-                    "Billing period has not ended yet");
+            if (contract.getStatus() != ContractStatus.ENDED) {
+                throw conflict("Billing period has not ended yet");
+            }
+            CheckoutSettlement checkout = settlements.findByContract_Id(contractId)
+                    .orElseThrow(() -> conflict("Billing period has not ended yet"));
+            if (checkout.getCheckoutDate() == null
+                    || checkout.getUsedRoomOnCheckoutDate() == null) {
+                throw conflict("Checkout day usage is unknown");
+            }
+            LocalDate checkoutEnd = checkout.getUsedRoomOnCheckoutDate()
+                    ? checkout.getCheckoutDate().plusDays(1)
+                    : checkout.getCheckoutDate();
+            if (!checkoutEnd.isAfter(start) || checkoutEnd.isAfter(LocalDate.now(clock))
+                    || !checkoutEnd.isBefore(end)
+                    || (contract.getEndDate() != null
+                        && checkoutEnd.isAfter(contract.getEndDate()))) {
+                throw conflict("Billing period has not ended yet");
+            }
+            effectiveEnd = checkoutEnd;
         }
 
         if (contract.getStartDate() == null ||
@@ -178,7 +194,7 @@ public class OccupancyCertificationService {
             ).add(interval);
 
             boolean overlaps =
-                    from.isBefore(end) &&
+                    from.isBefore(effectiveEnd) &&
                             (to == null || to.isAfter(start));
 
             if (overlaps) {

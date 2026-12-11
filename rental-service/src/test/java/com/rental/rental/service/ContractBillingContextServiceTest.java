@@ -228,4 +228,60 @@ class ContractBillingContextServiceTest {
         assertEquals(2, result.occupants().size());
         assertEquals(LocalDate.of(2026, 2, 28), result.occupants().get(1).occupiedFrom());
     }
+    private ContractBillingContextResponse earlyCheckoutContext(Boolean used, LocalDate date) {
+        RentalContract c = contract();
+        c.setStatus(ContractStatus.ENDED);
+        when(contracts.findById(contractId)).thenReturn(Optional.of(c));
+        when(rooms.verifiedPropertyId(roomId)).thenReturn(propertyId);
+        BillingPeriodSnapshot snapshot = new BillingPeriodSnapshot();
+        snapshot.setPeriodNumber(1);
+        snapshot.setPeriodStart(LocalDate.of(2026, 1, 31));
+        snapshot.setPeriodEndExclusive(LocalDate.of(2026, 2, 28));
+        snapshot.setRentAmount(2_000_000L);
+        snapshot.setTermsVersion(1);
+        snapshot.setOccupancyCertified(true);
+        when(snapshots.findByContract_IdAndPeriodNumber(contractId, 1))
+                .thenReturn(Optional.of(snapshot));
+        CheckoutSettlement checkout = new CheckoutSettlement();
+        checkout.setCheckoutDate(date);
+        checkout.setUsedRoomOnCheckoutDate(used);
+        when(settlements.findByContract_Id(contractId)).thenReturn(Optional.of(checkout));
+        if (used != null && date.isAfter(snapshot.getPeriodStart())) {
+            ContractOccupancyInterval primary = new ContractOccupancyInterval();
+            primary.setOccupantId(tenantId);
+            primary.setPrimary(true);
+            primary.setOccupiedFrom(snapshot.getPeriodStart());
+            when(occupancy.findByContract_IdOrderByOccupiedFromAsc(contractId))
+                    .thenReturn(List.of(primary));
+        }
+        return service.get(contractId, 1);
+    }
+
+    @Test
+    void earlyCheckoutUsedDayIncludesCheckoutDate() {
+        var context = earlyCheckoutContext(true, LocalDate.of(2026, 2, 10));
+        assertEquals(LocalDate.of(2026, 2, 11), context.billableUntilExclusive());
+        assertEquals(LocalDate.of(2026, 2, 11), context.occupants().get(0).occupiedToExclusive());
+    }
+
+    @Test
+    void earlyCheckoutUnusedDayExcludesCheckoutDate() {
+        var context = earlyCheckoutContext(false, LocalDate.of(2026, 2, 10));
+        assertEquals(LocalDate.of(2026, 2, 10), context.billableUntilExclusive());
+    }
+
+    @Test
+    void earlyCheckoutLegacyUnknownUsageFailsClosed() {
+        var error = assertThrows(ResponseStatusException.class,
+                () -> earlyCheckoutContext(null, LocalDate.of(2026, 2, 10)));
+        assertEquals(409, error.getStatusCode().value());
+    }
+
+    @Test
+    void checkoutAtPeriodStartWithoutUsageHasNoBillableDays() {
+        var error = assertThrows(ResponseStatusException.class,
+                () -> earlyCheckoutContext(false, LocalDate.of(2026, 1, 31)));
+        assertEquals(409, error.getStatusCode().value());
+        assertTrue(error.getReason().contains("no billable days"));
+    }
 }

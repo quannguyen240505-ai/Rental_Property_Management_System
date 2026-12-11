@@ -93,13 +93,24 @@ public class ContractBillingContextService {
             throw missing("Occupancy history is not certified for this period");
         }
 
-        // Contract endDate is treated as an exclusive boundary; checkoutDate semantics
-        // still require product-owner confirmation before prorating an early checkout.
+        // All boundaries are exclusive. The checkout date is included only if used.
         LocalDate billableUntil = min(periodEndExclusive, contract.getEndDate());
         Optional<CheckoutSettlement> settlement = settlements.findByContract_Id(contractId);
-        if (settlement.isPresent() && settlement.get().getCheckoutDate() != null
-                && settlement.get().getCheckoutDate().isBefore(periodEndExclusive)) {
-            throw missing("Checkout date exclusivity is not confirmed; cannot compute billableUntilExclusive safely");
+        if (settlement.isPresent()) {
+            CheckoutSettlement checkout = settlement.get();
+            LocalDate checkoutDate = checkout.getCheckoutDate();
+            if (checkoutDate == null) {
+                throw missing("Checkout date is missing");
+            }
+            if (checkoutDate.isBefore(periodEndExclusive)) {
+                Boolean usedOnCheckoutDate = checkout.getUsedRoomOnCheckoutDate();
+                if (usedOnCheckoutDate == null) {
+                    throw missing("Checkout day usage is unknown");
+                }
+                LocalDate checkoutEndExclusive = usedOnCheckoutDate
+                        ? checkoutDate.plusDays(1) : checkoutDate;
+                billableUntil = min(billableUntil, checkoutEndExclusive);
+            }
         }
         if (!billableUntil.isAfter(periodStart)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Billing period has no billable days");
