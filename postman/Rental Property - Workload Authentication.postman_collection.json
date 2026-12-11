@@ -1,0 +1,1836 @@
+{
+  "info": {
+    "_postman_id": "6449d294-4669-423a-be4c-22b7c95b0109",
+    "name": "Rental Property - Workload Authentication",
+    "description": "Workload Authentication local test - Rental Property Management System.\n\nImport collection va environment Rental Workload - LOCAL. Chon environment do. Dien 3 secret goc trong gia tri local: checkoutSecret, reconciliationSecret, outboxSecret. Khong chia se hoac export secret/token da dien.\n\nChay Registry, Auth, Billing, Gateway tren loopback va MySQL test 3307. Auth Workload=true, issuer http://127.0.0.1:8081, kid local-test-1, TTL=300, 3 clients enabled.\n\nChay tung folder/request theo thu tu. KHONG Run All mot lan vi M05, M06, M07 va M09 co precondition/restart/doi TTL/doi audience. M02 can verifier RSA local (decode JWT khong phai verify signature). M09 can chay them 3 collection regression cu.\n\nSau test khoi phuc audience billing-service, TTL 300, va tat Billing internal neu chua can tich hop. Xoa token/secret local khi khong dung nua. Khong chup anh raw access_token, Authorization, password hay secret.\n\nCan cu: docs/setup/WORKLOAD_AUTHENTICATION_TESTING.md (WA-M01..WA-M09) do nguoi dung cung cap. Chua chay collection tren may local.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "_exporter_id": "58441890",
+    "_collection_link": "https://go.postman.co/collection/58441890-6449d294-4669-423a-be4c-22b7c95b0109?source=collection_link"
+  },
+  "item": [
+    {
+      "name": "WA-M01 - Cap token cho ba client",
+      "item": [
+        {
+          "name": "WA-M01.1 - payment-checkout",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "",
+                  "const expectedScopes = [\"billing.reservations.reserve\", \"billing.reservations.read\", \"billing.reservations.prepare\"];",
+                  "const expectedClient = \"payment-checkout\";",
+                  "const expectedTtl = 300;",
+                  "function jwtPart(part) {",
+                  "    const normalized = part.replace(/-/g, \"+\").replace(/_/g, \"/\");",
+                  "    return JSON.parse(require(\"buffer\").Buffer.from(normalized, \"base64\").toString(\"utf8\"));",
+                  "}",
+                  "function decodeJwt(token) {",
+                  "    pm.expect(token).to.be.a(\"string\");",
+                  "    const parts = token.split(\".\");",
+                  "    pm.expect(parts).to.have.lengthOf(3);",
+                  "    pm.expect(parts[2]).to.not.be.empty;",
+                  "    return { header: jwtPart(parts[0]), claims: jwtPart(parts[1]) };",
+                  "}",
+                  "",
+                  "pm.test(\"OAuth token response: four fields, Bearer, TTL and scope\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const d = pm.response.json();",
+                  "    pm.expect(Object.keys(d)).to.have.members([\"access_token\", \"token_type\", \"expires_in\", \"scope\"]);",
+                  "    pm.expect(d.access_token).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(d.token_type).to.eql(\"Bearer\");",
+                  "    pm.expect(d.expires_in).to.eql(expectedTtl);",
+                  "    pm.expect(d.scope.split(/\\s+/)).to.have.members(expectedScopes);",
+                  "});",
+                  "",
+                  "pm.test(\"JWT header and claims (decode only, not signature verification)\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const d = pm.response.json();",
+                  "    const decoded = decodeJwt(d.access_token);",
+                  "    const h = decoded.header, c = decoded.claims;",
+                  "    pm.expect(h.alg).to.eql(\"RS256\");",
+                  "    pm.expect(h.typ).to.eql(\"at+jwt\");",
+                  "    pm.expect(h.kid).to.eql(pm.environment.get(\"expectedKid\"));",
+                  "    pm.expect(c.iss).to.eql(pm.environment.get(\"expectedIssuer\"));",
+                  "    pm.expect(Array.isArray(c.aud) ? c.aud : [c.aud]).to.eql([\"billing-service\"]);",
+                  "    pm.expect(c.sub).to.eql(expectedClient);",
+                  "    pm.expect(c.client_id).to.eql(expectedClient);",
+                  "    pm.expect(c.iat).to.be.a(\"number\");",
+                  "    pm.expect(c.exp).to.be.a(\"number\");",
+                  "    pm.expect(c.exp - c.iat).to.eql(expectedTtl);",
+                  "    pm.expect(c.jti).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(c.scope.split(/\\s+/)).to.have.members(expectedScopes);",
+                  "    pm.environment.set(\"checkoutToken\", d.access_token);",
+                  "});",
+                  "pm.test(\"Cache-Control no-store and Pragma no-cache\", function () {",
+                  "    pm.expect(pm.response.headers.get(\"Cache-Control\") || \"\").to.include(\"no-store\");",
+                  "    pm.expect(pm.response.headers.get(\"Pragma\") || \"\").to.include(\"no-cache\");",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "basic",
+              "basic": [
+                {
+                  "key": "username",
+                  "value": "payment-checkout",
+                  "type": "string"
+                },
+                {
+                  "key": "password",
+                  "value": "{{checkoutSecret}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "grant_type",
+                  "type": "text",
+                  "value": "client_credentials"
+                },
+                {
+                  "key": "scope",
+                  "type": "text",
+                  "value": "billing.reservations.reserve billing.reservations.read billing.reservations.prepare"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{authBase}}/oauth2/token",
+              "host": [
+                "{{authBase}}"
+              ],
+              "path": [
+                "oauth2",
+                "token"
+              ]
+            },
+            "description": "Basic Auth dung secret goc (khong dung BCrypt hash). Token se duoc luu vao bien checkoutToken."
+          },
+          "response": []
+        },
+        {
+          "name": "WA-M01.2 - payment-reconciliation",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "",
+                  "const expectedScopes = [\"billing.reservations.read\", \"billing.reservations.release\"];",
+                  "const expectedClient = \"payment-reconciliation\";",
+                  "const expectedTtl = 300;",
+                  "function jwtPart(part) {",
+                  "    const normalized = part.replace(/-/g, \"+\").replace(/_/g, \"/\");",
+                  "    return JSON.parse(require(\"buffer\").Buffer.from(normalized, \"base64\").toString(\"utf8\"));",
+                  "}",
+                  "function decodeJwt(token) {",
+                  "    pm.expect(token).to.be.a(\"string\");",
+                  "    const parts = token.split(\".\");",
+                  "    pm.expect(parts).to.have.lengthOf(3);",
+                  "    pm.expect(parts[2]).to.not.be.empty;",
+                  "    return { header: jwtPart(parts[0]), claims: jwtPart(parts[1]) };",
+                  "}",
+                  "",
+                  "pm.test(\"OAuth token response: four fields, Bearer, TTL and scope\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const d = pm.response.json();",
+                  "    pm.expect(Object.keys(d)).to.have.members([\"access_token\", \"token_type\", \"expires_in\", \"scope\"]);",
+                  "    pm.expect(d.access_token).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(d.token_type).to.eql(\"Bearer\");",
+                  "    pm.expect(d.expires_in).to.eql(expectedTtl);",
+                  "    pm.expect(d.scope.split(/\\s+/)).to.have.members(expectedScopes);",
+                  "});",
+                  "",
+                  "pm.test(\"JWT header and claims (decode only, not signature verification)\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const d = pm.response.json();",
+                  "    const decoded = decodeJwt(d.access_token);",
+                  "    const h = decoded.header, c = decoded.claims;",
+                  "    pm.expect(h.alg).to.eql(\"RS256\");",
+                  "    pm.expect(h.typ).to.eql(\"at+jwt\");",
+                  "    pm.expect(h.kid).to.eql(pm.environment.get(\"expectedKid\"));",
+                  "    pm.expect(c.iss).to.eql(pm.environment.get(\"expectedIssuer\"));",
+                  "    pm.expect(Array.isArray(c.aud) ? c.aud : [c.aud]).to.eql([\"billing-service\"]);",
+                  "    pm.expect(c.sub).to.eql(expectedClient);",
+                  "    pm.expect(c.client_id).to.eql(expectedClient);",
+                  "    pm.expect(c.iat).to.be.a(\"number\");",
+                  "    pm.expect(c.exp).to.be.a(\"number\");",
+                  "    pm.expect(c.exp - c.iat).to.eql(expectedTtl);",
+                  "    pm.expect(c.jti).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(c.scope.split(/\\s+/)).to.have.members(expectedScopes);",
+                  "    pm.environment.set(\"reconciliationToken\", d.access_token);",
+                  "});",
+                  "pm.test(\"Cache-Control no-store and Pragma no-cache\", function () {",
+                  "    pm.expect(pm.response.headers.get(\"Cache-Control\") || \"\").to.include(\"no-store\");",
+                  "    pm.expect(pm.response.headers.get(\"Pragma\") || \"\").to.include(\"no-cache\");",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "basic",
+              "basic": [
+                {
+                  "key": "username",
+                  "value": "payment-reconciliation",
+                  "type": "string"
+                },
+                {
+                  "key": "password",
+                  "value": "{{reconciliationSecret}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "grant_type",
+                  "type": "text",
+                  "value": "client_credentials"
+                },
+                {
+                  "key": "scope",
+                  "type": "text",
+                  "value": "billing.reservations.read billing.reservations.release"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{authBase}}/oauth2/token",
+              "host": [
+                "{{authBase}}"
+              ],
+              "path": [
+                "oauth2",
+                "token"
+              ]
+            },
+            "description": "Basic Auth dung secret goc (khong dung BCrypt hash). Token se duoc luu vao bien reconciliationToken."
+          },
+          "response": []
+        },
+        {
+          "name": "WA-M01.3 - payment-outbox",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "",
+                  "const expectedScopes = [\"billing.ledger.apply\", \"billing.ledger.ack.read\"];",
+                  "const expectedClient = \"payment-outbox\";",
+                  "const expectedTtl = 300;",
+                  "function jwtPart(part) {",
+                  "    const normalized = part.replace(/-/g, \"+\").replace(/_/g, \"/\");",
+                  "    return JSON.parse(require(\"buffer\").Buffer.from(normalized, \"base64\").toString(\"utf8\"));",
+                  "}",
+                  "function decodeJwt(token) {",
+                  "    pm.expect(token).to.be.a(\"string\");",
+                  "    const parts = token.split(\".\");",
+                  "    pm.expect(parts).to.have.lengthOf(3);",
+                  "    pm.expect(parts[2]).to.not.be.empty;",
+                  "    return { header: jwtPart(parts[0]), claims: jwtPart(parts[1]) };",
+                  "}",
+                  "",
+                  "pm.test(\"OAuth token response: four fields, Bearer, TTL and scope\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const d = pm.response.json();",
+                  "    pm.expect(Object.keys(d)).to.have.members([\"access_token\", \"token_type\", \"expires_in\", \"scope\"]);",
+                  "    pm.expect(d.access_token).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(d.token_type).to.eql(\"Bearer\");",
+                  "    pm.expect(d.expires_in).to.eql(expectedTtl);",
+                  "    pm.expect(d.scope.split(/\\s+/)).to.have.members(expectedScopes);",
+                  "});",
+                  "",
+                  "pm.test(\"JWT header and claims (decode only, not signature verification)\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const d = pm.response.json();",
+                  "    const decoded = decodeJwt(d.access_token);",
+                  "    const h = decoded.header, c = decoded.claims;",
+                  "    pm.expect(h.alg).to.eql(\"RS256\");",
+                  "    pm.expect(h.typ).to.eql(\"at+jwt\");",
+                  "    pm.expect(h.kid).to.eql(pm.environment.get(\"expectedKid\"));",
+                  "    pm.expect(c.iss).to.eql(pm.environment.get(\"expectedIssuer\"));",
+                  "    pm.expect(Array.isArray(c.aud) ? c.aud : [c.aud]).to.eql([\"billing-service\"]);",
+                  "    pm.expect(c.sub).to.eql(expectedClient);",
+                  "    pm.expect(c.client_id).to.eql(expectedClient);",
+                  "    pm.expect(c.iat).to.be.a(\"number\");",
+                  "    pm.expect(c.exp).to.be.a(\"number\");",
+                  "    pm.expect(c.exp - c.iat).to.eql(expectedTtl);",
+                  "    pm.expect(c.jti).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(c.scope.split(/\\s+/)).to.have.members(expectedScopes);",
+                  "    pm.environment.set(\"outboxToken\", d.access_token);",
+                  "});",
+                  "pm.test(\"Cache-Control no-store and Pragma no-cache\", function () {",
+                  "    pm.expect(pm.response.headers.get(\"Cache-Control\") || \"\").to.include(\"no-store\");",
+                  "    pm.expect(pm.response.headers.get(\"Pragma\") || \"\").to.include(\"no-cache\");",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "basic",
+              "basic": [
+                {
+                  "key": "username",
+                  "value": "payment-outbox",
+                  "type": "string"
+                },
+                {
+                  "key": "password",
+                  "value": "{{outboxSecret}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "grant_type",
+                  "type": "text",
+                  "value": "client_credentials"
+                },
+                {
+                  "key": "scope",
+                  "type": "text",
+                  "value": "billing.ledger.apply billing.ledger.ack.read"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{authBase}}/oauth2/token",
+              "host": [
+                "{{authBase}}"
+              ],
+              "path": [
+                "oauth2",
+                "token"
+              ]
+            },
+            "description": "Basic Auth dung secret goc (khong dung BCrypt hash). Token se duoc luu vao bien outboxToken."
+          },
+          "response": []
+        }
+      ],
+      "description": "Auth bat Workload, TTL 300, 3 client enabled. Chay 3 request; token hop le duoc luu vao environment local. Chay lai khi token het han."
+    },
+    {
+      "name": "WA-M02 - JWKS, claims va chu ky RSA",
+      "item": [
+        {
+          "name": "WA-M02.1 - GET JWKS",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "function jwtPart(part) {",
+                  "    const normalized = part.replace(/-/g, \"+\").replace(/_/g, \"/\");",
+                  "    return JSON.parse(require(\"buffer\").Buffer.from(normalized, \"base64\").toString(\"utf8\"));",
+                  "}",
+                  "function decodeJwt(token) {",
+                  "    pm.expect(token).to.be.a(\"string\");",
+                  "    const parts = token.split(\".\");",
+                  "    pm.expect(parts).to.have.lengthOf(3);",
+                  "    pm.expect(parts[2]).to.not.be.empty;",
+                  "    return { header: jwtPart(parts[0]), claims: jwtPart(parts[1]) };",
+                  "}",
+                  "pm.test(\"JWKS contains active RSA public key only\", function () {",
+                  "    const data = pm.response.json();",
+                  "    pm.expect(data.keys).to.be.an(\"array\").and.not.empty;",
+                  "    const active = data.keys.filter(k => k.kid === pm.environment.get(\"expectedKid\"));",
+                  "    pm.expect(active).to.have.lengthOf(1);",
+                  "    data.keys.forEach(k => {",
+                  "        pm.expect(Object.keys(k)).to.have.members([\"kty\", \"kid\", \"use\", \"alg\", \"n\", \"e\"]);",
+                  "        pm.expect(k.kty).to.eql(\"RSA\");",
+                  "        pm.expect(k.use).to.eql(\"sig\");",
+                  "        pm.expect(k.alg).to.eql(\"RS256\");",
+                  "        pm.expect(k.n).to.be.a(\"string\").and.not.empty;",
+                  "        pm.expect(k.e).to.be.a(\"string\").and.not.empty;",
+                  "    });",
+                  "});",
+                  "pm.test(\"All three issued token headers reference a published key\", function () {",
+                  "    const keys = pm.response.json().keys;",
+                  "    [\"checkoutToken\", \"reconciliationToken\", \"outboxToken\"].forEach(v => {",
+                  "        const t = pm.environment.get(v);",
+                  "        pm.expect(t, \"Run WA-M01 first: \" + v).to.be.a(\"string\").and.not.empty;",
+                  "        const h = decodeJwt(t).header;",
+                  "        pm.expect(keys.some(k => k.kid === h.kid && k.alg === h.alg)).to.eql(true);",
+                  "    });",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{authBase}}/oauth2/jwks",
+              "host": [
+                "{{authBase}}"
+              ],
+              "path": [
+                "oauth2",
+                "jwks"
+              ]
+            },
+            "description": "No Auth. Luu JSON public vao $waDir/jwks.json neu can verifier local."
+          },
+          "response": []
+        },
+        {
+          "name": "WA-M02.2 - Reissue checkout, new jti",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "",
+                  "const expectedScopes = [\"billing.reservations.reserve\", \"billing.reservations.read\", \"billing.reservations.prepare\"];",
+                  "const expectedClient = \"payment-checkout\";",
+                  "const expectedTtl = 300;",
+                  "function jwtPart(part) {",
+                  "    const normalized = part.replace(/-/g, \"+\").replace(/_/g, \"/\");",
+                  "    return JSON.parse(require(\"buffer\").Buffer.from(normalized, \"base64\").toString(\"utf8\"));",
+                  "}",
+                  "function decodeJwt(token) {",
+                  "    pm.expect(token).to.be.a(\"string\");",
+                  "    const parts = token.split(\".\");",
+                  "    pm.expect(parts).to.have.lengthOf(3);",
+                  "    pm.expect(parts[2]).to.not.be.empty;",
+                  "    return { header: jwtPart(parts[0]), claims: jwtPart(parts[1]) };",
+                  "}",
+                  "",
+                  "pm.test(\"OAuth token response: four fields, Bearer, TTL and scope\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const d = pm.response.json();",
+                  "    pm.expect(Object.keys(d)).to.have.members([\"access_token\", \"token_type\", \"expires_in\", \"scope\"]);",
+                  "    pm.expect(d.access_token).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(d.token_type).to.eql(\"Bearer\");",
+                  "    pm.expect(d.expires_in).to.eql(expectedTtl);",
+                  "    pm.expect(d.scope.split(/\\s+/)).to.have.members(expectedScopes);",
+                  "});",
+                  "",
+                  "pm.test(\"JWT header and claims (decode only, not signature verification)\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const d = pm.response.json();",
+                  "    const decoded = decodeJwt(d.access_token);",
+                  "    const h = decoded.header, c = decoded.claims;",
+                  "    pm.expect(h.alg).to.eql(\"RS256\");",
+                  "    pm.expect(h.typ).to.eql(\"at+jwt\");",
+                  "    pm.expect(h.kid).to.eql(pm.environment.get(\"expectedKid\"));",
+                  "    pm.expect(c.iss).to.eql(pm.environment.get(\"expectedIssuer\"));",
+                  "    pm.expect(Array.isArray(c.aud) ? c.aud : [c.aud]).to.eql([\"billing-service\"]);",
+                  "    pm.expect(c.sub).to.eql(expectedClient);",
+                  "    pm.expect(c.client_id).to.eql(expectedClient);",
+                  "    pm.expect(c.iat).to.be.a(\"number\");",
+                  "    pm.expect(c.exp).to.be.a(\"number\");",
+                  "    pm.expect(c.exp - c.iat).to.eql(expectedTtl);",
+                  "    pm.expect(c.jti).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(c.scope.split(/\\s+/)).to.have.members(expectedScopes);",
+                  "    const previous = pm.environment.get(\"checkoutToken\");",
+                  "    pm.expect(previous, \"Run WA-M01.1 first\").to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(c.jti).to.not.eql(decodeJwt(previous).claims.jti);",
+                  "    pm.environment.set(\"checkoutToken\", d.access_token);",
+                  "});",
+                  "pm.test(\"Cache-Control no-store and Pragma no-cache\", function () {",
+                  "    pm.expect(pm.response.headers.get(\"Cache-Control\") || \"\").to.include(\"no-store\");",
+                  "    pm.expect(pm.response.headers.get(\"Pragma\") || \"\").to.include(\"no-cache\");",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "basic",
+              "basic": [
+                {
+                  "key": "username",
+                  "value": "payment-checkout",
+                  "type": "string"
+                },
+                {
+                  "key": "password",
+                  "value": "{{checkoutSecret}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "grant_type",
+                  "type": "text",
+                  "value": "client_credentials"
+                },
+                {
+                  "key": "scope",
+                  "type": "text",
+                  "value": "billing.reservations.reserve billing.reservations.read billing.reservations.prepare"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{authBase}}/oauth2/token",
+              "host": [
+                "{{authBase}}"
+              ],
+              "path": [
+                "oauth2",
+                "token"
+              ]
+            },
+            "description": "Chay sau M01.1; so sanh jti voi token truoc va cap nhat checkoutToken."
+          },
+          "response": []
+        }
+      ],
+      "description": "Chay sau M01. M02.1 kiem tra JWKS public-only va kid; M02.2 cap lai token checkout de kiem tra jti khac. Day CHUA phai xac minh chu ky. Dung trinh VerifyWorkloadJwt.java (Nimbus) tai docs/setup/WORKLOAD_AUTHENTICATION_TESTING.md de xac minh chu ky cua ca 3 token tren may local. Khong dua token len website decode JWT."
+    },
+    {
+      "name": "WA-M03 - Sai client secret",
+      "item": [
+        {
+          "name": "WA-M03.1 - Invalid client secret",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"HTTP 401\", function () { pm.response.to.have.status(401); });",
+                  "pm.test(\"OAuth error: invalid_client\", function () {",
+                  "    pm.expect(pm.response.json().error).to.eql(\"invalid_client\");",
+                  "});",
+                  "pm.test(\"Cache-Control no-store and Pragma no-cache\", function () {",
+                  "    pm.expect(pm.response.headers.get(\"Cache-Control\") || \"\").to.include(\"no-store\");",
+                  "    pm.expect(pm.response.headers.get(\"Pragma\") || \"\").to.include(\"no-cache\");",
+                  "});",
+                  "pm.test(\"Basic authentication challenge\", function () {",
+                  "    pm.expect(pm.response.headers.get(\"WWW-Authenticate\") || \"\").to.match(/^Basic\\b/i);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "basic",
+              "basic": [
+                {
+                  "key": "username",
+                  "value": "payment-checkout",
+                  "type": "string"
+                },
+                {
+                  "key": "password",
+                  "value": "{{auth_password_077h}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "grant_type",
+                  "type": "text",
+                  "value": "client_credentials"
+                },
+                {
+                  "key": "scope",
+                  "type": "text",
+                  "value": "billing.reservations.reserve billing.reservations.read billing.reservations.prepare"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{authBase}}/oauth2/token",
+              "host": [
+                "{{authBase}}"
+              ],
+              "path": [
+                "oauth2",
+                "token"
+              ]
+            },
+            "description": "Dung secret test sai co chu dich."
+          },
+          "response": []
+        }
+      ],
+      "description": "Auth bat, checkout enabled."
+    },
+    {
+      "name": "WA-M04 - Scope khong duoc cap",
+      "item": [
+        {
+          "name": "WA-M04.1 - Forbidden scope",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"HTTP 400\", function () { pm.response.to.have.status(400); });",
+                  "pm.test(\"OAuth error: invalid_scope\", function () {",
+                  "    pm.expect(pm.response.json().error).to.eql(\"invalid_scope\");",
+                  "});",
+                  "pm.test(\"Cache-Control no-store and Pragma no-cache\", function () {",
+                  "    pm.expect(pm.response.headers.get(\"Cache-Control\") || \"\").to.include(\"no-store\");",
+                  "    pm.expect(pm.response.headers.get(\"Pragma\") || \"\").to.include(\"no-cache\");",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "basic",
+              "basic": [
+                {
+                  "key": "username",
+                  "value": "payment-checkout",
+                  "type": "string"
+                },
+                {
+                  "key": "password",
+                  "value": "{{checkoutSecret}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "grant_type",
+                  "type": "text",
+                  "value": "client_credentials"
+                },
+                {
+                  "key": "scope",
+                  "type": "text",
+                  "value": "billing.reservations.release"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{authBase}}/oauth2/token",
+              "host": [
+                "{{authBase}}"
+              ],
+              "path": [
+                "oauth2",
+                "token"
+              ]
+            },
+            "description": "Yeu cau scope cua reconciliation."
+          },
+          "response": []
+        },
+        {
+          "name": "WA-M04.2 - Empty scope",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"HTTP 400\", function () { pm.response.to.have.status(400); });",
+                  "pm.test(\"OAuth error: invalid_scope\", function () {",
+                  "    pm.expect(pm.response.json().error).to.eql(\"invalid_scope\");",
+                  "});",
+                  "pm.test(\"Cache-Control no-store and Pragma no-cache\", function () {",
+                  "    pm.expect(pm.response.headers.get(\"Cache-Control\") || \"\").to.include(\"no-store\");",
+                  "    pm.expect(pm.response.headers.get(\"Pragma\") || \"\").to.include(\"no-cache\");",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "basic",
+              "basic": [
+                {
+                  "key": "username",
+                  "value": "payment-checkout",
+                  "type": "string"
+                },
+                {
+                  "key": "password",
+                  "value": "{{checkoutSecret}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "grant_type",
+                  "type": "text",
+                  "value": "client_credentials"
+                },
+                {
+                  "key": "scope",
+                  "type": "text",
+                  "value": ""
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{authBase}}/oauth2/token",
+              "host": [
+                "{{authBase}}"
+              ],
+              "path": [
+                "oauth2",
+                "token"
+              ]
+            },
+            "description": "Gui scope rong."
+          },
+          "response": []
+        }
+      ],
+      "description": "Checkout khong duoc phep release; scope bat buoc co gia tri."
+    },
+    {
+      "name": "WA-M05 - Audience sai (can restart Billing)",
+      "item": [
+        {
+          "name": "WA-M05.1 - Auth rejects audience override",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"HTTP 400\", function () { pm.response.to.have.status(400); });",
+                  "pm.test(\"OAuth error: invalid_request\", function () {",
+                  "    pm.expect(pm.response.json().error).to.eql(\"invalid_request\");",
+                  "});",
+                  "pm.test(\"Cache-Control no-store and Pragma no-cache\", function () {",
+                  "    pm.expect(pm.response.headers.get(\"Cache-Control\") || \"\").to.include(\"no-store\");",
+                  "    pm.expect(pm.response.headers.get(\"Pragma\") || \"\").to.include(\"no-cache\");",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "basic",
+              "basic": [
+                {
+                  "key": "username",
+                  "value": "payment-checkout",
+                  "type": "string"
+                },
+                {
+                  "key": "password",
+                  "value": "{{checkoutSecret}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "grant_type",
+                  "type": "text",
+                  "value": "client_credentials"
+                },
+                {
+                  "key": "scope",
+                  "type": "text",
+                  "value": "billing.reservations.read"
+                },
+                {
+                  "key": "audience",
+                  "type": "text",
+                  "value": "another-service"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{authBase}}/oauth2/token",
+              "host": [
+                "{{authBase}}"
+              ],
+              "path": [
+                "oauth2",
+                "token"
+              ]
+            },
+            "description": "Them audience=another-service."
+          },
+          "response": []
+        },
+        {
+          "name": "WA-M05.2 - Billing rejects wrong audience",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"HTTP 401\", function () { pm.response.to.have.status(401); });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{checkoutToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{billingBase}}/internal/payment-reservations/{{reservationId}}",
+              "host": [
+                "{{billingBase}}"
+              ],
+              "path": [
+                "internal",
+                "payment-reservations",
+                "{{reservationId}}"
+              ]
+            },
+            "description": "Bat Billing internal, doi audience another-service va restart truoc khi Send. Token checkout phai con han. Sau test khoi phuc audience."
+          },
+          "response": []
+        }
+      ],
+      "description": "M05.1 Auth tu choi audience override. Truoc M05.2: Billing INTERNAL_ENABLED=true, WORKLOAD_BILLING_AUDIENCE=another-service, restart Billing; cap lai checkout token neu het han. Sau M05.2 tra audience ve billing-service, restart. Chi chay tren test local."
+    },
+    {
+      "name": "WA-M06 - Billing security chain (can restart Billing)",
+      "item": [
+        {
+          "name": "WA-M06.1 - Gate OFF: checkout denied",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"HTTP 401\", function () { pm.response.to.have.status(401); });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{checkoutToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{billingBase}}/internal/payment-reservations/{{reservationId}}",
+              "host": [
+                "{{billingBase}}"
+              ],
+              "path": [
+                "internal",
+                "payment-reservations",
+                "{{reservationId}}"
+              ]
+            },
+            "description": "WORKLOAD_BILLING_INTERNAL_ENABLED=false; restart Billing."
+          },
+          "response": []
+        },
+        {
+          "name": "WA-M06.2 - Gate ON: checkout passes security",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"HTTP 404\", function () { pm.response.to.have.status(404); });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{checkoutToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{billingBase}}/internal/payment-reservations/{{reservationId}}",
+              "host": [
+                "{{billingBase}}"
+              ],
+              "path": [
+                "internal",
+                "payment-reservations",
+                "{{reservationId}}"
+              ]
+            },
+            "description": "WORKLOAD_BILLING_INTERNAL_ENABLED=true; restart Billing. 404 ky vong vi chua co controller."
+          },
+          "response": []
+        },
+        {
+          "name": "WA-M06.3 - Gate ON: outbox forbidden",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"HTTP 403\", function () { pm.response.to.have.status(403); });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{outboxToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{billingBase}}/internal/payment-reservations/{{reservationId}}",
+              "host": [
+                "{{billingBase}}"
+              ],
+              "path": [
+                "internal",
+                "payment-reservations",
+                "{{reservationId}}"
+              ]
+            },
+            "description": "Gate true; outbox khong co scope billing.reservations.read."
+          },
+          "response": []
+        },
+        {
+          "name": "WA-M06.4 - Gate ON: missing bearer",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"HTTP 401\", function () { pm.response.to.have.status(401); });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{billingBase}}/internal/payment-reservations/{{reservationId}}",
+              "host": [
+                "{{billingBase}}"
+              ],
+              "path": [
+                "internal",
+                "payment-reservations",
+                "{{reservationId}}"
+              ]
+            },
+            "description": "Gate true; khong gui Authorization."
+          },
+          "response": []
+        }
+      ],
+      "description": "Audience billing-service. Truoc M06.1 tat INTERNAL_ENABLED=false, restart Billing. Truoc M06.2-4 bat true, restart. Cap lai token checkout va outbox neu het han. 404 chi ky vong tren nhanh hien tai chua co controller production; neu da tich hop business controller, can doi chieu contract moi."
+    },
+    {
+      "name": "WA-M07 - Token het han (can restart Auth)",
+      "item": [
+        {
+          "name": "WA-M07.1 - Issue 5 second token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "",
+                  "const expectedScopes = [\"billing.reservations.reserve\", \"billing.reservations.read\", \"billing.reservations.prepare\"];",
+                  "const expectedClient = \"payment-checkout\";",
+                  "const expectedTtl = 5;",
+                  "function jwtPart(part) {",
+                  "    const normalized = part.replace(/-/g, \"+\").replace(/_/g, \"/\");",
+                  "    return JSON.parse(require(\"buffer\").Buffer.from(normalized, \"base64\").toString(\"utf8\"));",
+                  "}",
+                  "function decodeJwt(token) {",
+                  "    pm.expect(token).to.be.a(\"string\");",
+                  "    const parts = token.split(\".\");",
+                  "    pm.expect(parts).to.have.lengthOf(3);",
+                  "    pm.expect(parts[2]).to.not.be.empty;",
+                  "    return { header: jwtPart(parts[0]), claims: jwtPart(parts[1]) };",
+                  "}",
+                  "",
+                  "pm.test(\"OAuth token response: four fields, Bearer, TTL and scope\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const d = pm.response.json();",
+                  "    pm.expect(Object.keys(d)).to.have.members([\"access_token\", \"token_type\", \"expires_in\", \"scope\"]);",
+                  "    pm.expect(d.access_token).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(d.token_type).to.eql(\"Bearer\");",
+                  "    pm.expect(d.expires_in).to.eql(expectedTtl);",
+                  "    pm.expect(d.scope.split(/\\s+/)).to.have.members(expectedScopes);",
+                  "});",
+                  "",
+                  "pm.test(\"JWT header and claims (decode only, not signature verification)\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    const d = pm.response.json();",
+                  "    const decoded = decodeJwt(d.access_token);",
+                  "    const h = decoded.header, c = decoded.claims;",
+                  "    pm.expect(h.alg).to.eql(\"RS256\");",
+                  "    pm.expect(h.typ).to.eql(\"at+jwt\");",
+                  "    pm.expect(h.kid).to.eql(pm.environment.get(\"expectedKid\"));",
+                  "    pm.expect(c.iss).to.eql(pm.environment.get(\"expectedIssuer\"));",
+                  "    pm.expect(Array.isArray(c.aud) ? c.aud : [c.aud]).to.eql([\"billing-service\"]);",
+                  "    pm.expect(c.sub).to.eql(expectedClient);",
+                  "    pm.expect(c.client_id).to.eql(expectedClient);",
+                  "    pm.expect(c.iat).to.be.a(\"number\");",
+                  "    pm.expect(c.exp).to.be.a(\"number\");",
+                  "    pm.expect(c.exp - c.iat).to.eql(expectedTtl);",
+                  "    pm.expect(c.jti).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(c.scope.split(/\\s+/)).to.have.members(expectedScopes);",
+                  "    pm.environment.set(\"expiredCheckoutToken\", d.access_token);",
+                  "});",
+                  "pm.test(\"Cache-Control no-store and Pragma no-cache\", function () {",
+                  "    pm.expect(pm.response.headers.get(\"Cache-Control\") || \"\").to.include(\"no-store\");",
+                  "    pm.expect(pm.response.headers.get(\"Pragma\") || \"\").to.include(\"no-cache\");",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "basic",
+              "basic": [
+                {
+                  "key": "username",
+                  "value": "payment-checkout",
+                  "type": "string"
+                },
+                {
+                  "key": "password",
+                  "value": "{{checkoutSecret}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "grant_type",
+                  "type": "text",
+                  "value": "client_credentials"
+                },
+                {
+                  "key": "scope",
+                  "type": "text",
+                  "value": "billing.reservations.reserve billing.reservations.read billing.reservations.prepare"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{authBase}}/oauth2/token",
+              "host": [
+                "{{authBase}}"
+              ],
+              "path": [
+                "oauth2",
+                "token"
+              ]
+            },
+            "description": "Doi WORKLOAD_AUTH_TOKEN_TTL_SECONDS=5 va restart Auth truoc khi Send."
+          },
+          "response": []
+        },
+        {
+          "name": "WA-M07.2 - Reject expired token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"HTTP 401\", function () { pm.response.to.have.status(401); });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{expiredCheckoutToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{billingBase}}/internal/payment-reservations/{{reservationId}}",
+              "host": [
+                "{{billingBase}}"
+              ],
+              "path": [
+                "internal",
+                "payment-reservations",
+                "{{reservationId}}"
+              ]
+            },
+            "description": "Chi Send sau it nhat 36 giay (TTL 5 + skew 30)."
+          },
+          "response": []
+        }
+      ],
+      "description": "Auth TTL=5, restart (giu nguyen RSA key/issuer); Billing gate true, audience billing-service. Chay M07.1; doi it nhat 36 giay ke tu luc cap token, chay M07.2. Tra TTL Auth ve 300 va restart sau test."
+    },
+    {
+      "name": "WA-M08 - Gateway chan endpoint noi bo",
+      "item": [
+        {
+          "name": "WA-M08.1 - Block /internal",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"HTTP 403\", function () { pm.response.to.have.status(403); });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gatewayBase}}/internal",
+              "host": [
+                "{{gatewayBase}}"
+              ],
+              "path": [
+                "internal"
+              ]
+            },
+            "description": "No Auth."
+          },
+          "response": []
+        },
+        {
+          "name": "WA-M08.2 - Block token endpoint",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"HTTP 403\", function () { pm.response.to.have.status(403); });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "grant_type",
+                  "type": "text",
+                  "value": "client_credentials"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{gatewayBase}}/oauth2/token",
+              "host": [
+                "{{gatewayBase}}"
+              ],
+              "path": [
+                "oauth2",
+                "token"
+              ]
+            },
+            "description": "No Auth; chi kiem tra namespace."
+          },
+          "response": []
+        },
+        {
+          "name": "WA-M08.3 - Block JWKS endpoint",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"HTTP 403\", function () { pm.response.to.have.status(403); });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gatewayBase}}/oauth2/jwks",
+              "host": [
+                "{{gatewayBase}}"
+              ],
+              "path": [
+                "oauth2",
+                "jwks"
+              ]
+            },
+            "description": "No Auth."
+          },
+          "response": []
+        },
+        {
+          "name": "WA-M08.4 - Block token preflight",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"HTTP 403\", function () { pm.response.to.have.status(403); });"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "OPTIONS",
+            "header": [
+              {
+                "key": "Origin",
+                "value": "http://localhost:4200",
+                "type": "text"
+              },
+              {
+                "key": "Access-Control-Request-Method",
+                "value": "POST",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{gatewayBase}}/oauth2/token",
+              "host": [
+                "{{gatewayBase}}"
+              ],
+              "path": [
+                "oauth2",
+                "token"
+              ]
+            },
+            "description": "CORS preflight cho token endpoint."
+          },
+          "response": []
+        }
+      ],
+      "description": "Gateway dang chay. Ca 4 request phai bi chan 403. Khong gui credential that qua Gateway."
+    },
+    {
+      "name": "WA-M09 - User Authentication regression",
+      "item": [
+        {
+          "name": "WA-M09.0 - Login User",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\r\n    \"username\": \"{{testUsername}}\",\r\n    \"password\": \"{{testPassword}}\"\r\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{gatewayBase}}/api/auth/login",
+              "host": [
+                "{{gatewayBase}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "WA-M09.0B - Verify User JWT",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{userToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gatewayBase}}/api/users/me",
+              "host": [
+                "{{gatewayBase}}"
+              ],
+              "path": [
+                "api",
+                "users",
+                "me"
+              ]
+            },
+            "description": "checkoutToken con han; JWT workload khong the dung cho user API."
+          },
+          "response": []
+        },
+        {
+          "name": "WA-M09.0C - Issue fresh checkout JWT",
+          "request": {
+            "auth": {
+              "type": "basic",
+              "basic": [
+                {
+                  "key": "username",
+                  "value": "payment-checkout",
+                  "type": "string"
+                },
+                {
+                  "key": "password",
+                  "value": "{{checkoutSecret}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "grant_type",
+                  "type": "text",
+                  "value": "client_credentials"
+                },
+                {
+                  "key": "scope",
+                  "type": "text",
+                  "value": "billing.reservations.read"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{authBase}}/oauth2/token",
+              "host": [
+                "{{authBase}}"
+              ],
+              "path": [
+                "oauth2",
+                "token"
+              ]
+            },
+            "description": "Basic Auth dung secret goc (khong dung BCrypt hash). Token se duoc luu vao bien checkoutToken."
+          },
+          "response": []
+        },
+        {
+          "name": "WA-M09.0D - Verify checkout JWT at Billing",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{checkoutToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{billingBase}}/internal/payment-reservations/{{reservationId}}",
+              "host": [
+                "{{billingBase}}"
+              ],
+              "path": [
+                "internal",
+                "payment-reservations",
+                "{{reservationId}}"
+              ]
+            },
+            "description": "Expected HTTP 404 on dev. The JWT passed Billing security and reached MVC while the business controller is absent."
+          },
+          "response": []
+        },
+        {
+          "name": "WA-M09.1 - User JWT denied by internal Billing",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{userToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{billingBase}}/internal/payment-reservations/{{reservationId}}",
+              "host": [
+                "{{billingBase}}"
+              ],
+              "path": [
+                "internal",
+                "payment-reservations",
+                "{{reservationId}}"
+              ]
+            },
+            "description": "userToken la User JWT HS256 hop le, chua het han; Billing gate true."
+          },
+          "response": []
+        },
+        {
+          "name": "WA-M09.2 - Workload JWT denied by user API",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{checkoutToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gatewayBase}}/api/users/me",
+              "host": [
+                "{{gatewayBase}}"
+              ],
+              "path": [
+                "api",
+                "users",
+                "me"
+              ]
+            },
+            "description": "checkoutToken con han; JWT workload khong the dung cho user API."
+          },
+          "response": []
+        }
+      ],
+      "description": "Run this folder from Login User in one Collection Runner iteration with Billing workload security enabled. Both tokens are issued in this run and must pass the positive controls before the cross-domain checks.",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function decodeJwt(token) {",
+              "    if (typeof token !== \"string\" || !/^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$/.test(token)) return null;",
+              "    const fromPart = part => JSON.parse(require(\"buffer\").Buffer.from(",
+              "        part.replace(/-/g, \"+\").replace(/_/g, \"/\"), \"base64\").toString(\"utf8\"));",
+              "    try {",
+              "        const [header, claims] = token.split(\".\");",
+              "        return {header: fromPart(header), claims: fromPart(claims)};",
+              "    } catch {",
+              "        return null;",
+              "    }",
+              "}",
+              "",
+              "function current(jwt, algorithm) {",
+              "    return jwt?.header?.alg === algorithm && Number.isSafeInteger(jwt.claims?.exp)",
+              "        && jwt.claims.exp > Date.now() / 1000;",
+              "}",
+              "",
+              "function validUser(jwt, id) {",
+              "    return current(jwt, \"HS256\") && typeof id === \"string\" && id.length > 0 && jwt.claims.sub === id;",
+              "}",
+              "",
+              "function validCheckout(jwt) {",
+              "    if (!current(jwt, \"RS256\")) return false;",
+              "    const {header, claims} = jwt;",
+              "    const audience = Array.isArray(claims.aud) ? claims.aud : [claims.aud];",
+              "    return header.typ === \"at+jwt\" && typeof header.kid === \"string\" && header.kid.length > 0",
+              "        && header.kid === pm.environment.get(\"expectedKid\")",
+              "        && typeof claims.iss === \"string\" && claims.iss.length > 0",
+              "        && claims.iss === pm.environment.get(\"expectedIssuer\")",
+              "        && audience.length === 1 && audience[0] === \"billing-service\"",
+              "        && claims.sub === \"payment-checkout\" && claims.client_id === \"payment-checkout\"",
+              "        && claims.scope === \"billing.reservations.read\";",
+              "}",
+              "",
+              "const step = pm.info.requestName.split(\" - \")[0];",
+              "const stageKey = \"waM09Stage\";",
+              "",
+              "function blockRequest(message) {",
+              "    pm.variables.set(stageKey, \"failed\");",
+              "    pm.variables.set(\"userToken\", \"\");",
+              "    pm.variables.set(\"checkoutToken\", \"\");",
+              "    pm.execution.setNextRequest(null);",
+              "    pm.test(\"WA-M09 precondition\", () => { throw new Error(message); });",
+              "    pm.execution.skipRequest();",
+              "}",
+              "",
+              "if (step === \"WA-M09.0\") {",
+              "    pm.environment.unset(\"userToken\");",
+              "    pm.variables.set(\"userToken\", \"\");",
+              "    pm.variables.set(\"checkoutToken\", \"\");",
+              "    pm.variables.unset(\"waM09UserId\");",
+              "    pm.variables.unset(\"waM09UserRole\");",
+              "    pm.variables.set(stageKey, \"started\");",
+              "    if (!pm.environment.get(\"testUsername\") || !pm.environment.get(\"testPassword\")) {",
+              "        blockRequest(\"Set local testUsername and testPassword before running WA-M09.\");",
+              "    }",
+              "} else {",
+              "    const requiredStage = {",
+              "        \"WA-M09.0B\": \"user-issued\",",
+              "        \"WA-M09.0C\": \"user-verified\",",
+              "        \"WA-M09.0D\": \"checkout-issued\",",
+              "        \"WA-M09.1\": \"checkout-verified\",",
+              "        \"WA-M09.2\": \"billing-denied-user\"",
+              "    };",
+              "    const user = decodeJwt(pm.variables.get(\"userToken\"));",
+              "    const needsCheckout = [\"WA-M09.0D\", \"WA-M09.1\", \"WA-M09.2\"].includes(step);",
+              "    const checkoutReady = !needsCheckout || validCheckout(decodeJwt(pm.variables.get(\"checkoutToken\")));",
+              "    if (!requiredStage[step] || pm.variables.get(stageKey) !== requiredStage[step]",
+              "            || !validUser(user, pm.variables.get(\"waM09UserId\")) || !checkoutReady) {",
+              "        blockRequest(\"Run WA-M09 from Login User in one Runner iteration with fresh tokens and both positive controls.\");",
+              "    } else if (step === \"WA-M09.0C\" && (!pm.environment.get(\"checkoutSecret\")",
+              "            || !pm.environment.get(\"expectedIssuer\") || !pm.environment.get(\"expectedKid\"))) {",
+              "        blockRequest(\"Set local checkoutSecret, expectedIssuer and expectedKid before issuing the checkout JWT.\");",
+              "    }",
+              "}"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "function decodeJwt(token) {",
+              "    if (typeof token !== \"string\" || !/^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$/.test(token)) return null;",
+              "    const fromPart = part => JSON.parse(require(\"buffer\").Buffer.from(",
+              "        part.replace(/-/g, \"+\").replace(/_/g, \"/\"), \"base64\").toString(\"utf8\"));",
+              "    try {",
+              "        const [header, claims] = token.split(\".\");",
+              "        return {header: fromPart(header), claims: fromPart(claims)};",
+              "    } catch {",
+              "        return null;",
+              "    }",
+              "}",
+              "",
+              "function current(jwt, algorithm) {",
+              "    return jwt?.header?.alg === algorithm && Number.isSafeInteger(jwt.claims?.exp)",
+              "        && jwt.claims.exp > Date.now() / 1000;",
+              "}",
+              "",
+              "function validUser(jwt, id) {",
+              "    return current(jwt, \"HS256\") && typeof id === \"string\" && id.length > 0 && jwt.claims.sub === id;",
+              "}",
+              "",
+              "function validCheckout(jwt) {",
+              "    if (!current(jwt, \"RS256\")) return false;",
+              "    const {header, claims} = jwt;",
+              "    const audience = Array.isArray(claims.aud) ? claims.aud : [claims.aud];",
+              "    return header.typ === \"at+jwt\" && typeof header.kid === \"string\" && header.kid.length > 0",
+              "        && header.kid === pm.environment.get(\"expectedKid\")",
+              "        && typeof claims.iss === \"string\" && claims.iss.length > 0",
+              "        && claims.iss === pm.environment.get(\"expectedIssuer\")",
+              "        && audience.length === 1 && audience[0] === \"billing-service\"",
+              "        && claims.sub === \"payment-checkout\" && claims.client_id === \"payment-checkout\"",
+              "        && claims.scope === \"billing.reservations.read\";",
+              "}",
+              "",
+              "const step = pm.info.requestName.split(\" - \")[0];",
+              "const stageKey = \"waM09Stage\";",
+              "",
+              "function jsonResponse() {",
+              "    try {",
+              "        return pm.response.json();",
+              "    } catch {",
+              "        throw new Error(\"Expected a JSON response.\");",
+              "    }",
+              "}",
+              "",
+              "function verify(name, nextStage, check) {",
+              "    pm.test(name, () => {",
+              "        try {",
+              "            if (pm.variables.get(stageKey) === \"failed\") throw new Error(\"WA-M09 precondition failed.\");",
+              "            check();",
+              "            pm.variables.set(stageKey, nextStage);",
+              "        } catch (error) {",
+              "            pm.variables.set(stageKey, \"failed\");",
+              "            pm.variables.set(\"userToken\", \"\");",
+              "            pm.variables.set(\"checkoutToken\", \"\");",
+              "            pm.execution.setNextRequest(null);",
+              "            throw error;",
+              "        }",
+              "    });",
+              "}",
+              "",
+              "switch (step) {",
+              "    case \"WA-M09.0\":",
+              "        verify(\"Login returns HTTP 200 and a fresh HS256 user JWT\", \"user-issued\", () => {",
+              "            pm.response.to.have.status(200);",
+              "            const data = jsonResponse();",
+              "            pm.expect(data?.tokenType === \"Bearer\", \"Expected user bearer token\").to.be.true;",
+              "            const jwt = decodeJwt(data.accessToken);",
+              "            pm.expect(validUser(jwt, data.userId), \"Expected a current HS256 JWT for the login user\").to.be.true;",
+              "            pm.expect(typeof data.role === \"string\" && Array.isArray(jwt.claims.roles)",
+              "                && jwt.claims.roles.includes(\"ROLE_\" + data.role), \"Expected the login role in the JWT\").to.be.true;",
+              "            pm.variables.set(\"userToken\", data.accessToken);",
+              "            pm.variables.set(\"waM09UserId\", data.userId);",
+              "            pm.variables.set(\"waM09UserRole\", data.role);",
+              "        });",
+              "        break;",
+              "    case \"WA-M09.0B\":",
+              "        verify(\"User JWT positive control returns HTTP 200 and the matching active profile\", \"user-verified\", () => {",
+              "            pm.response.to.have.status(200);",
+              "            const profile = jsonResponse();",
+              "            pm.expect(profile?.id === pm.variables.get(\"waM09UserId\"), \"Expected the same user ID\").to.be.true;",
+              "            pm.expect(typeof profile.username === \"string\" && profile.username.toLowerCase()",
+              "                === pm.environment.get(\"testUsername\").trim().toLowerCase(), \"Expected the login username\").to.be.true;",
+              "            pm.expect(profile.role === pm.variables.get(\"waM09UserRole\")",
+              "                && profile.status === \"ACTIVE\", \"Expected the matching role and ACTIVE status\").to.be.true;",
+              "        });",
+              "        break;",
+              "    case \"WA-M09.0C\":",
+              "        verify(\"Auth returns HTTP 200 and a fresh checkout JWT for Billing\", \"checkout-issued\", () => {",
+              "            pm.response.to.have.status(200);",
+              "            const data = jsonResponse();",
+              "            const token = decodeJwt(data?.access_token);",
+              "            pm.expect(data?.token_type === \"Bearer\" && data?.scope === \"billing.reservations.read\"",
+              "                && validCheckout(token), \"Expected a current RS256 checkout JWT with Billing audience and read scope\").to.be.true;",
+              "            pm.variables.set(\"checkoutToken\", data.access_token);",
+              "        });",
+              "        break;",
+              "    case \"WA-M09.0D\":",
+              "        verify(\"Billing positive control reaches MVC (HTTP 404, no business controller)\", \"checkout-verified\", () => {",
+              "            pm.response.to.have.status(404);",
+              "        });",
+              "        break;",
+              "    case \"WA-M09.1\":",
+              "        verify(\"Valid user JWT receives Billing security HTTP 401\", \"billing-denied-user\", () => {",
+              "            pm.response.to.have.status(401);",
+              "            const error = jsonResponse();",
+              "            pm.expect(error?.code === \"UNAUTHORIZED\" && error?.status === 401,",
+              "                \"Expected the Billing workload security error\").to.be.true;",
+              "        });",
+              "        break;",
+              "    case \"WA-M09.2\":",
+              "        verify(\"Valid checkout JWT receives HTTP 401 on the Gateway User API\", \"done\", () => {",
+              "            pm.response.to.have.status(401);",
+              "            pm.variables.set(\"userToken\", \"\");",
+              "            pm.variables.set(\"checkoutToken\", \"\");",
+              "        });",
+              "        break;",
+              "}"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "auth_password_077h",
+      "secret": true
+    }
+  ]
+}
