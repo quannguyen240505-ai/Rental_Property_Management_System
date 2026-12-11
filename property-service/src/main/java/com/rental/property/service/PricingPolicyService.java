@@ -1,0 +1,89 @@
+package com.rental.property.service;
+
+import com.rental.property.dto.PricingContract;
+import com.rental.property.entity.PricingPolicy;
+import com.rental.property.entity.Property;
+import com.rental.property.repository.PricingPolicyRepository;
+import com.rental.property.repository.PropertyRepository;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.*;
+
+@Service
+public class PricingPolicyService {
+    private final PropertyRepository properties;
+    private final PricingPolicyRepository policies;
+    public PricingPolicyService(PropertyRepository properties, PricingPolicyRepository policies) {
+        this.properties = properties;
+        this.policies = policies;
+    }
+
+    @Transactional(readOnly = true)
+    public PricingContract.Response read(UUID propertyId, LocalDate from, LocalDate to) {
+        if (from == null || to == null || !from.isBefore(to)) throw bad("from must be before to");
+        if (!properties.existsById(propertyId)) throw missing();
+        return new PricingContract.Response(propertyId, "VND",
+                policies.findOverlapping(propertyId, from, to).stream().map(PricingPolicy::toDto).toList());
+    }
+
+    /** Serialize writes per property, including the first version. Never rewrite old item prices. */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public PricingContract.Policy publish(UUID propertyId, UUID actor, PricingContract.Update request) {
+        if (request == null || request.effectiveFrom() == null) throw bad("effectiveFrom is required");
+        LocalDate start = request.effectiveFrom();
+        if (start.getYear() < 1000 || start.getYear() > 9999 || start.getDayOfMonth() != 1)
+            throw bad("effectiveFrom must be first day of a month (year 1000-9999)");
+        List<PricingContract.Item> items = normalize(request.items());
+        Property property = properties.findByIdForUpdate(propertyId).orElseThrow(PricingPolicyService::missing);
+        var last = policies.findFirstByProperty_IdOrderByEffectiveFromDesc(propertyId).orElse(null);
+        int version = 1;
+        if (last != null) {
+            if (start.equals(last.getEffectiveFrom()) && items.equals(last.toDto().items())) return last.toDto();
+            if (!start.isAfter(last.getEffectiveFrom())) throw conflict("Pricing period overlaps an existing version");
+            if (start.isBefore(LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"))))
+                throw conflict("New versions cannot change past pricing");
+            if (last.getEffectiveTo() != null) throw conflict("Latest policy is not open-ended");
+            last.closeAt(start);
+            version = Math.addExact(last.getVersion(), 1);
+        }
+        return policies.saveAndFlush(new PricingPolicy(property, version, start, actor, items)).toDto();
+    }
+
+    private static List<PricingContract.Item> normalize(List<PricingContract.ItemInput> inputs) {
+        if (inputs == null || inputs.isEmpty() || inputs.size() > 100) throw bad("items must contain 1 to 100 charges");
+        Map<String, PricingContract.Item> items = new TreeMap<>();
+        for (var input : inputs) {
+            if (input == null || input.chargeCode() == null || input.lineType() == null
+                    || input.unit() == null || input.description() == null || input.unitPrice() == null)
+                throw bad("All item fields are required");
+            String code = input.chargeCode().trim();
+            String desc = input.description().trim();
+            if (!code.matches("[A-Z][A-Z0-9_]{0,63}") || desc.isEmpty() || desc.length() > 255)
+                throw bad("Invalid chargeCode or description");
+            boolean valid = switch (input.lineType()) {
+                case "ELECTRICITY" -> code.equals("ELECTRICITY") && input.unit().equals("KWH");
+                case "WATER" -> code.equals("WATER") && input.unit().equals("M3");
+                case "SERVICE_FEE", "OTHER" -> !Set.of("ELECTRICITY", "WATER", "RENT").contains(code)
+                        && input.unit().equals("ROOM_MONTH");
+                default -> false;
+            };
+            if (!valid) throw bad("Invalid lineType, chargeCode or unit combination");
+            long amount;
+            try { amount = input.unitPrice().longValueExact(); }
+            catch (ArithmeticException ex) { throw bad("unitPrice must be an integer VND amount in Long range"); }
+            if (amount < 0) throw bad("unitPrice cannot be negative");
+            var item = new PricingContract.Item(code, input.lineType(), desc, input.unit(), amount);
+            if (items.putIfAbsent(code, item) != null) throw bad("Duplicate chargeCode: " + code);
+        }
+        return List.copyOf(items.values());
+    }
+
+    private static ResponseStatusException bad(String message) { return new ResponseStatusException(HttpStatus.BAD_REQUEST, message); }
+    private static ResponseStatusException conflict(String message) { return new ResponseStatusException(HttpStatus.CONFLICT, message); }
+    private static ResponseStatusException missing() { return new ResponseStatusException(HttpStatus.NOT_FOUND, "Property not found"); }
+}
