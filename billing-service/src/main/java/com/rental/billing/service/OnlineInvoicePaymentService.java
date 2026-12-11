@@ -9,6 +9,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import com.rental.billing.entity.Invoice;
+import com.rental.billing.notification.FinanceNotifications;
 import com.rental.billing.repository.InvoiceRepository;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -40,12 +41,14 @@ public class OnlineInvoicePaymentService {
     private final InvoiceRepository invoices;
     private final InvoicePaymentReservationService reservations;
     private final JdbcTemplate jdbc;
+    private final FinanceNotifications notifications;
 
     public OnlineInvoicePaymentService(InvoiceRepository invoices, InvoicePaymentReservationService reservations,
-                                       JdbcTemplate jdbc) {
+                                       JdbcTemplate jdbc, FinanceNotifications notifications) {
         this.invoices = invoices;
         this.reservations = reservations;
         this.jdbc = jdbc;
+        this.notifications = notifications;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW, isolation = Isolation.READ_COMMITTED)
@@ -107,6 +110,7 @@ public class OnlineInvoicePaymentService {
         jdbc.update("""
                 UPDATE billing_online_payment_decisions SET application_id = ? WHERE payment_transaction_id = ?
                 """, applicationId, transactionId);
+        notifications.paymentApplied(invoice, "online", event.paymentTransactionId());
         return accepted(event.eventId());
     }
 

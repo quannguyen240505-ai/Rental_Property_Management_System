@@ -63,6 +63,7 @@ class ManualInvoicePaymentMySqlIT extends MySqlIntegrationTestSupport {
         assertEquals(List.of(1000000L,1000000L),results);
         assertEquals(1L,count("SELECT COUNT(*) FROM payment_applications WHERE invoice_id=?",invoiceId.toString()));
         assertEquals(InvoiceStatus.PAID,invoices.findById(invoiceId,owner).status());
+        assertEquals(1, notificationCount(invoiceId, "PAYMENT_SUCCEEDED"));
         assertEquals(1000000L,manual.findApplied(invoiceId,key,owner).paidAmount());
         assertThrows(ResponseStatusException.class,()->manual.findApplied(UUID.randomUUID(),key,owner));
     }

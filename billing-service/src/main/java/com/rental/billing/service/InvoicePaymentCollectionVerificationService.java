@@ -1,6 +1,7 @@
 package com.rental.billing.service;
 
 import com.rental.billing.entity.Invoice;
+import com.rental.billing.notification.FinanceNotifications;
 import com.rental.billing.repository.InvoiceRepository;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -40,14 +41,16 @@ public class InvoicePaymentCollectionVerificationService {
     private final ManualPaymentOwnerScope ownerScope;
     private final MeterPropertyVerifier staffPropertyScope;
     private final TransactionTemplate transaction;
+    private final FinanceNotifications notifications;
 
     public InvoicePaymentCollectionVerificationService(InvoiceRepository invoices, JdbcTemplate jdbc,
             ManualPaymentOwnerScope ownerScope, MeterPropertyVerifier staffPropertyScope,
-            PlatformTransactionManager transactionManager) {
+            PlatformTransactionManager transactionManager, FinanceNotifications notifications) {
         this.invoices = invoices;
         this.jdbc = jdbc;
         this.ownerScope = ownerScope;
         this.staffPropertyScope = staffPropertyScope;
+        this.notifications = notifications;
         this.transaction = new TransactionTemplate(transactionManager);
         this.transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
@@ -143,6 +146,7 @@ public class InvoicePaymentCollectionVerificationService {
                 WHERE id = ? AND status = 'PENDING_OWNER_VERIFICATION'
                 """, applicationId, key.toString(), owner, collectionId.toString());
         if (updated != 1) throw error(HttpStatus.CONFLICT, "COLLECTION_ALREADY_DECIDED");
+        notifications.paymentApplied(invoice, "collection", collectionId);
         return result(loadCollection(invoiceId, collectionId));
     }
 

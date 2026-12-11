@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import com.rental.billing.dto.InvoiceResponse;
+import com.rental.billing.notification.FinanceNotifications;
 import com.rental.billing.repository.*;
 
 @Service
@@ -25,10 +26,12 @@ public class ManualInvoicePaymentService {
     private final InvoiceLineRepository lines;
     private final JdbcTemplate jdbc;
     private final ManualPaymentOwnerScope scope;
+    private final FinanceNotifications notifications;
     public ManualInvoicePaymentService(InvoiceRepository invoices,InvoiceLineRepository lines,JdbcTemplate jdbc,
-                                       ManualPaymentOwnerScope scope) {
+                                       ManualPaymentOwnerScope scope, FinanceNotifications notifications) {
         this.invoices=invoices;this.lines=lines;this.jdbc=jdbc;
         this.scope = scope;
+        this.notifications = notifications;
     }
     @Transactional(readOnly=true)
     public InvoiceResponse findApplied(UUID invoiceId,UUID key,Authentication auth) {
@@ -132,6 +135,7 @@ public class ManualInvoicePaymentService {
                 PaymentExtensionService.closeForPaidInvoice(jdbc, invoice.getId());
             }
         } catch(DuplicateKeyException ex) { throw error(HttpStatus.CONFLICT,"MANUAL_PAYMENT_ALREADY_RECORDED"); }
+        notifications.paymentApplied(invoice, "manual", request.idempotencyKey());
         return InvoiceResponse.fromEntity(invoice,lines.findByInvoice_IdOrderByIdAsc(invoice.getId()));
     }
     private void recordReconciliation(UUID invoiceId, Request request, String owner, String reference,

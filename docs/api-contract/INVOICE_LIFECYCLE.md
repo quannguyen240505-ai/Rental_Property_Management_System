@@ -55,11 +55,11 @@ Terminal states retain their audit data. Repeating the same OWNER decision with 
 
 ### Billing notification events (SOA-11D.3-A/B)
 
-The v1 envelope contains integer `schemaVersion: 1`, UUID strings `eventId`, `recipientUserId` and `entityId`, string `eventType`, ISO 8601 UTC string `occurredAt` and an object `payload`. The recipient is an Auth account UUID and the entity is the invoice UUID. The confirmed payload requires nonblank `title` (up to 160 characters) and `message` (up to 1,000 characters). The consumer assigns the BILLING category and deduplicates by `source_event_id`.
+The v1 envelope contains integer `schemaVersion: 1`, UUID strings `eventId`, `recipientUserId` and `entityId`, string `eventType`, ISO 8601 UTC string `occurredAt` and an object `payload`. The recipient is an Auth account UUID and the entity is the invoice UUID. The confirmed payload requires nonblank `title` (up to 160 characters) and `message` (up to 1,000 characters). The consumer assigns the category from its event allowlist and deduplicates by `source_event_id`.
 
 | Event | Trigger and recipient |
 |---|---|
-| `INVOICE_EXTENSION_REQUESTED` | New `PENDING` request → OWNER. The authoritative owner recipient is unresolved. Billing's property-scope mapping checks an actor's access. `createdBy` records the invoice creator. |
+| `INVOICE_EXTENSION_REQUESTED` | New `PENDING` request → OWNER. Auth OWNER lookup resolves the recipient for this proposed event. The checked-in consumer does not yet support it. |
 | `INVOICE_EXTENSION_RESOLVED` | Transition to `APPROVED` or `REJECTED` → TENANT. Use `Extension.tenantUserId`, captured from the authenticated tenant's Auth UUID after matching it to the invoice. |
 | `CLOSED_PAID` | No notification event. |
 
@@ -79,7 +79,11 @@ Billing has no `approvedDueDate` field. The proposed payload uses `effectiveDueD
 
 Persistent UTF-8 JSON (maximum 16,384 bytes) is routed via durable topic exchange `rental.events.v1`, key `notification.created.v1`, to durable queue `rental.notifications.v1`. The consumer topology uses DLX `rental.notifications.dlx.v1`, dead routing key `notification.dead.v1` and DLQ `rental.notifications.dead.v1`. A broker ACK with no mandatory return marks the outbox row PUBLISHED. Consumer persistence has its own ACK and deduplication.
 
-Billing V11 adds the outbox foundation. The publisher and scheduler default to disabled. The extension flow does not enqueue events yet. **RabbitMQ runtime and cross-service E2E are DEFERRED.** Before wiring the extension flow, confirm structured fields and the OWNER recipient, verify the consumer at the agreed checkpoint, and exercise the broker and consumer together. Future full-payment paths must close PENDING extensions in their payment transaction under the same invoice lock.
+Billing V11 adds the outbox foundation. The publisher and scheduler default to disabled. **SOA-11D.3-C.** Billing enqueues `INVOICE_ISSUED` on issue and `PAYMENT_SUCCEEDED` when a ledger application commits for an OWNER manual payment, OWNER-verified collection or verified Payment event. These use the consumer's existing v1 envelope and `title`/`message` payload. The invoice's Auth tenant UUID is the recipient. Legacy invoices without a usable Auth UUID are deferred. Event IDs are derived from the immutable business identity and recipient. STAFF intake and cash handover never enqueue a success notification.
+
+**DEFERRED.** The checked-in consumer does not accept either extension event type. Billing can resolve the OWNER with `GET /internal/auth/owner` and `WORKLOAD_BILLING_OWNER_LOOKUP_CLIENT_SECRET`, but the extension flow awaits consumer agreement and structured field confirmation. Settlement-dependent notifications await a committed ledger application and a supported event contract. RabbitMQ runtime and cross-service E2E still require an isolated broker.
+
+Future full-payment paths must close PENDING extensions in their payment transaction under the same invoice lock.
 
 Payment–Billing workload transport and live checkout remain locked. Extension endpoints use the OWNER and TENANT authorization described above.
 

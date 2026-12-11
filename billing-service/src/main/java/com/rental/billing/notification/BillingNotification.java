@@ -12,7 +12,7 @@ public record BillingNotification(Integer schemaVersion, UUID eventId, EventType
     private static final int MAX_BYTES = 16 * 1024;
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
-    public enum EventType { INVOICE_EXTENSION_REQUESTED, INVOICE_EXTENSION_RESOLVED }
+    public enum EventType { INVOICE_EXTENSION_REQUESTED, INVOICE_EXTENSION_RESOLVED, INVOICE_ISSUED, PAYMENT_SUCCEEDED }
 
     public record Payload(String title, String message) {
         public Payload {

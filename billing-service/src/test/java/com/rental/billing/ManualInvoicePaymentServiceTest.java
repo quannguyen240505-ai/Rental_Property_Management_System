@@ -29,7 +29,8 @@ class ManualInvoicePaymentServiceTest {
                 UUID.randomUUID().toString(),"2026-12",2550000L,owner.toString());
         invoice.issue(LocalDate.now());id=UUID.fromString(invoice.getId());
         service = new ManualInvoicePaymentService(invoices, lines, jdbc,
-                new ManualPaymentOwnerScope(new SingleBusinessOwnerAuthorization()));
+                new ManualPaymentOwnerScope(new SingleBusinessOwnerAuthorization()),
+                mock(com.rental.billing.notification.FinanceNotifications.class));
         when(invoices.findByIdForUpdate(id.toString())).thenReturn(Optional.of(invoice));
         when(jdbc.queryForObject(contains("FROM manual_payment_request_keys"), eq(String.class), anyString()))
                 .thenReturn(id.toString());

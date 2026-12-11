@@ -60,6 +60,9 @@ class OnlineInvoicePaymentMySqlIT extends MySqlIntegrationTestSupport {
                 "DELETE FROM billing_online_payment_decisions WHERE payment_transaction_id=?", tx.toString());
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.rental.billing.notification.FinanceNotifications notifications;
+
     @Test
     void appliesExactPaymentAndReplaysDurableAckWithoutChangingInvoiceHistory() {
         var tenantAuth = new UsernamePasswordAuthenticationToken(tenant.toString(), null,
@@ -80,7 +83,7 @@ class OnlineInvoicePaymentMySqlIT extends MySqlIntegrationTestSupport {
         assertEquals(1000, ack.appliedAmount());
         assertNotNull(ack.appliedAt());
         assertEquals(ack, online.applyVerified(event).ack());
-        var restarted = new OnlineInvoicePaymentService(invoiceRepository, reservations, new JdbcTemplate(dataSource));
+        var restarted = new OnlineInvoicePaymentService(invoiceRepository, reservations, new JdbcTemplate(dataSource), notifications);
         assertEquals(ack, restarted.findAck(event.eventId()).orElseThrow());
         var alias = variant(event, newEventId(), event.paymentTransactionId(), invoice, event.reservationId(), 1000, "VND");
         var aliasAck = online.applyVerified(alias).ack();
@@ -101,6 +104,8 @@ class OnlineInvoicePaymentMySqlIT extends MySqlIntegrationTestSupport {
         assertEquals("ONLINE_LEDGER_APPLIED", reservation.resolutionReason());
         assertEquals("APPROVED", extensionStatus(approved.id()));
         assertEquals("CLOSED_PAID", extensionStatus(pending.id()));
+        assertEquals(1, notificationCount(invoice, "PAYMENT_SUCCEEDED"));
+        assertEquals(0, notificationCount(invoice, "INVOICE_EXTENSION_RESOLVED"));
     }
 
     @Test

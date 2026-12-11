@@ -99,6 +99,11 @@ abstract class MySqlIntegrationTestSupport {
         }
         if (propertyId != null) {
             jdbc.update("""
+                    DELETE o FROM billing_notification_outbox o
+                    JOIN invoices i ON i.id = JSON_UNQUOTE(JSON_EXTRACT(CONVERT(o.body USING utf8mb4), '$.entityId'))
+                    WHERE i.property_id = ?
+                    """, propertyId);
+            jdbc.update("""
                     DELETE h FROM invoice_payment_cash_handovers h
                     JOIN invoices i ON i.id = h.invoice_id WHERE i.property_id = ?
                     """, propertyId);
@@ -155,6 +160,14 @@ abstract class MySqlIntegrationTestSupport {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Test transaction interrupted", exception);
         }
+    }
+
+    protected long notificationCount(UUID invoiceId, String eventType) {
+        return count("""
+                SELECT COUNT(*) FROM billing_notification_outbox
+                WHERE JSON_UNQUOTE(JSON_EXTRACT(CONVERT(body USING utf8mb4), '$.entityId')) = ?
+                  AND JSON_UNQUOTE(JSON_EXTRACT(CONVERT(body USING utf8mb4), '$.eventType')) = ?
+                """, invoiceId.toString(), eventType);
     }
 
     protected long count(String sql, Object... parameters) {

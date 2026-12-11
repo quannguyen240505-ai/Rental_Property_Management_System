@@ -221,6 +221,7 @@ class InvoicePaymentCashHandoverMySqlIT extends MySqlIntegrationTestSupport {
         assertEquals(PaymentExtensionService.Status.PENDING, extensions.history(invoiceId, tenant).getFirst().status());
         assertEquals(reservationBefore, reservations.find(reservation.request().paymentTransactionId()).orElseThrow().status());
         assertEquals(InvoicePaymentReservationService.Status.RESERVED, reservationBefore);
+        assertEquals(0, notificationCount(invoiceId, "PAYMENT_SUCCEEDED"));
         assertEquals(300L, pending.amount());
         assertEquals(1, handoverCount());
     }

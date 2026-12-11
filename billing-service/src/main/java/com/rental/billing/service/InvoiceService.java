@@ -19,6 +19,7 @@ import com.rental.billing.entity.InvoiceLine;
 import com.rental.billing.entity.InvoiceStatus;
 import com.rental.billing.repository.InvoiceLineRepository;
 import com.rental.billing.repository.InvoiceRepository;
+import com.rental.billing.notification.FinanceNotifications;
 
 @Service
 public class InvoiceService {
@@ -28,16 +29,18 @@ public class InvoiceService {
     private final InvoiceContractVerifier contractVerifier;
 
     private final MeterPropertyVerifier property;
+    private final FinanceNotifications notifications;
 
     public InvoiceService(
             InvoiceRepository invoiceRepository,
             InvoiceLineRepository lineRepository, InvoiceContractVerifier contractVerifier,
-            MeterPropertyVerifier property) {
+            MeterPropertyVerifier property, FinanceNotifications notifications) {
 
         this.invoiceRepository = invoiceRepository;
         this.lineRepository = lineRepository;
         this.contractVerifier = contractVerifier;
         this.property = property;
+        this.notifications = notifications;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -246,6 +249,7 @@ public class InvoiceService {
         }
 
         invoiceRepository.flush();
+        notifications.invoiceIssued(invoice);
 
         return InvoiceResponse.fromEntity(invoice, lines);
     }

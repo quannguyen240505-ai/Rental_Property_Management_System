@@ -146,6 +146,50 @@ class PaymentInternalApiMySqlIT extends MySqlIntegrationTestSupport {
         assertEquals(0, invoices.findById(invoice, owner).outstandingAmount());
         assertEquals(1, count("SELECT COUNT(*) FROM payment_applications WHERE payment_transaction_id=?", event.paymentTransactionId().toString()));
         assertEquals("APPLIED", reservations.find(event.paymentTransactionId()).orElseThrow().status().name());
+        assertNotification("INVOICE_ISSUED");
+        assertNotification("PAYMENT_SUCCEEDED");
+    }
+
+    @Test
+    void issuingAnInvoiceAndEnqueuingNotificationRollBackTogether() {
+        UUID draft = UUID.fromString(invoices.create(new InvoiceRequest(UUID.fromString(propertyId),
+                UUID.randomUUID(), UUID.randomUUID(), tenant, "2026-12",
+                List.of(new InvoiceLineRequest(InvoiceLineType.RENT, "Rollback", BigDecimal.ONE, 1000L))), owner).id());
+        String eventId = newTransaction().execute(status -> {
+            invoices.issue(draft, owner);
+            var pending = notificationBodies(draft, "INVOICE_ISSUED");
+            assertEquals(1, pending.size());
+            status.setRollbackOnly();
+            return JSON.readTree(pending.getFirst()).path("eventId").asText();
+        });
+        assertEquals("DRAFT", invoices.findById(draft, owner).status().name());
+        assertTrue(notificationBodies(draft, "INVOICE_ISSUED").isEmpty());
+        invoices.issue(draft, owner);
+        var committed = notificationBodies(draft, "INVOICE_ISSUED");
+        assertEquals(1, committed.size());
+        assertEquals(eventId, JSON.readTree(committed.getFirst()).path("eventId").asText());
+    }
+
+    private List<byte[]> notificationBodies(UUID invoiceId, String type) {
+        return jdbc.query("""
+                SELECT body FROM billing_notification_outbox
+                WHERE JSON_UNQUOTE(JSON_EXTRACT(CONVERT(body USING utf8mb4), '$.entityId')) = ?
+                  AND JSON_UNQUOTE(JSON_EXTRACT(CONVERT(body USING utf8mb4), '$.eventType')) = ?
+                """, (row, index) -> row.getBytes(1), invoiceId.toString(), type);
+    }
+
+    private void assertNotification(String type) {
+        var bodies = notificationBodies(invoice, type);
+        assertEquals(1, bodies.size());
+        var event = JSON.readTree(bodies.getFirst());
+        assertEquals(1, event.path("schemaVersion").asInt());
+        assertNotNull(UUID.fromString(event.path("eventId").asText()));
+        assertNotNull(Instant.parse(event.path("occurredAt").asText()));
+        assertEquals(tenant.toString(), event.path("recipientUserId").asText());
+        assertEquals(invoice.toString(), event.path("entityId").asText());
+        assertEquals(2, event.path("payload").size());
+        assertFalse(event.path("payload").path("title").asText().isBlank());
+        assertFalse(event.path("payload").path("message").asText().isBlank());
     }
 
     @Test

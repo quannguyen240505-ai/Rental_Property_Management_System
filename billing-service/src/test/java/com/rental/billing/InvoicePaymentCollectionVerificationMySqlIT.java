@@ -93,6 +93,7 @@ class InvoicePaymentCollectionVerificationMySqlIT extends MySqlIntegrationTestSu
     @Test
     void ownerListsAndAppliesFullCollectionOnceAndSameKeyRetryReturnsPriorDecision() {
         var receipt = record(100, null, staffId, "full-receipt");
+        assertEquals(0, notificationCount(invoiceId, "PAYMENT_SUCCEEDED"));
         var listed = verification.list(invoiceId, owner);
         assertEquals(1, listed.size());
         assertEquals(receipt.id(), listed.getFirst().id());
@@ -110,6 +111,7 @@ class InvoicePaymentCollectionVerificationMySqlIT extends MySqlIntegrationTestSu
                 "SELECT payment_application_id FROM invoice_payment_collections WHERE id=?", String.class, receipt.id().toString()));
         assertEquals(100L, invoices.findById(invoiceId, owner).paidAmount());
         assertEquals(InvoiceStatus.PAID, invoices.findById(invoiceId, owner).status());
+        assertEquals(1, notificationCount(invoiceId, "PAYMENT_SUCCEEDED"));
     }
 
     @Test

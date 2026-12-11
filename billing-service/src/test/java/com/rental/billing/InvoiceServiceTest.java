@@ -39,7 +39,8 @@ class InvoiceServiceTest {
 
         contractVerifier = mock(com.rental.billing.service.InvoiceContractVerifier.class);
         service = new InvoiceService(
-                invoiceRepository, lineRepository, contractVerifier, org.mockito.Mockito.mock(com.rental.billing.service.MeterPropertyVerifier.class));
+                invoiceRepository, lineRepository, contractVerifier, org.mockito.Mockito.mock(com.rental.billing.service.MeterPropertyVerifier.class),
+                mock(com.rental.billing.notification.FinanceNotifications.class));
     }
 
     private Authentication authentication(String role) {
