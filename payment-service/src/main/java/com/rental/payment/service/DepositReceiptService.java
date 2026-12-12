@@ -147,6 +147,16 @@ public class DepositReceiptService {
         return result;
     }
 
+    public java.util.List<DepositReceiptResponse> byHold(UUID holdId, Authentication authentication) {
+        requireCollector(authentication);
+        var hold = holdVerifier.verifyForCollection(holdId, authentication);
+        validateResponse(holdId, hold);
+        return repository.findByHoldId(holdId).map(receipt -> {
+            requireMatchingHold(receipt, hold);
+            return java.util.List.of(DepositReceiptResponse.from(receipt));
+        }).orElse(java.util.List.of());
+    }
+
     private DepositReceipt requireReceipt(UUID id) {
         return repository.findById(id).orElseThrow(() ->
                 error(HttpStatus.NOT_FOUND, "RECEIPT_NOT_FOUND"));

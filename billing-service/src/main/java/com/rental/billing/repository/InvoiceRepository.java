@@ -14,6 +14,8 @@ import jakarta.persistence.LockModeType;
 public interface InvoiceRepository
         extends JpaRepository<Invoice, String> {
 
+    java.util.List<Invoice> findByContractIdAndBillingPeriodOrderByCreatedAtDesc(String contractId, String billingPeriod);
+
     boolean existsByContractIdAndBillingPeriod(
             String contractId,
             String billingPeriod);

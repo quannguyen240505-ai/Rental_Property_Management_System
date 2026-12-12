@@ -78,6 +78,7 @@ public class SecurityConfig {
                         .hasRole("OWNER")
                         .requestMatchers(HttpMethod.GET, "/api/deposit-receipts/*/rental-eligibility")
                         .hasAnyRole("STAFF", "OWNER")
+                        .requestMatchers(HttpMethod.GET, "/api/deposit-receipts").hasAnyRole("STAFF", "OWNER")
                         .requestMatchers(HttpMethod.POST, "/api/deposit-receipts")
                         .hasAnyRole("STAFF", "OWNER")
                         .anyRequest()

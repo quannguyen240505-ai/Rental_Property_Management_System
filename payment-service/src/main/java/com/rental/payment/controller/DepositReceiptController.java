@@ -24,6 +24,12 @@ public class DepositReceiptController {
         this.service = service;
     }
 
+    @org.springframework.web.bind.annotation.GetMapping
+    public java.util.List<DepositReceiptResponse> byHold(
+            @org.springframework.web.bind.annotation.RequestParam java.util.UUID holdId, Authentication authentication) {
+        return service.byHold(holdId, authentication);
+    }
+
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public DepositReceiptResponse create(

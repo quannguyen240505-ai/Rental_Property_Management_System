@@ -181,6 +181,16 @@ public class InvoiceService {
 
         return InvoiceResponse.fromEntity(invoice, lines);
     }
+    @Transactional(readOnly = true)
+    public List<InvoiceResponse> list(UUID contractId, String period, Authentication authentication) {
+        requireOwner(authentication);
+        if (period == null || !period.matches("[0-9]{4}-(0[1-9]|1[0-2])"))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid billing period");
+        return invoiceRepository.findByContractIdAndBillingPeriodOrderByCreatedAtDesc(contractId.toString(), period)
+                .stream().map(i -> InvoiceResponse.fromEntity(i, lineRepository.findByInvoice_IdOrderByIdAsc(i.getId())))
+                .toList();
+    }
+
     private void requireOwner(Authentication authentication) {
         boolean owner = authentication != null
                 && authentication.getAuthorities().stream()
