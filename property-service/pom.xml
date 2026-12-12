@@ -16,6 +16,11 @@
     <name>Property Service</name>
 
     <dependencies>
+        <!-- Explicit publisher foundation; no scheduling or broker connection is enabled here. -->
+        <dependency>
+            <groupId>org.springframework.amqp</groupId>
+            <artifactId>spring-rabbit</artifactId>
+        </dependency>
         <!-- REST API -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
