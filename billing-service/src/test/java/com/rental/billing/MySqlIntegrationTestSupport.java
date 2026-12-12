@@ -48,6 +48,8 @@ abstract class MySqlIntegrationTestSupport {
     protected com.rental.billing.service.InvoiceContractVerifier contractVerifier;
     @org.springframework.test.context.bean.override.mockito.MockitoBean
     protected com.rental.billing.service.MeterPropertyVerifier meterPropertyVerifier;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    protected com.rental.billing.config.BillingOwnerLookup ownerLookup;
     protected JdbcTemplate jdbc;
     @Autowired protected DataSource dataSource;
     @Autowired protected PlatformTransactionManager transactionManager;
@@ -73,6 +75,9 @@ abstract class MySqlIntegrationTestSupport {
         owner = new UsernamePasswordAuthenticationToken(
                 UUID.randomUUID().toString(), null,
                 List.of(new SimpleGrantedAuthority("ROLE_OWNER")));
+        org.mockito.Mockito.when(ownerLookup.lookup()).thenReturn(
+                new com.rental.billing.config.BillingOwnerLookup.Result(
+                        com.rental.billing.config.BillingOwnerLookup.Status.FOUND, UUID.fromString(owner.getName())));
         workers = Executors.newFixedThreadPool(2);
     }
 

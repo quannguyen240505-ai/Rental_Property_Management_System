@@ -105,7 +105,7 @@ class OnlineInvoicePaymentMySqlIT extends MySqlIntegrationTestSupport {
         assertEquals("APPROVED", extensionStatus(approved.id()));
         assertEquals("CLOSED_PAID", extensionStatus(pending.id()));
         assertEquals(1, notificationCount(invoice, "PAYMENT_SUCCEEDED"));
-        assertEquals(0, notificationCount(invoice, "INVOICE_EXTENSION_RESOLVED"));
+        assertEquals(1, notificationCount(invoice, "INVOICE_EXTENSION_RESOLVED"));
     }
 
     @Test

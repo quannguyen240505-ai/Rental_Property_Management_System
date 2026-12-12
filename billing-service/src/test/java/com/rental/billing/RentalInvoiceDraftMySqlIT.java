@@ -10,6 +10,7 @@ import com.rental.billing.dto.InvoiceRequest;
 import com.rental.billing.dto.InvoiceResponse;
 import com.rental.billing.entity.InvoiceLineType;
 import com.rental.billing.entity.InvoiceStatus;
+import com.rental.billing.service.PropertyPricingClient;
 import com.rental.billing.service.RentalBillingContextClient;
 import com.rental.billing.service.RentalInvoiceDraftService;
 import java.math.BigDecimal;
@@ -30,6 +31,7 @@ class RentalInvoiceDraftMySqlIT extends MySqlIntegrationTestSupport {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     @Autowired RentalInvoiceDraftService drafts;
     @MockitoBean RentalBillingContextClient rental;
+    @MockitoBean PropertyPricingClient pricing;
     private final UUID contractId = UUID.randomUUID();
     private final UUID tenantId = UUID.randomUUID();
 
@@ -37,6 +39,10 @@ class RentalInvoiceDraftMySqlIT extends MySqlIntegrationTestSupport {
     void rentalContext() {
         when(rental.fetch(contractId, UUID.fromString(roomId), UUID.fromString(propertyId), 2, owner))
                 .thenReturn(context(3100000, "a"));
+        when(pricing.atPeriodStart(UUID.fromString(propertyId), LocalDate.of(2026, 2, 28), owner))
+                .thenReturn(new PropertyPricingClient.Policy(UUID.randomUUID(), 3, LocalDate.of(2026, 2, 1), null,
+                        List.of(new PropertyPricingClient.Item("INTERNET_WASTE", "SERVICE_FEE",
+                                "Internet and waste", "PERSON_MONTH", 50000L))));
     }
 
     @Test
@@ -71,6 +77,19 @@ class RentalInvoiceDraftMySqlIT extends MySqlIntegrationTestSupport {
         assertEquals(snapshot, snapshot(original));
         assertEquals("REPLACEMENT_SOURCE_ALREADY_USED",
                 assertThrows(ResponseStatusException.class, () -> create(originalId)).getReason());
+    }
+
+    @Test
+    void snapshotsOnlyApplicableFeesAtThePeriodStartPriceAndProratesCertifiedPersonDays() {
+        var draft = drafts.create(contractId, UUID.fromString(roomId), UUID.fromString(propertyId), 2, null,
+                java.util.Set.of("INTERNET_WASTE"), owner);
+        assertEquals(1_524_194L, draft.totalAmount());
+        var snapshot = snapshot(draft);
+        assertEquals(3, snapshot.at("/pricingPolicy/version").asInt());
+        assertEquals("INTERNET_WASTE", snapshot.at("/fees/0/item/chargeCode").asString());
+        assertEquals(15, snapshot.at("/fees/0/quantityNumerator").asLong());
+        assertEquals(31, snapshot.at("/fees/0/quantityDenominator").asLong());
+        assertEquals(24_194, snapshot.at("/fees/0/amount").asLong());
     }
 
     @Test

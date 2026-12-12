@@ -64,6 +64,13 @@ class PaymentExtensionMySqlIT extends MySqlIntegrationTestSupport {
         assertStatus(400, () -> extensions.request(id, "Reason", Invoice.businessDate().minusDays(1), tenant));
         var row = request(id);
         assertEquals(Status.PENDING, row.status());
+        var event = extensionEvent(id, "INVOICE_EXTENSION_REQUESTED");
+        assertEquals(owner.getName(), event.get("recipientUserId").asString());
+        assertEquals(row.createdAt().toString(), event.get("occurredAt").asString());
+        assertEquals(row.id().toString(), event.at("/payload/extensionRequestId").asString());
+        assertEquals("PENDING", event.at("/payload/status").asString());
+        assertEquals(row.dueDateBeforeRequest().toString(), event.at("/payload/effectiveDueDate").asString());
+        assertTrue(event.at("/payload/resolvedAt").isNull());
         assertEquals(issued.dueDate(), row.dueDateBeforeRequest());
         assertEquals(issued.dueDate(), invoices.findById(id, owner).dueDate());
         assertStatus(409, () -> request(id));
@@ -96,6 +103,12 @@ class PaymentExtensionMySqlIT extends MySqlIntegrationTestSupport {
         var rejected = extensions.review(id, first.id(), Decision.REJECTED, "Insufficient reason", owner);
         assertEquals(Status.REJECTED, rejected.status());
         assertEquals(rejected, extensions.review(id, first.id(), Decision.REJECTED, "Insufficient reason", owner));
+        var event = extensionEvent(id, "INVOICE_EXTENSION_RESOLVED");
+        assertEquals(rejected.tenantUserId().toString(), event.get("recipientUserId").asString());
+        assertEquals(rejected.reviewedAt().toString(), event.at("/payload/resolvedAt").asString());
+        assertEquals("REJECTED", event.at("/payload/status").asString());
+        assertEquals(issued.dueDate().toString(), event.at("/payload/effectiveDueDate").asString());
+        assertEquals(1, notificationCount(id, "INVOICE_EXTENSION_RESOLVED"));
         assertEquals(2, extensions.details(id, tenant).remainingApprovals());
         assertEquals(issued.dueDate(), invoices.findById(id, owner).dueDate());
         var second = request(id);
@@ -189,6 +202,22 @@ class PaymentExtensionMySqlIT extends MySqlIntegrationTestSupport {
         assertReason("EXTENSION_INITIAL_DUE_DATE_MISSING", () ->
                 extensions.review(id, pending.id(), Decision.APPROVED, "Would invent a deadline", owner));
         assertEquals(before, extensions.details(id, tenant));
+        extensions.review(id, pending.id(), Decision.REJECTED, "Legacy review", owner);
+        var event = extensionEvent(id, "INVOICE_EXTENSION_RESOLVED");
+        assertTrue(event.at("/payload/originalDueDate").isNull());
+        assertEquals("REJECTED", event.at("/payload/status").asString());
+        assertEquals(issued.dueDate().toString(), event.at("/payload/effectiveDueDate").asString());
+    }
+
+    @Test
+    void unavailableOwnerLookupRollsBackThePendingRequest() {
+        var id = id(issue());
+        var status = com.rental.billing.config.BillingOwnerLookup.Status.CONFLICT;
+        org.mockito.Mockito.when(ownerLookup.lookup()).thenReturn(
+                new com.rental.billing.config.BillingOwnerLookup.Result(status, null));
+        assertStatus(503, () -> request(id));
+        assertTrue(extensions.history(id, tenant).isEmpty());
+        assertEquals(0, notificationCount(id, "INVOICE_EXTENSION_REQUESTED"));
     }
 
     @Test
@@ -339,6 +368,14 @@ class PaymentExtensionMySqlIT extends MySqlIntegrationTestSupport {
 
     private InvoiceResponse issue() { return invoices.issue(id(draft()), owner); }
     private UUID id(InvoiceResponse invoice) { return UUID.fromString(invoice.id()); }
+    private tools.jackson.databind.JsonNode extensionEvent(UUID invoiceId, String type) {
+        return tools.jackson.databind.json.JsonMapper.builder().build().readTree(jdbc.queryForObject("""
+                SELECT body FROM billing_notification_outbox
+                WHERE JSON_UNQUOTE(JSON_EXTRACT(CONVERT(body USING utf8mb4), '$.entityId')) = ?
+                  AND JSON_UNQUOTE(JSON_EXTRACT(CONVERT(body USING utf8mb4), '$.eventType')) = ?
+                """, byte[].class, invoiceId.toString(), type));
+    }
+
     private PaymentExtensionService.Extension request(UUID id) { return extensions.request(id, "Reason", future, tenant); }
     private void pay(UUID id) {
         payments.apply(id, new ManualInvoicePaymentService.Request(100L, ManualInvoicePaymentService.Method.CASH,

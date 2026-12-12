@@ -9,7 +9,9 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 
+import com.rental.billing.config.BillingOwnerLookup;
 import com.rental.billing.entity.Invoice;
+import com.rental.billing.notification.FinanceNotifications;
 import com.rental.billing.entity.InvoiceStatus;
 import com.rental.billing.repository.InvoiceRepository;
 import org.springframework.dao.DuplicateKeyException;
@@ -39,7 +41,13 @@ public class PaymentExtensionService {
     private final JdbcTemplate jdbc;
     private final ManualPaymentOwnerScope ownerScope;
 
-    public PaymentExtensionService(InvoiceRepository invoices, JdbcTemplate jdbc, ManualPaymentOwnerScope ownerScope) {
+    private final BillingOwnerLookup ownerLookup;
+    private final FinanceNotifications notifications;
+
+    public PaymentExtensionService(InvoiceRepository invoices, JdbcTemplate jdbc, ManualPaymentOwnerScope ownerScope,
+            BillingOwnerLookup ownerLookup, FinanceNotifications notifications) {
+        this.ownerLookup = ownerLookup;
+        this.notifications = notifications;
         this.invoices = invoices;
         this.jdbc = jdbc;
         this.ownerScope = ownerScope;
@@ -66,7 +74,13 @@ public class PaymentExtensionService {
         } catch (DuplicateKeyException ex) {
             throw error(HttpStatus.CONFLICT, "EXTENSION_ALREADY_PENDING");
         }
-        return find(invoiceId, id);
+        var recipient = ownerLookup.lookup();
+        if (recipient.status() != BillingOwnerLookup.Status.FOUND || recipient.ownerUserId() == null) {
+            throw error(HttpStatus.SERVICE_UNAVAILABLE, "EXTENSION_OWNER_LOOKUP_" + recipient.status());
+        }
+        Extension pending = find(invoiceId, id);
+        notifications.extensionRequested(invoice, pending, recipient.ownerUserId());
+        return pending;
     }
 
     @Transactional(readOnly = true)
@@ -137,7 +151,9 @@ public class PaymentExtensionService {
                 SET status = ?, reviewed_at = UTC_TIMESTAMP(6), reviewed_by = ?, review_reason = ?
                 WHERE id = ?
                 """, decision.name(), owner, normalized, requestId.toString());
-        return find(invoiceId, requestId);
+        Extension resolved = find(invoiceId, requestId);
+        notifications.extensionResolved(invoice, resolved);
+        return resolved;
     }
 
     // Invoked in the same transaction that holds the invoice lock and records full payment.

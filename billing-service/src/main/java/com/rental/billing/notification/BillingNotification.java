@@ -1,20 +1,27 @@
 package com.rental.billing.notification;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.Objects;
 import java.util.UUID;
 
 import tools.jackson.databind.json.JsonMapper;
 
 public record BillingNotification(Integer schemaVersion, UUID eventId, EventType eventType,
-        Instant occurredAt, UUID recipientUserId, UUID entityId, Payload payload) {
+        Instant occurredAt, UUID recipientUserId, UUID entityId, EventPayload payload) {
 
     private static final int MAX_BYTES = 16 * 1024;
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     public enum EventType { INVOICE_EXTENSION_REQUESTED, INVOICE_EXTENSION_RESOLVED, INVOICE_ISSUED, PAYMENT_SUCCEEDED }
 
-    public record Payload(String title, String message) {
+    public sealed interface EventPayload permits Payload, ExtensionPayload {}
+
+    public record ExtensionPayload(UUID extensionRequestId, String status, LocalDate originalDueDate,
+            LocalDate dueDateBeforeRequest, LocalDate requestedDueDate, LocalDate effectiveDueDate,
+            String requestedAt, String resolvedAt) implements EventPayload {}
+
+    public record Payload(String title, String message) implements EventPayload {
         public Payload {
             requireText(title, 160);
             requireText(message, 1000);
@@ -50,5 +57,5 @@ public record BillingNotification(Integer schemaVersion, UUID eventId, EventType
     }
 
     private record WireEvent(Integer schemaVersion, UUID eventId, EventType eventType,
-            String occurredAt, UUID recipientUserId, UUID entityId, Payload payload) {}
+            String occurredAt, UUID recipientUserId, UUID entityId, EventPayload payload) {}
 }

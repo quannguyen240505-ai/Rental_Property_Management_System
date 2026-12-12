@@ -55,33 +55,34 @@ Terminal states retain their audit data. Repeating the same OWNER decision with 
 
 ### Billing notification events (SOA-11D.3-A/B)
 
-The v1 envelope contains integer `schemaVersion: 1`, UUID strings `eventId`, `recipientUserId` and `entityId`, string `eventType`, ISO 8601 UTC string `occurredAt` and an object `payload`. The recipient is an Auth account UUID and the entity is the invoice UUID. The confirmed payload requires nonblank `title` (up to 160 characters) and `message` (up to 1,000 characters). The consumer assigns the category from its event allowlist and deduplicates by `source_event_id`.
+The v1 envelope contains integer `schemaVersion: 1`, UUID strings `eventId`, `recipientUserId` and `entityId`, string `eventType`, ISO 8601 UTC string `occurredAt` and an object `payload`. The recipient is an Auth account UUID and the entity is the invoice UUID. Invoice issuance and payment events require nonblank `title` (up to 160 characters) and `message` (up to 1,000 characters). Extension events use the structured payload below. The consumer assigns the category from its event allowlist and deduplicates by `source_event_id`.
 
 | Event | Trigger and recipient |
 |---|---|
-| `INVOICE_EXTENSION_REQUESTED` | New `PENDING` request → OWNER. Auth OWNER lookup resolves the recipient for this proposed event. The checked-in consumer does not yet support it. |
+| `INVOICE_EXTENSION_REQUESTED` | New `PENDING` request → OWNER. Billing resolves the recipient through Auth OWNER Lookup. |
 | `INVOICE_EXTENSION_RESOLVED` | Transition to `APPROVED` or `REJECTED` → TENANT. Use `Extension.tenantUserId`, captured from the authenticated tenant's Auth UUID after matching it to the invoice. |
 | `CLOSED_PAID` | No notification event. |
 
-Structured payload fields below are proposals for agreement with Notification Service. Date values refer to the invoice and request in the transaction that performs the transition.
+Notification consumes the structured payload below. Date values refer to the invoice and request in the transaction that performs the transition.
 
-| Proposed field | Billing source and Java type | JSON type and nullability |
+| Field | Billing source and Java type | JSON type and nullability |
 |---|---|---|
 | `extensionRequestId` | `Extension.id` · `UUID` | UUID string, non-null |
 | `status` | `Extension.status` · `PaymentExtensionService.Status` | Enum string, non-null. REQUESTED uses `PENDING`. RESOLVED uses `APPROVED` or `REJECTED`. |
 | `originalDueDate` | `Details.originalDueDate` / `Invoice.originalDueDate` · `LocalDate` | `YYYY-MM-DD` string or null. Billing requires it when submitting or approving. |
-| `effectiveDueDate` | `Details.effectiveDueDate` / `Invoice.dueDate` · `LocalDate` | `YYYY-MM-DD` string or null in reads. The extension mutation requires a deadline. Approval sets it to the requested date. Rejection preserves it. |
+| `dueDateBeforeRequest` | `Extension.dueDateBeforeRequest` · `LocalDate` | `YYYY-MM-DD` string, non-null |
+| `effectiveDueDate` | `Invoice.dueDate` · `LocalDate` | `YYYY-MM-DD` string, non-null. Approval sets it to the requested date. Rejection preserves the effective deadline. |
 | `requestedDueDate` | `Extension.requestedDueDate` · `LocalDate` | `YYYY-MM-DD` string, non-null |
 | `requestedAt` | `Extension.createdAt` · `Instant` | ISO 8601 UTC string, non-null |
-| `resolvedAt` | `Extension.reviewedAt` · `Instant` | ISO 8601 UTC string on RESOLVED. Proposed null on REQUESTED. |
+| `resolvedAt` | `Extension.reviewedAt` · `Instant` | ISO 8601 UTC string on RESOLVED. Null on REQUESTED. |
 
-Billing has no `approvedDueDate` field. The proposed payload uses `effectiveDueDate` after approval. Request reasons, review reasons and financial amounts are outside this proposal.
+Notification generates its own text from the status and date. The event excludes request reasons, review reasons and financial amounts.
 
 Persistent UTF-8 JSON (maximum 16,384 bytes) is routed via durable topic exchange `rental.events.v1`, key `notification.created.v1`, to durable queue `rental.notifications.v1`. The consumer topology uses DLX `rental.notifications.dlx.v1`, dead routing key `notification.dead.v1` and DLQ `rental.notifications.dead.v1`. A broker ACK with no mandatory return marks the outbox row PUBLISHED. Consumer persistence has its own ACK and deduplication.
 
 Billing V11 adds the outbox foundation. The publisher and scheduler default to disabled. **SOA-11D.3-C.** Billing enqueues `INVOICE_ISSUED` on issue and `PAYMENT_SUCCEEDED` when a ledger application commits for an OWNER manual payment, OWNER-verified collection or verified Payment event. These use the consumer's existing v1 envelope and `title`/`message` payload. The invoice's Auth tenant UUID is the recipient. Legacy invoices without a usable Auth UUID are deferred. Event IDs are derived from the immutable business identity and recipient. STAFF intake and cash handover never enqueue a success notification.
 
-**DEFERRED.** The checked-in consumer does not accept either extension event type. Billing can resolve the OWNER with `GET /internal/auth/owner` and `WORKLOAD_BILLING_OWNER_LOOKUP_CLIENT_SECRET`, but the extension flow awaits consumer agreement and structured field confirmation. Settlement-dependent notifications await a committed ledger application and a supported event contract. RabbitMQ runtime and cross-service E2E still require an isolated broker.
+The extension transition and its outbox row commit together. Provision `billing-owner-lookup` in Auth and `WORKLOAD_BILLING_OWNER_LOOKUP_CLIENT_SECRET` in Billing. If the OWNER lookup cannot identify a single active account, a new request returns 503 and rolls back. An identical review replay returns the original review without enqueuing again. A legacy rejection may omit the original deadline. Deploy the producer and structured consumer together.
 
 Future full-payment paths must close PENDING extensions in their payment transaction under the same invoice lock.
 
