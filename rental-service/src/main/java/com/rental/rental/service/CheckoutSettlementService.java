@@ -42,6 +42,10 @@ public class CheckoutSettlementService {
         if (request == null || request.checkoutDate() == null || request.deductionAmount() == null) {
             throw new IllegalArgumentException("Checkout date and deduction amount are required");
         }
+        if (request.usedRoomOnCheckoutDate() == null) {
+            throw new IllegalArgumentException(
+                    "Checkout day usage confirmation is required");
+        }
         if (request.deductionAmount() < 0) {
             throw new IllegalArgumentException("Deduction amount cannot be negative");
         }
@@ -70,6 +74,8 @@ public class CheckoutSettlementService {
         CheckoutSettlement settlement = new CheckoutSettlement();
         settlement.setContract(contract);
         settlement.setCheckoutDate(request.checkoutDate());
+        settlement.setUsedRoomOnCheckoutDate(
+                request.usedRoomOnCheckoutDate());
         settlement.setAppliedDeposit(applied);
         settlement.setDeductionAmount(request.deductionAmount());
         settlement.setRefundDue(applied - request.deductionAmount());
@@ -110,7 +116,8 @@ public class CheckoutSettlementService {
                 settlement.getAppliedDeposit(),
                 settlement.getDeductionAmount(),
                 settlement.getRefundDue(),
-                settlement.getNotes()
+                settlement.getNotes(),
+                settlement.getUsedRoomOnCheckoutDate()
         );
     }
 }

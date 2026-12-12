@@ -7,5 +7,6 @@ import java.time.LocalDate;
 public record CheckoutRequest(
         @NotNull LocalDate checkoutDate,
         @NotNull @PositiveOrZero Long deductionAmount,
-        String notes
+        String notes,
+        @NotNull Boolean usedRoomOnCheckoutDate
 ) {}

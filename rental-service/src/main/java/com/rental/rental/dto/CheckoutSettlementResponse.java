@@ -11,5 +11,6 @@ public record CheckoutSettlementResponse(
         Long appliedDeposit,
         Long deductionAmount,
         Long refundDue,
-        String notes
+        String notes,
+        Boolean usedRoomOnCheckoutDate
 ) {}

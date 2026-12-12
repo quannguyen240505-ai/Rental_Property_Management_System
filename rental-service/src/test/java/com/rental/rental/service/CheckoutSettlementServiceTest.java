@@ -50,7 +50,7 @@ class CheckoutSettlementServiceTest {
     }
 
     private CheckoutRequest request(long deduction) {
-        return new CheckoutRequest(LocalDate.of(2027, 1, 20), deduction, "Inspection complete");
+        return new CheckoutRequest(LocalDate.of(2027, 1, 20), deduction, "Inspection complete", true);
     }
 
     @Test
@@ -68,6 +68,7 @@ class CheckoutSettlementServiceTest {
         assertEquals(800_000L, result.refundDue());
         assertEquals(200_000L, result.deductionAmount());
         assertEquals("ENDED", result.contractStatus());
+        assertEquals(Boolean.TRUE, result.usedRoomOnCheckoutDate());
         verify(contract).setStatus(ContractStatus.ENDED);
         verify(contracts).save(contract);
         verify(settlements).saveAndFlush(any(CheckoutSettlement.class));
@@ -134,5 +135,41 @@ class CheckoutSettlementServiceTest {
         when(settlements.saveAndFlush(any(CheckoutSettlement.class)))
                 .thenAnswer(call -> call.getArgument(0));
         assertEquals(0L, service.checkout(contractId, request(0)).refundDue());
+    }
+    @Test
+    void checkout_rejectsMissingCheckoutDayUsage() {
+        CheckoutRequest request = new CheckoutRequest(
+                LocalDate.of(2027, 1, 20),
+                0L,
+                "Inspection complete",
+                null
+        );
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> service.checkout(contractId, request)
+        );
+        verifyNoInteractions(contracts);
+    }
+    @Test
+    void checkout_recordsNoUsageOnCheckoutDate() {
+        when(contracts.findByIdForUpdate(contractId))
+                .thenReturn(Optional.of(contract));
+        when(contract.getStatus())
+                .thenReturn(ContractStatus.ACTIVE, ContractStatus.ENDED);
+        when(contract.getStartDate())
+                .thenReturn(LocalDate.of(2027, 1, 1));
+        when(contract.getId()).thenReturn(contractId);
+        when(deposits.sumAppliedAmountByContractId(contractId))
+                .thenReturn(0L);
+        when(settlements.saveAndFlush(any(CheckoutSettlement.class)))
+                .thenAnswer(call -> call.getArgument(0));
+        CheckoutRequest request = new CheckoutRequest(
+                LocalDate.of(2027, 1, 20),
+                0L,
+                "No room usage on checkout day",
+                false
+        );
+        var result = service.checkout(contractId, request);
+        assertEquals(Boolean.FALSE, result.usedRoomOnCheckoutDate());
     }
 }
