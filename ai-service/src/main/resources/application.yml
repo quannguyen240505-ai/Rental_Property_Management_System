@@ -1,0 +1,45 @@
+server:
+  address: 127.0.0.1
+  port: ${AI_PORT:8088}
+
+spring:
+  application:
+    name: ai-service
+  jackson:
+    factory:
+      constraints:
+        read:
+          max-document-length: 16384
+          max-string-length: 4096
+          max-nesting-depth: 16
+
+eureka:
+  client:
+    enabled: ${EUREKA_ENABLED:true}
+    service-url:
+      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka/}
+  instance:
+    hostname: 127.0.0.1
+
+app:
+  auth:
+    base-url: ${AUTH_INTERNAL_BASE_URL:http://localhost:8081}
+    internal-service-key: ${AUTH_INTERNAL_SERVICE_KEY}
+  ai:
+    embedding-worker-url: ${EMBEDDING_WORKER_URL:http://127.0.0.1:8001}
+    similarity-threshold: ${AI_SIMILARITY_THRESHOLD:0.915}
+    neo4j:
+      uri: ${NEO4J_URI:bolt://127.0.0.1:7687}
+      database: ${NEO4J_DATABASE:neo4j}
+      username: ${NEO4J_USERNAME:neo4j}
+      password: ${NEO4J_PASSWORD:}
+    gemini:
+      base-url: https://generativelanguage.googleapis.com
+      api-key: ${GEMINI_API_KEY:}
+      model: ${GEMINI_MODEL:}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

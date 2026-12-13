@@ -61,7 +61,6 @@ public class GatewaySecurityConfig {
                 .logout(ServerHttpSecurity.LogoutSpec::disable)
                 .cors(config -> config.configurationSource(corsSource))
                 .authorizeExchange(exchanges -> exchanges
-                        .pathMatchers("/internal", "/internal/**").denyAll()
                         .pathMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .pathMatchers("/actuator/health", "/actuator/info").permitAll()
                         .pathMatchers(HttpMethod.POST,
@@ -73,6 +72,7 @@ public class GatewaySecurityConfig {
                     exchange.getResponse().setStatusCode(HttpStatus.UNAUTHORIZED);
                     return exchange.getResponse().setComplete();
                 }))
+                .addFilterBefore(GatewayInternalAccessPolicy::filterRequest, SecurityWebFiltersOrder.CORS)
                 .addFilterAt(authenticationFilter, SecurityWebFiltersOrder.AUTHENTICATION)
                 .build();
     }
