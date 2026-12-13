@@ -235,6 +235,8 @@ jobs:
           --health-retries=12
     env:
       BILLING_IT_DB_URL: jdbc:mysql://127.0.0.1:3306/rental_billing_it_ci?useSSL=false&allowPublicKeyRetrieval=true
+      BILLING_IT_MIGRATION_DB_URL: jdbc:mysql://127.0.0.1:3306/rental_billing_it_ci_migration?useSSL=false&allowPublicKeyRetrieval=true
+      BILLING_IT_INVALID_MIGRATION_DB_URL: jdbc:mysql://127.0.0.1:3306/rental_billing_it_ci_invalid_migration?useSSL=false&allowPublicKeyRetrieval=true
       MYSQL_USER: billing_it_ci
       MYSQL_PASSWORD: ci_billing_test_only
     steps:
@@ -246,6 +248,19 @@ jobs:
           distribution: temurin
           java-version: '25'
           cache: maven
+      - name: Prepare disposable Billing MySQL schemas
+        env:
+          MYSQL_CONTAINER_ID: ${{ job.services.mysql.id }}
+        run: |
+          # Rollback tests create triggers as the schema user. This setting lasts
+          # only for the disposable CI container.
+          docker exec -i "$MYSQL_CONTAINER_ID" sh -c 'exec mysql --user=root --password="$MYSQL_ROOT_PASSWORD"' <<'SQL'
+          SET GLOBAL log_bin_trust_function_creators = ON;
+          CREATE DATABASE rental_billing_it_ci_migration;
+          CREATE DATABASE rental_billing_it_ci_invalid_migration;
+          GRANT ALL ON rental_billing_it_ci_migration.* TO 'billing_it_ci'@'%';
+          GRANT ALL ON rental_billing_it_ci_invalid_migration.* TO 'billing_it_ci'@'%';
+          SQL
       - name: Verify Billing with real MySQL transactions
         run: mvn -B -ntp -f billing-service/pom.xml -Pmysql-it clean verify
       - name: Upload Billing integration reports

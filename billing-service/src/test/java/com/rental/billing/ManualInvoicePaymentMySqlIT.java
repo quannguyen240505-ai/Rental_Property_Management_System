@@ -32,6 +32,7 @@ class ManualInvoicePaymentMySqlIT extends MySqlIntegrationTestSupport {
 
     @AfterEach void cleanupOtherPropertyFixture() {
         if (otherPropertyInvoiceId == null || jdbc == null) return;
+        deleteInvoiceNotifications(otherPropertyInvoiceId);
         jdbc.update("DELETE FROM manual_payment_request_keys WHERE invoice_id=?", otherPropertyInvoiceId.toString());
         jdbc.update("DELETE FROM payment_applications WHERE invoice_id=?", otherPropertyInvoiceId.toString());
         jdbc.update("DELETE FROM partial_payment_approvals WHERE invoice_id=?", otherPropertyInvoiceId.toString());

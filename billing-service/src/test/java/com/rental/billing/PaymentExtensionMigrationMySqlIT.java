@@ -14,7 +14,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 class PaymentExtensionMigrationMySqlIT {
     @Test
-    void upgradesV4ThroughV14AndPreservesBillingEvidence() {
+    void upgradesV4ThroughV15AndPreservesBillingEvidence() {
         String url = System.getenv("BILLING_IT_MIGRATION_DB_URL");
         assumeTrue(url != null, "Requires a separate empty local MySQL migration schema");
         String schema = MySqlIntegrationTestSupport.DatabaseGuard.schema(url);
@@ -265,7 +265,7 @@ class PaymentExtensionMigrationMySqlIT {
                     AND verified_by IS NULL AND verified_at IS NULL AND payment_application_id IS NULL
                     AND verification_discrepancy_code IS NULL
                 """, Integer.class));
-        var v14 = Flyway.configure().dataSource(dataSource).load();
+        var v14 = Flyway.configure().dataSource(dataSource).target("14").load();
         assertEquals(1, v14.migrate().migrationsExecuted);
         assertEquals("14", v14.info().current().getVersion().getVersion());
         assertEquals(v12Collections, jdbc.queryForList("""
@@ -274,6 +274,18 @@ class PaymentExtensionMigrationMySqlIT {
                 FROM invoice_payment_collections ORDER BY id
                 """));
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM invoice_payment_cash_handovers", Integer.class));
+
+        var invoicesBeforeRentalPeriods = jdbc.queryForList("SELECT * FROM invoices ORDER BY id");
+        var v15 = Flyway.configure().dataSource(dataSource).load();
+        assertEquals(1, v15.migrate().migrationsExecuted);
+        assertEquals("15", v15.info().current().getVersion().getVersion());
+        var invoicesAfterRentalPeriods = jdbc.queryForList("SELECT * FROM invoices ORDER BY id");
+        invoicesAfterRentalPeriods.forEach(row -> {
+            assertNull(row.remove("rental_period_number"));
+            assertNull(row.remove("active_rental_period_number"));
+        });
+        assertEquals(invoicesBeforeRentalPeriods, invoicesAfterRentalPeriods);
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM billing_rental_context_snapshots", Integer.class));
     }
 
     @Test

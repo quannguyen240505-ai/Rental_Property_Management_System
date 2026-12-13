@@ -44,6 +44,7 @@ class PaymentExtensionMySqlIT extends MySqlIntegrationTestSupport {
     @org.junit.jupiter.api.AfterEach
     void cleanupOtherPropertyFixture() {
         if (otherPropertyInvoiceId == null || jdbc == null) return;
+        deleteInvoiceNotifications(otherPropertyInvoiceId);
         jdbc.update("DELETE FROM invoice_payment_extensions WHERE invoice_id=?", otherPropertyInvoiceId.toString());
         jdbc.update("DELETE FROM invoice_lines WHERE invoice_id=?", otherPropertyInvoiceId.toString());
         jdbc.update("DELETE FROM invoices WHERE id=?", otherPropertyInvoiceId.toString());

@@ -82,6 +82,7 @@ class InvoicePaymentCollectionVerificationMySqlIT extends MySqlIntegrationTestSu
             jdbc.update("DELETE FROM billing_online_payment_events WHERE event_id=?", eventId.toString());
         }
         for (UUID otherInvoiceId : otherPropertyInvoiceIds) {
+            deleteInvoiceNotifications(otherInvoiceId);
             jdbc.update("DELETE FROM invoice_payment_collections WHERE invoice_id=?", otherInvoiceId.toString());
             jdbc.update("DELETE FROM payment_applications WHERE invoice_id=?", otherInvoiceId.toString());
             jdbc.update("DELETE FROM partial_payment_approvals WHERE invoice_id=?", otherInvoiceId.toString());

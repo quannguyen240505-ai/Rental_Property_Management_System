@@ -167,6 +167,13 @@ abstract class MySqlIntegrationTestSupport {
         }
     }
 
+    protected void deleteInvoiceNotifications(UUID invoiceId) {
+        jdbc.update("""
+                DELETE FROM billing_notification_outbox
+                WHERE JSON_UNQUOTE(JSON_EXTRACT(CONVERT(body USING utf8mb4), '$.entityId')) = ?
+                """, invoiceId.toString());
+    }
+
     protected long notificationCount(UUID invoiceId, String eventType) {
         return count("""
                 SELECT COUNT(*) FROM billing_notification_outbox
