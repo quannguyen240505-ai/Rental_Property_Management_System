@@ -34,7 +34,7 @@ final class BillingWorkloadTransport implements BillingReservationClient, Paymen
     private record ApiRequest(UUID invoiceId, UUID paymentTransactionId, UUID tenantUserId, long amount,
                               String currency) {}
     private record ApiReservation(UUID reservationId, ApiRequest request, Status status, String createdAt,
-                                  String resolvedAt, String resolutionReason, long reservedAmount) {}
+                                  String resolvedAt, String resolutionReason) {}
     private record ApiAck(UUID eventId, UUID paymentTransactionId, UUID applicationId, UUID invoiceId,
                           UUID reservationId, long appliedAmount, String currency, String appliedAt) {}
     private record PaymentEvent(UUID eventId, String eventType, int schemaVersion, UUID paymentTransactionId,

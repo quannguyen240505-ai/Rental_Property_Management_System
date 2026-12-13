@@ -226,7 +226,7 @@ class BillingWorkloadTransportTest {
         return "{\"reservationId\":\"" + reservation + "\",\"request\":{\"invoiceId\":\"" + invoice
                 + "\",\"paymentTransactionId\":\"" + transaction + "\",\"tenantUserId\":\"" + tenant
                 + "\",\"amount\":7000,\"currency\":\"VND\"},\"status\":\"" + status
-                + "\",\"createdAt\":null,\"resolvedAt\":null,\"resolutionReason\":null,\"reservedAmount\":7000}";
+                + "\",\"createdAt\":null,\"resolvedAt\":null,\"resolutionReason\":null}";
     }
 
     private static void respond(com.sun.net.httpserver.HttpExchange exchange, int status, String body) throws IOException {
