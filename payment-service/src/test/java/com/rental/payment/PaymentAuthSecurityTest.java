@@ -233,6 +233,31 @@ class PaymentAuthSecurityTest {
         verifyNoInteractions(repository, holdVerifier);
     }
 
+    @Test
+    void onlineCallbackAndBrowserSuccessMutationAreDenied() throws Exception {
+        active("TENANT");
+        for (String path : java.util.List.of("/api/payments/provider/callback",
+                "/api/payments/provider-callback", "/api/payments/transactions/" + UUID.randomUUID() + "/success")) {
+            mvc.perform(post(path).header("Authorization", "Bearer test-placeholder")
+                            .contentType("application/json").content("{\"status\":\"SUCCESS\"}"))
+                    .andExpect(status().isForbidden());
+        }
+        verifyNoInteractions(repository, holdVerifier);
+    }
+
+    @Test
+    void checkoutSecurityFailsClosedForUnavailableAuthAndOtherRoles() throws Exception {
+        authStatus = 503;
+        mvc.perform(post("/api/payments/transactions").header("Authorization", "Bearer test-placeholder"))
+                .andExpect(status().isServiceUnavailable());
+        authStatus = 200;
+        for (String role : java.util.List.of("OWNER", "STAFF", "CUSTOMER")) {
+            active(role);
+            mvc.perform(post("/api/payments/transactions").header("Authorization", "Bearer test-placeholder"))
+                    .andExpect(status().isForbidden());
+        }
+    }
+
     private void active(String role) {
         authBody = """
                 {"active":true,"userId":"%s","username":"test-user","role":"%s","expiresAt":"%s"}
@@ -262,11 +287,32 @@ class PaymentAuthSecurityTest {
         verifyNoInteractions(repository, holdVerifier);
     }
 
+    @Test void ownerCanReadContractTopups() throws Exception {
+        active("OWNER");
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(
+            "/api/payments/contracts/" + HOLD_ID + "/deposit-topups").header("Authorization","Bearer test-user-token"))
+            .andExpect(status().isOk()).andExpect(content().json("[]"));
+        verify(context.getBean(com.rental.payment.service.ContractDepositTopupService.class)).list(eq(HOLD_ID),any());
+    }
+    @Test void staffCannotUseTopupEndpoints() throws Exception {
+        active("STAFF");
+        mvc.perform(post("/api/payments/contracts/" + HOLD_ID + "/deposit-topups")
+            .header("Authorization","Bearer test-user-token").contentType("application/json")
+            .content("{\"amount\":1,\"paymentMethod\":\"CASH\",\"idempotencyKey\":\""+USER_ID+"\"}"))
+            .andExpect(status().isForbidden());
+        verifyNoInteractions(context.getBean(com.rental.payment.service.ContractDepositTopupService.class));
+    }
     @Configuration
     @EnableWebSecurity
     @EnableWebMvc
     @Import({SecurityConfig.class, com.rental.payment.controller.PaymentExceptionHandler.class})
     static class TestConfig {
+        @Bean com.rental.payment.service.ContractDepositTopupService topups() {
+            return mock(com.rental.payment.service.ContractDepositTopupService.class);
+        }
+        @Bean com.rental.payment.controller.ContractDepositTopupController topupController(com.rental.payment.service.ContractDepositTopupService service) {
+            return new com.rental.payment.controller.ContractDepositTopupController(service);
+        }
         @Bean DepositReceiptRepository repository() { return mock(DepositReceiptRepository.class); }
         @Bean DepositHoldVerifier holdVerifier() { return mock(DepositHoldVerifier.class); }
         @Bean DepositReceiptService service(DepositReceiptRepository repository, DepositHoldVerifier verifier) {

@@ -12,6 +12,7 @@ import java.util.Optional;
 
 import java.time.LocalDate;
 import java.util.UUID;
+import java.util.List;
 
 public interface RentalContractRepository
         extends JpaRepository<RentalContract, UUID> {
@@ -35,5 +36,21 @@ public interface RentalContractRepository
     @Query("SELECT c FROM RentalContract c WHERE c.id = :id")
     Optional<RentalContract> findByIdForUpdate(
             @Param("id") UUID id
+    );
+
+    @Query("""
+    SELECT DISTINCT t.userId
+    FROM RentalContract c
+    JOIN c.tenantProfile t
+    WHERE c.roomId IN :roomIds
+      AND c.status = :status
+      AND c.startDate <= :asOf
+      AND c.endDate > :asOf
+      AND t.userId IS NOT NULL
+""")
+    List<UUID> findDistinctTenantUserIds(
+            @Param("roomIds") List<UUID> roomIds,
+            @Param("status") ContractStatus status,
+            @Param("asOf") LocalDate asOf
     );
 }

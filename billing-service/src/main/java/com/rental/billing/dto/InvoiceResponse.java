@@ -15,14 +15,19 @@ public record InvoiceResponse(
         String contractId,
         String tenantUserId,
         String billingPeriod,
+        String replacesInvoiceId,
         InvoiceStatus status,
         LocalDate issueDate,
         LocalDate dueDate,
+        LocalDate originalDueDate,
         Long totalAmount,
         Long paidAmount,
         Long outstandingAmount,
         String createdBy,
         LocalDateTime createdAt,
+        String cancelledBy,
+        java.time.Instant cancelledAt,
+        String cancellationReason,
         List<InvoiceLineResponse> lines
 ) {
 
@@ -37,14 +42,19 @@ public record InvoiceResponse(
                 invoice.getContractId(),
                 invoice.getTenantUserId(),
                 invoice.getBillingPeriod(),
-                invoice.getStatus(),
+                invoice.getReplacesInvoiceId(),
+                invoice.statusOn(Invoice.businessDate()),
                 invoice.getIssueDate(),
-                invoice.getDueDate(),
+                invoice.getStatus() == InvoiceStatus.DRAFT ? null : invoice.getDueDate(),
+                invoice.getStatus() == InvoiceStatus.DRAFT ? null : invoice.getOriginalDueDate(),
                 invoice.getTotalAmount(),
                 invoice.getPaidAmount(),
-                invoice.getTotalAmount() - invoice.getPaidAmount(),
+                invoice.getStatus() == InvoiceStatus.CANCELLED ? 0L : invoice.getTotalAmount() - invoice.getPaidAmount(),
                 invoice.getCreatedBy(),
                 invoice.getCreatedAt(),
+                invoice.getCancelledBy(),
+                invoice.getCancelledAt() == null ? null : invoice.getCancelledAt().toInstant(java.time.ZoneOffset.UTC),
+                invoice.getCancellationReason(),
                 lines.stream()
                         .map(InvoiceLineResponse::fromEntity)
                         .toList());

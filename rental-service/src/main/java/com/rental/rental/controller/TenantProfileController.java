@@ -22,6 +22,11 @@ public class TenantProfileController {
         this.service = service;
     }
 
+    @GetMapping
+    public java.util.List<TenantProfileResponse> list() {
+        return service.list();
+    }
+
     @PostMapping
     public ResponseEntity<TenantProfileResponse> create(
             @Valid @RequestBody CreateTenantProfileRequest request) {

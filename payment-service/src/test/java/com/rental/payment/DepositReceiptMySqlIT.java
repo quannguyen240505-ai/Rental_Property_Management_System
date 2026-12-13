@@ -5,6 +5,8 @@ import com.rental.payment.entity.DepositPaymentMethod;
 import com.rental.payment.integration.DepositHoldVerifier;
 import com.rental.payment.integration.VerifiedDepositHold;
 import com.rental.payment.repository.DepositReceiptRepository;
+import com.rental.payment.repository.CashHandoverRepository;
+import com.rental.payment.service.CashHandoverService;
 import com.rental.payment.service.DepositReceiptService;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.*;
@@ -38,6 +40,8 @@ class DepositReceiptMySqlIT {
     private JdbcTemplate jdbc;
     private DepositReceiptService service;
     private DepositHoldVerifier verifier;
+    private CashHandoverService handovers;
+    private UUID handoverId;
     private UUID hold, user;
     private Authentication staff;
 
@@ -56,15 +60,110 @@ class DepositReceiptMySqlIT {
         context = new AnnotationConfigApplicationContext(TxConfig.class);
         service = context.getBean(DepositReceiptService.class);
         verifier = context.getBean(DepositHoldVerifier.class);
+        handovers = context.getBean(CashHandoverService.class);
         assertTrue(AopUtils.isAopProxy(service), "Calls must use the real Spring transaction proxy");
     }
 
     @BeforeEach void setUp() {
         reset(verifier);
+        handoverId = null;
         hold = UUID.randomUUID(); user = UUID.randomUUID();
         staff = new UsernamePasswordAuthenticationToken(user.toString(), null,
                 List.of(new SimpleGrantedAuthority("ROLE_STAFF")));
         when(verifier.verifyForCollection(eq(hold), any())).thenReturn(validHold(true, null));
+    }
+
+    @Test void customerOwnershipAndConcurrentConfirmation() throws Exception {
+        var receipt = service.create(request(500000L), staff);
+        var customer = actor(receipt.customerId(), "CUSTOMER");
+        assertEquals(404, assertThrows(ResponseStatusException.class,
+                () -> service.confirmCustomer(receipt.id(), actor(UUID.randomUUID(), "CUSTOMER"))).getStatusCode().value());
+        assertEquals(1, service.mine(customer).size());
+        var statuses = concurrently(() -> service.confirmCustomer(receipt.id(), customer).receipt().status().name(),
+                () -> service.confirmCustomer(receipt.id(), customer).receipt().status().name());
+        assertEquals(List.of("CUSTOMER_CONFIRMED", "CUSTOMER_CONFIRMED"), statuses);
+        var owner = actor(UUID.randomUUID(), "OWNER");
+        var entry = assertDoesNotThrow(() -> service.history(receipt.id(), owner)).getFirst();
+        assertEquals("CUSTOMER_CONFIRMATION", entry.reason());
+        assertEquals(receipt.customerId(), entry.changedBy());
+        assertEquals(1, service.history(receipt.id(), owner).size());
+    }
+
+    @Test void handoverChecksScopeAndReceivesExactlyOnce() throws Exception {
+        var receipt = service.create(request(500000L), staff);
+        var owner = actor(UUID.randomUUID(), "OWNER");
+        when(verifier.verifyForCollection(eq(hold), eq(staff))).thenThrow(
+                new ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN));
+        assertEquals(403, assertThrows(ResponseStatusException.class,
+                () -> handovers.create(List.of(receipt.id()), staff)).getStatusCode().value());
+        assertEquals(1, handovers.available(owner).stream().filter(item -> item.receiptId().equals(receipt.id())).count());
+        doReturn(validHold(false, "HOLD_EXPIRED")).when(verifier).verifyForCollection(eq(hold), eq(staff));
+        var outcomes = concurrently(() -> createHandover(receipt.id()), () -> createHandover(receipt.id()));
+        assertEquals(1, outcomes.stream().filter("CONFLICT"::equals).count());
+        handoverId = UUID.fromString(outcomes.stream().filter(value -> !"CONFLICT".equals(value)).findFirst().orElseThrow());
+        var pending = handovers.list(staff).getFirst().handover();
+        assertEquals(500000L, pending.totalAmount());
+        assertEquals("PENDING", pending.status());
+        assertNull(pending.ownerId());
+        assertEquals(403, assertThrows(ResponseStatusException.class,
+                () -> handovers.reconcile(handoverId, staff)).getStatusCode().value());
+        assertEquals(List.of("RECEIVED", "RECEIVED"), concurrently(
+                () -> handovers.reconcile(handoverId, owner).handover().status(),
+                () -> handovers.reconcile(handoverId, owner).handover().status()));
+        var result = handovers.list(staff).getFirst().handover();
+        assertEquals(UUID.fromString(owner.getName()), result.ownerId());
+        assertNotNull(result.reconciledAt());
+        assertEquals(2, service.history(receipt.id(), owner).size());
+        assertEquals("REPORTED", service.byHold(hold, owner).getFirst().status().name());
+    }
+
+    @Test void ownerCashIsOutsideHandover() {
+        var owner = actor(UUID.randomUUID(), "OWNER");
+        var receipt = service.create(request(500000L), owner);
+        assertEquals(409, assertThrows(ResponseStatusException.class,
+                () -> handovers.create(List.of(receipt.id()), staff)).getStatusCode().value());
+        assertTrue(handovers.available(owner).stream().noneMatch(item -> item.receiptId().equals(receipt.id())));
+    }
+
+    @Test void staffBankTransferIsOutsideCashWorkflow() {
+        var receipt = service.create(new CreateDepositReceiptRequest(
+                hold, 500000L, DepositPaymentMethod.BANK_TRANSFER, null), staff);
+        assertEquals(409, assertThrows(ResponseStatusException.class,
+                () -> handovers.create(List.of(receipt.id()), staff)).getStatusCode().value());
+        assertEquals(409, assertThrows(ResponseStatusException.class,
+                () -> service.confirmCustomer(receipt.id(), actor(receipt.customerId(), "CUSTOMER"))).getStatusCode().value());
+    }
+
+    @Test void rollbackRemovesHandoverItemsAndAudit() {
+        var receipt = service.create(request(500000L), staff);
+        var transaction = new org.springframework.transaction.support.TransactionTemplate(
+                context.getBean(PlatformTransactionManager.class));
+        var rolledBackId = transaction.execute(tx -> {
+            var result = handovers.create(List.of(receipt.id()), staff);
+            tx.setRollbackOnly();
+            return result.handover().id();
+        });
+        assertNotNull(rolledBackId);
+        assertEquals(0L, jdbc.queryForObject("SELECT COUNT(*) FROM cash_handovers WHERE id = ?",
+                Long.class, rolledBackId.toString()));
+        assertEquals(0L, jdbc.queryForObject("SELECT COUNT(*) FROM cash_handover_items WHERE receipt_id = ?",
+                Long.class, receipt.id().toString()));
+        assertTrue(service.history(receipt.id(), actor(UUID.randomUUID(), "OWNER")).isEmpty());
+        assertTrue(handovers.available(staff).stream().anyMatch(item -> item.receiptId().equals(receipt.id())));
+    }
+
+    private Authentication actor(UUID id, String role) {
+        return new UsernamePasswordAuthenticationToken(id.toString(), null,
+                List.of(new SimpleGrantedAuthority("ROLE_" + role)));
+    }
+
+    private String createHandover(UUID receiptId) {
+        try {
+            return handovers.create(List.of(receiptId), staff).handover().id().toString();
+        } catch (ResponseStatusException ex) {
+            if (ex.getStatusCode().value() != 409) throw ex;
+            return "CONFLICT";
+        }
     }
 
     @Test void sameHoldSamePayloadConcurrentReturnsOneReceipt() throws Exception {
@@ -160,6 +259,10 @@ class DepositReceiptMySqlIT {
         return jdbc.queryForObject("SELECT COUNT(*) FROM deposit_receipts WHERE hold_id = ?", Long.class, hold.toString());
     }
     @AfterEach void cleanOwnFixtures() {
+        if (handoverId != null) {
+            jdbc.update("DELETE FROM cash_handover_items WHERE handover_id = ?", handoverId.toString());
+            jdbc.update("DELETE FROM cash_handovers WHERE id = ?", handoverId.toString());
+        }
         if (hold != null && jdbc != null) {
             jdbc.update("DELETE FROM deposit_receipt_audit_logs WHERE receipt_id IN (SELECT id FROM deposit_receipts WHERE hold_id = ?)", hold.toString());
             jdbc.update("DELETE FROM deposit_receipts WHERE hold_id = ?", hold.toString());
@@ -179,6 +282,13 @@ class DepositReceiptMySqlIT {
         @Bean PlatformTransactionManager transactionManager(DataSource ds) { return new DataSourceTransactionManager(ds); }
         @Bean DepositReceiptRepository repository(DataSource ds) { return new DepositReceiptRepository(new JdbcTemplate(ds)); }
         @Bean DepositHoldVerifier verifier() { return mock(DepositHoldVerifier.class); }
+        @Bean CashHandoverRepository handoverRepository(DataSource ds) {
+            return new CashHandoverRepository(new JdbcTemplate(ds));
+        }
+        @Bean CashHandoverService handovers(CashHandoverRepository repository, DepositReceiptRepository receipts,
+                                           DepositHoldVerifier verifier) {
+            return new CashHandoverService(repository, receipts, verifier);
+        }
         @Bean DepositReceiptService service(DepositReceiptRepository repo, DepositHoldVerifier verifier) {
             return new DepositReceiptService(repo, verifier);
         }

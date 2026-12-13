@@ -38,6 +38,9 @@ class ContractActivationServiceTest {
     @Mock
     private RentalContractAccessService contractAccessService;
 
+    @Mock
+    private BillingContextInitializationService billingInitializer;
+
     @InjectMocks
     private ContractActivationService activationService;
 
@@ -75,6 +78,7 @@ class ContractActivationServiceTest {
 
         assertEquals(ContractStatus.ACTIVE, result.getStatus());
         verify(contractRepository).save(contract);
+        verify(billingInitializer).initializeFirstPeriod(contract);
 
         var order = inOrder(roomLockManager, contractRepository);
 
@@ -153,4 +157,35 @@ class ContractActivationServiceTest {
 
         verify(contractRepository, never()).save(any());
     }
+
+    @Test
+    void activate_snapshotInitializationFails() {
+        when(contractRepository.findByIdForUpdate(contractId))
+                .thenReturn(Optional.of(contract));
+
+        when(depositRepository.sumAppliedAmountByContractId(contractId))
+                .thenReturn(1_000_000L);
+
+        when(contractRepository.existsOverlappingContract(
+                any(), any(), any(),
+                eq(List.of(ContractStatus.ACTIVE))
+        )).thenReturn(false);
+
+        when(contractRepository.save(contract))
+                .thenReturn(contract);
+
+        doThrow(new ContractConflictException(
+                "First billing period already exists"))
+                .when(billingInitializer)
+                .initializeFirstPeriod(contract);
+
+        assertThrows(
+                ContractConflictException.class,
+                () -> activationService.activate(contractId)
+        );
+
+        verify(billingInitializer)
+                .initializeFirstPeriod(contract);
+    }
+
 }

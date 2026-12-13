@@ -8,11 +8,30 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.doThrow;
 
 class MeterReadingMySqlIT extends MySqlIntegrationTestSupport {
+    @ParameterizedTest
+    @CsvSource({
+        "404, ROOM_NOT_FOUND", "404, PROPERTY_NOT_FOUND",
+        "409, ROOM_PROPERTY_MISMATCH", "503, PROPERTY_CONTEXT_UNAVAILABLE"
+    })
+    void rejectedPropertyContextDoesNotWriteReadingOrLock(int status, String reason) {
+        doThrow(new ResponseStatusException(HttpStatus.valueOf(status), reason))
+                .when(meterPropertyVerifier).verify(roomId, propertyId);
+
+        var error = assertThrows(ResponseStatusException.class,
+                () -> readings.create(request("2026-01", 0, 100), owner));
+        assertEquals(status, error.getStatusCode().value());
+        assertEquals(0, count("SELECT COUNT(*) FROM utility_readings WHERE room_id=?", roomId));
+        assertEquals(0, count("SELECT COUNT(*) FROM utility_meter_write_locks WHERE room_id=?", roomId));
+    }
 
     @Test
     void staleNextPeriodWaitsForCommitThenReturns400() throws Exception {
