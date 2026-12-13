@@ -244,7 +244,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"username\": \"{{customerUsername}}\",\n  \"password\": \"{{customerPassword}}\",\n  \"fullName\": \"QA Customer\",\n  \"email\": \"{{customerEmail}}\",\n  \"phone\": null\n}",
+              "raw": "{\n  \"username\": \"{{customerUsername}}\",\n  \"password\": \"{{customerPassword}}\",\n  \"fullName\": \"QA Customer\",\n  \"email\": \"{{customerEmail}}\",\n  \"phone\": \"0901234567\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -294,7 +294,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"username\": \"ab\",\n  \"password\": \"{{customerPassword}}\",\n  \"fullName\": \"QA Customer\",\n  \"email\": \"invalid-user-{{runId}}@example.com\",\n  \"phone\": null\n}",
+              "raw": "{\n  \"username\": \"ab\",\n  \"password\": \"{{customerPassword}}\",\n  \"fullName\": \"QA Customer\",\n  \"email\": \"invalid-user-{{runId}}@example.com\",\n  \"phone\": \"0901234569\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -344,7 +344,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"username\": \"badpw_{{runId}}\",\n  \"password\": \"abc123\",\n  \"fullName\": \"QA Customer\",\n  \"email\": \"badpw-{{runId}}@example.com\",\n  \"phone\": null\n}",
+              "raw": "{\n  \"username\": \"badpw_{{runId}}\",\n  \"password\": \"abc123\",\n  \"fullName\": \"QA Customer\",\n  \"email\": \"badpw-{{runId}}@example.com\",\n  \"phone\": \"0901234568\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
