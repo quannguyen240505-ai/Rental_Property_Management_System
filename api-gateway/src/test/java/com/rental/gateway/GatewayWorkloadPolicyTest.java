@@ -87,6 +87,7 @@ class GatewayWorkloadPolicyTest {
         properties.add("app.auth.base-url", GatewayWorkloadPolicyTest::baseUrl);
         properties.add("spring.cloud.discovery.client.simple.instances[AUTH-SERVICE][0].uri", GatewayWorkloadPolicyTest::baseUrl);
         properties.add("spring.cloud.discovery.client.simple.instances[PROPERTY-SERVICE][0].uri", GatewayWorkloadPolicyTest::baseUrl);
+        properties.add("spring.cloud.discovery.client.simple.instances[AI-SERVICE][0].uri", GatewayWorkloadPolicyTest::baseUrl);
     }
 
     @AfterAll
@@ -142,6 +143,36 @@ class GatewayWorkloadPolicyTest {
     }
 
     @Test
+    void aiChatRequiresAnActiveUserBearerAndStripsSpoofedHeaders() throws Exception {
+        int forwarded = FORWARDED.get();
+        assertThat(send(aiChat().header("X-User-Role", "OWNER")).statusCode()).isEqualTo(401);
+        assertThat(send(aiChat().header("Authorization", "Bearer inactive-fixture")).statusCode()).isEqualTo(401);
+        assertThat(FORWARDED.get()).isEqualTo(forwarded);
+
+        var request = aiChat().header("Authorization", "Bearer " + USER_TOKEN);
+        INTERNAL_HEADERS.forEach(header -> request.header(header, "untrusted-fixture"));
+        var result = send(request);
+        assertThat(result.statusCode()).isEqualTo(200);
+        assertThat(JSON.readTree(result.body()).get("path").asString()).isEqualTo("/api/ai/chat");
+        assertThat(RECEIVED_INTERNAL_HEADERS.get()).isEmpty();
+        assertThat(RECEIVED_BEARER.get()).isEqualTo("Bearer " + USER_TOKEN);
+        assertThat(FORWARDED.get()).isEqualTo(forwarded + 1);
+    }
+
+    @Test
+    void aiRouteOnlyAcceptsPostAndRejectsLargeBodies() throws Exception {
+        int forwarded = FORWARDED.get();
+        var get = request("/api/ai/chat").GET().header("Authorization", "Bearer " + USER_TOKEN);
+        assertThat(send(get).statusCode()).isEqualTo(404);
+
+        var large = request("/api/ai/chat").header("Authorization", "Bearer " + USER_TOKEN)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("{\"question\":\"" + "x".repeat(17_000) + "\"}"));
+        assertThat(send(large).statusCode()).isEqualTo(413);
+        assertThat(FORWARDED.get()).isEqualTo(forwarded);
+    }
+
+    @Test
     void preservesPublicLoginRoomsAndCorsPreflight() throws Exception {
         int authCalls = INTROSPECTIONS.get();
         var login = send(request("/api/auth/login").header("Content-Type", "application/json")
@@ -193,6 +224,11 @@ class GatewayWorkloadPolicyTest {
 
     private HttpRequest.Builder request(String path) {
         return HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).timeout(Duration.ofSeconds(10));
+    }
+
+    private HttpRequest.Builder aiChat() {
+        return request("/api/ai/chat").header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("{\"question\":\"Xem phòng thế nào?\"}"));
     }
 
     private static HttpResponse<String> send(HttpRequest.Builder request) throws IOException, InterruptedException {
