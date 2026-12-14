@@ -45,6 +45,7 @@ public class PropertyWorkloadSecurityConfig {
     @Order(1)
     SecurityFilterChain workloadSecurityFilterChain(HttpSecurity http,
             @Value("${WORKLOAD_PROPERTY_INTERNAL_ENABLED:false}") boolean enabled,
+            @Value("${WORKLOAD_PROPERTY_LIFECYCLE_ENABLED:false}") boolean lifecycleEnabled,
             @Value("${WORKLOAD_PROPERTY_ISSUER:}") String issuer,
             @Value("${WORKLOAD_PROPERTY_JWKS_URL:}") String jwksUrl) throws Exception {
         http.securityMatcher("/internal", "/internal/**")
@@ -78,6 +79,14 @@ public class PropertyWorkloadSecurityConfig {
                             return new AuthorizationDecision(CLIENT.equals(principal.getName())
                                     && principal.getAuthorities().stream()
                                             .anyMatch(grant -> SCOPE.equals(grant.getAuthority())));
+                        })
+                        .requestMatchers(HttpMethod.POST, "/internal/rooms/{roomId}/occupy", "/internal/rooms/{roomId}/release")
+                        .access((authentication, context) -> {
+                            var principal = authentication.get();
+                            return new AuthorizationDecision(lifecycleEnabled
+                                    && "rental-property-lifecycle".equals(principal.getName())
+                                    && principal.getAuthorities().stream().anyMatch(grant ->
+                                            "SCOPE_property.rooms.write".equals(grant.getAuthority())));
                         })
                         .anyRequest().denyAll())
                 .build();
