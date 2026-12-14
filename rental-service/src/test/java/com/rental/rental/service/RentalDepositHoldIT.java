@@ -2110,4 +2110,148 @@ class RentalDepositHoldIT {
                 releasePropertyClient);
     }
     // CHECKPOINT_G2_RELEASE_TESTS_END
+
+    // CHECKPOINT_G3_FINANCE_TESTS_BEGIN
+    @Autowired
+    private RentalFinanceQueryService financeQueries;
+    @Test
+    void concurrentPropertyReleaseRetainsOneDurableIntent()
+            throws Exception {
+        completedReleaseFixture();
+        var original = propertyReleases.prepare(contractId);
+        mockValidPropertyRelease();
+        var executor =
+                java.util.concurrent.Executors
+                        .newFixedThreadPool(2);
+        var start =
+                new java.util.concurrent.CountDownLatch(1);
+        try {
+            var first = executor.submit(() -> {
+                start.await();
+                releaseDispatcher.dispatch(contractId);
+                return true;
+            });
+            var second = executor.submit(() -> {
+                start.await();
+                releaseDispatcher.dispatch(contractId);
+                return true;
+            });
+            start.countDown();
+            assertTrue(first.get(
+                    30,
+                    java.util.concurrent.TimeUnit.SECONDS));
+            assertTrue(second.get(
+                    30,
+                    java.util.concurrent.TimeUnit.SECONDS));
+            assertEquals("ENDED", currentContractStatus());
+            assertEquals("ACKNOWLEDGED", releaseStatus());
+            assertEquals(1L, releaseIntentCount());
+            assertEquals(1L, completionCount());
+            assertEquals(
+                    original.request(),
+                    propertyReleases.prepare(contractId)
+                            .request());
+            org.mockito.Mockito.verify(
+                    releasePropertyClient,
+                    org.mockito.Mockito.atLeastOnce()
+            ).release(
+                    original.roomId(),
+                    original.request()
+            );
+        } finally {
+            executor.shutdownNow();
+            executor.awaitTermination(
+                    30,
+                    java.util.concurrent.TimeUnit.SECONDS);
+        }
+    }
+    @Test
+    void financeOperationQueryReturnsOriginalDurableAck() {
+        UUID operationId = UUID.randomUUID();
+        var ack = service.hold(
+                contractId,
+                settlementId,
+                request(operationId, 0L, 500000L)
+        );
+        var queried = financeQueries.operation(
+                contractId,
+                operationId);
+        assertEquals(ack, queried);
+        assertEquals(1L, ackCount());
+    }
+    @Test
+    void financeOperationQueryRejectsAnotherContract() {
+        UUID operationId = UUID.randomUUID();
+        service.hold(
+                contractId,
+                settlementId,
+                request(operationId, 0L, 500000L)
+        );
+        assertThrows(
+                com.rental.rental.exception
+                        .ResourceNotFoundException.class,
+                () -> financeQueries.operation(
+                        UUID.randomUUID(),
+                        operationId)
+        );
+        assertEquals(1L, ackCount());
+    }
+    @Test
+    void financeOperationQueryRejectsUnknownOperation() {
+        assertThrows(
+                com.rental.rental.exception
+                        .ResourceNotFoundException.class,
+                () -> financeQueries.operation(
+                        contractId,
+                        UUID.randomUUID())
+        );
+    }
+    @Test
+    void checkoutContextReturnsVerifiedOccupancyIdentity() {
+        var occupancy = createAcknowledgedOccupancy();
+        var context = financeQueries.checkoutContext(
+                contractId);
+        assertEquals(contractId, context.contractId());
+        assertEquals(checkoutId, context.checkoutId());
+        assertEquals(
+                occupancy.propertyId(),
+                context.propertyId());
+        assertEquals(
+                occupancy.roomId(),
+                context.roomId());
+        assertNotNull(context.tenantUserId());
+        assertNotNull(context.checkoutDate());
+        assertNotNull(context.usedRoomOnCheckoutDate());
+        assertNotNull(context.handoverConfirmedAt());
+        assertEquals("ACTIVE", context.contractStatus());
+    }
+    @Test
+    void checkoutContextRejectsMissingOccupancyIdentity() {
+        assertThrows(
+                ContractConflictException.class,
+                () -> financeQueries.checkoutContext(
+                        contractId)
+        );
+    }
+    @Test
+    void financeCompletionAckCanBeQueriedAfterContractEnds() {
+        createAcknowledgedOccupancy();
+        UUID applyAck = fullyApplyDepositForCompletion();
+        mockValidCompletion(applyAck);
+        UUID operationId = UUID.randomUUID();
+        var ack = completionService.complete(
+                contractId,
+                settlementId,
+                completionRequest(operationId)
+        );
+        var queried = financeQueries.operation(
+                contractId,
+                operationId);
+        assertEquals(ack, queried);
+        assertEquals("COMPLETED", queried.status());
+        assertEquals("ENDED", currentContractStatus());
+        assertEquals(1L, completionCount());
+        assertEquals(1L, releaseIntentCount());
+    }
+    // CHECKPOINT_G3_FINANCE_TESTS_END
 }

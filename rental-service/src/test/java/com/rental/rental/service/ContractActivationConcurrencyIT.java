@@ -730,4 +730,110 @@ class ContractActivationConcurrencyIT {
         ).occupy(roomId, original.request());
     }
     // CHECKPOINT_G2_ACTIVATION_TESTS_END
+
+    // CHECKPOINT_G3_ACTIVATION_TESTS_BEGIN
+    @jakarta.persistence.PersistenceContext
+    private jakarta.persistence.EntityManager recoveryEntityManager;
+    @Test
+    void activationAckRollbackPreservesPendingIntent() {
+        prepareLifecycleFixture();
+        var intent = lifecycle.prepare(contractA);
+        var ack = occupiedAck(intent);
+        var manager = applicationContextForRecovery
+                .getBean(
+                    org.springframework.transaction
+                        .PlatformTransactionManager.class);
+        var transaction =
+                new org.springframework.transaction.support
+                        .TransactionTemplate(manager);
+        transaction.setIsolationLevel(
+                org.springframework.transaction
+                        .TransactionDefinition
+                        .ISOLATION_READ_COMMITTED);
+        assertThrows(
+                IllegalStateException.class,
+                () -> transaction.executeWithoutResult(status -> {
+                    lifecycle.acknowledge(contractA, ack);
+                    recoveryEntityManager.flush();
+                    assertEquals(
+                            "ACTIVE",
+                            lifecycleStatus(contractA));
+                    assertEquals(
+                            1L,
+                            billingSnapshotCount(contractA));
+                    throw new IllegalStateException(
+                            "Simulated rollback after billing initialization");
+                })
+        );
+        assertEquals("DRAFT", lifecycleStatus(contractA));
+        assertEquals(1L, activationCount(contractA));
+        assertEquals(0L, billingSnapshotCount(contractA));
+        var recovered = lifecycle.prepareRecovery(contractA);
+        assertEquals("PENDING", recovered.status());
+        assertEquals(intent.request(), recovered.request());
+        mockLifecycleOccupy();
+        org.springframework.security.core.context
+                .SecurityContextHolder.clearContext();
+        activationRecovery.recover(contractA);
+        assertEquals("ACTIVE", lifecycleStatus(contractA));
+        assertEquals(1L, activationCount(contractA));
+        assertEquals(1L, billingSnapshotCount(contractA));
+        org.mockito.Mockito.verify(
+                propertyLifecycleClient,
+                org.mockito.Mockito.times(1)
+        ).occupy(roomId, intent.request());
+    }
+    @Autowired
+    private org.springframework.context.ApplicationContext
+            applicationContextForRecovery;
+    @Test
+    void concurrentRecoveryKeepsSingleBillingSnapshot()
+            throws Exception {
+        prepareLifecycleFixture();
+        var original = lifecycle.prepare(contractA);
+        mockLifecycleOccupy();
+        var executor =
+                java.util.concurrent.Executors
+                        .newFixedThreadPool(2);
+        var start =
+                new java.util.concurrent.CountDownLatch(1);
+        try {
+            var first = executor.submit(() -> {
+                start.await();
+                activationRecovery.recover(contractA);
+                return true;
+            });
+            var second = executor.submit(() -> {
+                start.await();
+                activationRecovery.recover(contractA);
+                return true;
+            });
+            start.countDown();
+            assertTrue(first.get(
+                    30,
+                    java.util.concurrent.TimeUnit.SECONDS));
+            assertTrue(second.get(
+                    30,
+                    java.util.concurrent.TimeUnit.SECONDS));
+            assertEquals(
+                    "ACTIVE",
+                    lifecycleStatus(contractA));
+            assertEquals(
+                    1L,
+                    activationCount(contractA));
+            assertEquals(
+                    1L,
+                    billingSnapshotCount(contractA));
+            org.mockito.Mockito.verify(
+                    propertyLifecycleClient,
+                    org.mockito.Mockito.atLeastOnce()
+            ).occupy(roomId, original.request());
+        } finally {
+            executor.shutdownNow();
+            executor.awaitTermination(
+                    30,
+                    java.util.concurrent.TimeUnit.SECONDS);
+        }
+    }
+    // CHECKPOINT_G3_ACTIVATION_TESTS_END
 }
