@@ -2063,4 +2063,51 @@ class RentalDepositHoldIT {
         assertStillHeld();
     }
     // CHECKPOINT_F_APPLY_CONTRACT_TESTS_END
+
+    // CHECKPOINT_G2_RELEASE_TESTS_BEGIN
+    @Autowired
+    private RentalPropertyLifecycleRetryService lifecycleRetries;
+    @Test
+    void lifecycleWorkerDispatchesCommittedReleaseIntent() {
+        completedReleaseFixture();
+        mockValidPropertyRelease();
+        lifecycleRetries.runOnce(20);
+        assertEquals("ENDED", currentContractStatus());
+        assertEquals("ACKNOWLEDGED", releaseStatus());
+        assertEquals(1L, releaseIntentCount());
+        org.mockito.Mockito.verify(
+                releasePropertyClient,
+                org.mockito.Mockito.times(1)
+        ).release(
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any()
+        );
+        lifecycleRetries.runOnce(20);
+        org.mockito.Mockito.verify(
+                releasePropertyClient,
+                org.mockito.Mockito.times(1)
+        ).release(
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any()
+        );
+    }
+    @Test
+    void lifecycleWorkerDoesNotDispatchLegacyReleaseWithoutIdentity() {
+        UUID applyAck = fullyApplyDepositForCompletion();
+        mockValidCompletion(applyAck);
+        completionService.complete(
+                contractId,
+                settlementId,
+                completionRequest(UUID.randomUUID())
+        );
+        lifecycleRetries.runOnce(20);
+        assertEquals(
+                "AWAITING_OCCUPANCY_IDENTITY",
+                releaseStatus()
+        );
+        assertEquals("ENDED", currentContractStatus());
+        org.mockito.Mockito.verifyNoInteractions(
+                releasePropertyClient);
+    }
+    // CHECKPOINT_G2_RELEASE_TESTS_END
 }

@@ -206,6 +206,48 @@ public class RentalPropertyActivationService {
         );
         return saved;
     }
+    /*
+     * Internal recovery path.
+     * May resume only an existing durable activation intent.
+     * Must never create a new intent or impersonate a user.
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public ActivationIntent prepareRecovery(UUID contractId) {
+        RentalContract contract = lockContract(contractId);
+        roomLocks.lockRoom(contract.getRoomId());
+        ActivationIntent intent = findIntent(contractId)
+                .orElseThrow(() ->
+                        new ContractConflictException(
+                                "Activation recovery intent not found"));
+        if ("ACKNOWLEDGED".equals(intent.status())) {
+            require(
+                    contract.getStatus() == ContractStatus.ACTIVE
+                            || contract.getStatus() == ContractStatus.ENDED,
+                    "Acknowledged activation state is inconsistent");
+            return intent;
+        }
+        require(
+                "PENDING".equals(intent.status())
+                        && contract.getStatus() == ContractStatus.DRAFT,
+                "Activation is not eligible for recovery");
+        verifyContractIdentity(contract, intent);
+        validateTermsAndDeposit(contract);
+        verifyNoOtherActiveContract(contract);
+        Long unresolvedRelease = jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM rental_property_release_intents
+                WHERE room_id = ?
+                  AND status <> 'ACKNOWLEDGED'
+                """,
+                Long.class,
+                bytes(contract.getRoomId())
+        );
+        require(
+                unresolvedRelease != null
+                        && unresolvedRelease == 0L,
+                "Room has an unresolved release intent");
+        return intent;
+    }
     private Optional<ActivationIntent> findIntent(UUID contractId) {
         return jdbc.query("""
                 SELECT operation_id, contract_id, property_id,

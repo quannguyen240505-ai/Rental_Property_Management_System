@@ -659,4 +659,75 @@ class ContractActivationConcurrencyIT {
         );
     }
     // CHECKPOINT_E2_TESTS_END
+
+    // CHECKPOINT_G2_ACTIVATION_TESTS_BEGIN
+    @Autowired
+    private RentalPropertyActivationRecovery activationRecovery;
+    @Test
+    void activationRecoveryDoesNotRequireUserAuthentication() {
+        prepareLifecycleFixture();
+        var original = lifecycle.prepare(contractA);
+        org.springframework.security.core.context
+                .SecurityContextHolder.clearContext();
+        mockLifecycleOccupy();
+        activationRecovery.recover(contractA);
+        assertEquals("ACTIVE", lifecycleStatus(contractA));
+        assertEquals(1L, activationCount(contractA));
+        assertEquals(1L, billingSnapshotCount(contractA));
+        org.mockito.Mockito.verify(
+                propertyLifecycleClient,
+                org.mockito.Mockito.times(1)
+        ).occupy(roomId, original.request());
+    }
+    @Test
+    void activationRecoveryCannotCreateNewIntent() {
+        assertThrows(
+                ContractConflictException.class,
+                () -> activationRecovery.recover(contractA)
+        );
+        assertEquals("DRAFT", lifecycleStatus(contractA));
+        assertEquals(0L, activationCount(contractA));
+        org.mockito.Mockito.verifyNoInteractions(
+                propertyLifecycleClient);
+    }
+    @Test
+    void activationRecoveryRejectsChangedContractVersion() {
+        prepareLifecycleFixture();
+        lifecycle.prepare(contractA);
+        jdbcTemplate.update("""
+                UPDATE rental_contracts
+                SET version = version + 1
+                WHERE id = ?
+                """,
+                bytes(contractA)
+        );
+        org.springframework.security.core.context
+                .SecurityContextHolder.clearContext();
+        assertThrows(
+                ContractConflictException.class,
+                () -> activationRecovery.recover(contractA)
+        );
+        assertEquals("DRAFT", lifecycleStatus(contractA));
+        assertEquals(1L, activationCount(contractA));
+        assertEquals(0L, billingSnapshotCount(contractA));
+        org.mockito.Mockito.verifyNoInteractions(
+                propertyLifecycleClient);
+    }
+    @Test
+    void activationRecoveryReplayDoesNotDuplicateDispatch() {
+        prepareLifecycleFixture();
+        var original = lifecycle.prepare(contractA);
+        org.springframework.security.core.context
+                .SecurityContextHolder.clearContext();
+        mockLifecycleOccupy();
+        activationRecovery.recover(contractA);
+        activationRecovery.recover(contractA);
+        assertEquals("ACTIVE", lifecycleStatus(contractA));
+        assertEquals(1L, billingSnapshotCount(contractA));
+        org.mockito.Mockito.verify(
+                propertyLifecycleClient,
+                org.mockito.Mockito.times(1)
+        ).occupy(roomId, original.request());
+    }
+    // CHECKPOINT_G2_ACTIVATION_TESTS_END
 }
