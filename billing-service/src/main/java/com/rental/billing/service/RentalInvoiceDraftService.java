@@ -1,6 +1,10 @@
 package com.rental.billing.service;
 
+import static com.rental.billing.service.RentalInvoiceSources.JSON;
+
+import com.rental.billing.dto.ContractBillingContext;
 import com.rental.billing.dto.InvoiceResponse;
+import com.rental.billing.dto.RentalInvoicePeriod;
 import com.rental.billing.entity.Invoice;
 import com.rental.billing.entity.InvoiceLine;
 import com.rental.billing.entity.InvoiceLineType;
@@ -21,29 +25,37 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
-import tools.jackson.databind.json.JsonMapper;
 
-/** Prepares a non-issuable rental-period draft until closing utility charges can be certified. */
 @Service
 public class RentalInvoiceDraftService {
-    private static final JsonMapper JSON = JsonMapper.builder().build();
 
     private final RentalBillingContextClient rental;
     private final PropertyPricingClient pricing;
     private final InvoiceService invoiceService;
     private final InvoiceRepository invoices;
     private final JdbcTemplate jdbc;
+    private final RentalInvoiceSources sources;
     private final TransactionTemplate transaction;
 
     public RentalInvoiceDraftService(RentalBillingContextClient rental, PropertyPricingClient pricing, InvoiceService invoiceService,
-            InvoiceRepository invoices, JdbcTemplate jdbc, PlatformTransactionManager transactionManager) {
+            InvoiceRepository invoices, JdbcTemplate jdbc, RentalInvoiceSources sources,
+            PlatformTransactionManager transactionManager) {
         this.rental = rental;
         this.pricing = pricing;
         this.invoiceService = invoiceService;
         this.invoices = invoices;
         this.jdbc = jdbc;
+        this.sources = sources;
         this.transaction = new TransactionTemplate(transactionManager);
         this.transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+    }
+
+    public RentalInvoicePeriod period(UUID contractId, UUID roomId, UUID propertyId, int periodNumber,
+            Authentication authentication) {
+        var context = rental.fetch(contractId, roomId, propertyId, periodNumber, authentication);
+        var history = invoices.findByContractIdAndRoomIdAndPropertyIdAndRentalPeriodNumberOrderByCreatedAtDesc(
+                contractId.toString(), roomId.toString(), propertyId.toString(), periodNumber);
+        return new RentalInvoicePeriod(context, invoiceService.responses(history));
     }
 
     public InvoiceResponse create(UUID contractId, UUID roomId, UUID propertyId, int periodNumber,
@@ -59,19 +71,7 @@ public class RentalInvoiceDraftService {
         var rent = RentCalculator.calculate(context);
         var policy = pricing.atPeriodStart(context.propertyId(), context.periodStart(), authentication);
         var fees = prepareFees(context, rent, policy, applicableFees);
-        long total = rent.amountVnd();
-        try {
-            for (var fee : fees) {
-                total = Math.addExact(total, fee.amount());
-            }
-        } catch (ArithmeticException ex) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "RENTAL_DRAFT_AMOUNT_OUT_OF_RANGE", ex);
-        }
-        var snapshotNode = (tools.jackson.databind.node.ObjectNode) JSON.valueToTree(context);
-        snapshotNode.set("pricingPolicy", JSON.valueToTree(policy));
-        snapshotNode.set("fees", JSON.valueToTree(fees));
-        String snapshot = JSON.writeValueAsString(snapshotNode);
-        long invoiceAmount = total;
+
         String contract = context.contractId().toString();
 
         // Both network calls complete before acquiring any Billing write locks.
@@ -87,6 +87,14 @@ public class RentalInvoiceDraftService {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "REPLACEMENT_SOURCE_REQUIRED");
             }
 
+            var utilities = sources.charges(context, policy);
+            long invoiceAmount = total(rent, fees, utilities);
+            var snapshot = (tools.jackson.databind.node.ObjectNode) JSON.valueToTree(context);
+            snapshot.set("pricingPolicy", JSON.valueToTree(policy));
+            snapshot.set("fees", JSON.valueToTree(fees));
+            snapshot.set("utilities", JSON.valueToTree(utilities));
+            snapshot.put("utilityRevision", RentalInvoiceSources.utilityRevision(utilities));
+
             var draft = Invoice.rentalDraft(context.propertyId().toString(), context.roomId().toString(), contract,
                     context.tenantUserId().toString(), periodNumber, invoiceAmount, actor,
                     replacesInvoiceId == null ? null : replacesInvoiceId.toString());
@@ -97,14 +105,35 @@ public class RentalInvoiceDraftService {
                 lines.add(new InvoiceLine(draft, InvoiceLineType.valueOf(fee.item().lineType()),
                         fee.item().description(), BigDecimal.ONE, fee.amount()));
             }
+            for (var utility : utilities) {
+                var price = utility.item();
+                lines.add(InvoiceLine.utilityCharge(draft, InvoiceLineType.valueOf(price.lineType()),
+                        price.description(), utility.quantity(), price.unitPrice()));
+            }
             var result = invoiceService.persistDraft(draft, lines);
             jdbc.update("INSERT INTO billing_rental_context_snapshots (invoice_id, context_body) VALUES (?, ?)",
-                    draft.getId(), snapshot);
+                    draft.getId(), JSON.writeValueAsString(snapshot));
             return result;
         });
     }
 
-    private static List<FeeCharge> prepareFees(com.rental.billing.dto.ContractBillingContext context,
+    private static long total(RentCalculator.RentCharge rent, List<FeeCharge> fees,
+            List<RentalUtilityCharges.Charge> utilities) {
+        long amount = rent.amountVnd();
+        try {
+            for (var fee : fees) {
+                amount = Math.addExact(amount, fee.amount());
+            }
+            for (var utility : utilities) {
+                amount = Math.addExact(amount, utility.amount());
+            }
+            return amount;
+        } catch (ArithmeticException ex) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "RENTAL_DRAFT_AMOUNT_OUT_OF_RANGE", ex);
+        }
+    }
+
+    private static List<FeeCharge> prepareFees(ContractBillingContext context,
             RentCalculator.RentCharge rent, PropertyPricingClient.Policy policy, Set<String> applicableFees) {
         long personDays = context.occupants().stream().mapToLong(occupant ->
                 ChronoUnit.DAYS.between(occupant.occupiedFrom(), occupant.occupiedToExclusive())).sum();

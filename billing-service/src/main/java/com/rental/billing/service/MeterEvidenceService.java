@@ -2,9 +2,14 @@ package com.rental.billing.service;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.security.DigestInputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.UUID;
 import java.util.concurrent.Semaphore;
 import javax.imageio.ImageIO;
@@ -19,6 +24,7 @@ import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -40,17 +46,19 @@ public class MeterEvidenceService {
     private final MeterReadingService readings;
     private final UtilityReadingRepository repository;
     private final MeterPropertyVerifier property;
+    private final JdbcTemplate jdbc;
     private final Path root;
     private final long maxBytes;
     private final Semaphore imageWork = new Semaphore(1);
 
     public MeterEvidenceService(MeterReadingService readings, UtilityReadingRepository repository,
-            MeterPropertyVerifier property,
+            MeterPropertyVerifier property, JdbcTemplate jdbc,
             @Value("${billing.evidence.directory:./billing-evidence}") String directory,
             @Value("${spring.servlet.multipart.max-file-size:5MB}") DataSize maxSize) {
         this.readings = readings;
         this.repository = repository;
         this.property = property;
+        this.jdbc = jdbc;
         this.root = Path.of(directory).toAbsolutePath().normalize();
         this.maxBytes = maxSize.toBytes();
     }
@@ -77,6 +85,30 @@ public class MeterEvidenceService {
         if (request.evidenceUrl() != null && !request.evidenceUrl().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "SUPPLY_IMAGE_ONLY");
         }
+        String evidenceUrl = store(image);
+        var withEvidence = new MeterReadingRequest(request.propertyId(), request.roomId(), request.billingPeriod(),
+                request.utilityType(), request.previousReading(), request.currentReading(), request.meterReplaced(),
+                request.meterReplacementReason(), evidenceUrl);
+        return readings.create(withEvidence, actor);
+    }
+
+    String requestDigest(byte[] request, MultipartFile image) {
+        validateSize(image);
+        try {
+            var digest = MessageDigest.getInstance("SHA-256");
+            digest.update(request);
+            try (var input = new DigestInputStream(image.getInputStream(), digest)) {
+                input.transferTo(OutputStream.nullOutputStream());
+            }
+            return HexFormat.of().formatHex(digest.digest());
+        } catch (IOException ex) {
+            throw invalidImage();
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    String store(MultipartFile image) {
         if (!imageWork.tryAcquire()) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "METER_EVIDENCE_BUSY");
         }
@@ -84,12 +116,8 @@ public class MeterEvidenceService {
             var decoded = decode(image);
             try {
                 UUID id = UUID.randomUUID();
-                var withEvidence = new MeterReadingRequest(request.propertyId(), request.roomId(), request.billingPeriod(),
-                        request.utilityType(), request.previousReading(), request.currentReading(), request.meterReplaced(),
-                        request.meterReplacementReason(), PREFIX + id);
-                var saved = readings.create(withEvidence, actor);
                 write(id, decoded);
-                return saved;
+                return PREFIX + id;
             } finally {
                 decoded.pixels().flush();
             }
@@ -101,11 +129,32 @@ public class MeterEvidenceService {
     @Transactional(readOnly = true)
     public EvidenceImage read(UUID id, Authentication actor) {
         boolean staff = BillingAccess.staffOperator(actor);
-        var reading = repository.findByEvidenceUrl(PREFIX + id)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "METER_EVIDENCE_NOT_FOUND"));
-        if (staff) {
-            property.verify(reading.getRoomId(), reading.getPropertyId());
+        var reading = repository.findByEvidenceUrl(PREFIX + id);
+        if (reading.isPresent()) {
+            if (staff) {
+                property.verify(reading.get().getRoomId(), reading.get().getPropertyId());
+            }
+        } else {
+            var scope = jdbc.query("""
+                    SELECT m.room_id, m.property_id FROM rental_meter_readings r
+                    JOIN room_utility_meters m ON m.id = r.meter_id WHERE r.evidence_url = ?
+                    """, (row, index) -> new String[] { row.getString("room_id"), row.getString("property_id") },
+                    PREFIX + id).stream().findFirst()
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "METER_EVIDENCE_NOT_FOUND"));
+            property.verify(scope[0], scope[1]);
         }
+        return storedImage(id);
+    }
+
+    void requireStored(String url) {
+        try {
+            storedImage(UUID.fromString(url.substring(PREFIX.length())));
+        } catch (ResponseStatusException ex) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "METER_EVIDENCE_MISSING");
+        }
+    }
+
+    private EvidenceImage storedImage(UUID id) {
         for (Format format : Format.values()) {
             Path file = path(id, format);
             if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
@@ -115,13 +164,17 @@ public class MeterEvidenceService {
         throw new ResponseStatusException(HttpStatus.NOT_FOUND, "METER_EVIDENCE_NOT_FOUND");
     }
 
-    private DecodedImage decode(MultipartFile image) {
+    private void validateSize(MultipartFile image) {
         if (image.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "EMPTY_METER_IMAGE");
         }
         if (image.getSize() > maxBytes) {
             throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "METER_IMAGE_TOO_LARGE");
         }
+    }
+
+    private DecodedImage decode(MultipartFile image) {
+        validateSize(image);
         try (InputStream stream = image.getInputStream();
                 var input = new MemoryCacheImageInputStream(stream)) {
             var readers = ImageIO.getImageReaders(input);

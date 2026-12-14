@@ -8,11 +8,22 @@ import com.rental.billing.dto.ContractBillingContext.OccupancyInterval;
 import com.rental.billing.dto.InvoiceLineRequest;
 import com.rental.billing.dto.InvoiceRequest;
 import com.rental.billing.dto.InvoiceResponse;
+import com.rental.billing.dto.RentalMeter;
+import com.rental.billing.entity.UtilityType;
 import com.rental.billing.entity.InvoiceLineType;
 import com.rental.billing.entity.InvoiceStatus;
 import com.rental.billing.service.PropertyPricingClient;
 import com.rental.billing.service.RentalBillingContextClient;
 import com.rental.billing.service.RentalInvoiceDraftService;
+import com.rental.billing.service.RentalMeterService;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.time.Instant;
+import javax.imageio.ImageIO;
+import org.junit.jupiter.api.AfterEach;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
@@ -30,28 +41,61 @@ import tools.jackson.databind.json.JsonMapper;
 class RentalInvoiceDraftMySqlIT extends MySqlIntegrationTestSupport {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     @Autowired RentalInvoiceDraftService drafts;
+    @Autowired RentalMeterService meters;
     @MockitoBean RentalBillingContextClient rental;
     @MockitoBean PropertyPricingClient pricing;
     private final UUID contractId = UUID.randomUUID();
     private final UUID tenantId = UUID.randomUUID();
 
+    private static final Instant OPEN = Instant.parse("2026-02-27T17:00:00Z");
+    private static final Instant CLOSE = Instant.parse("2026-03-14T17:00:00Z");
+    private UUID electricMeter;
+    private UUID waterMeter;
+    private byte[] evidence;
+    private final org.springframework.security.core.Authentication staff = new UsernamePasswordAuthenticationToken(
+            UUID.randomUUID().toString(), null, List.of(new SimpleGrantedAuthority("ROLE_STAFF")));
+
     @BeforeEach
-    void rentalContext() {
+    void rentalContext() throws Exception {
         when(rental.fetch(contractId, UUID.fromString(roomId), UUID.fromString(propertyId), 2, owner))
                 .thenReturn(context(3100000, "a"));
         when(pricing.atPeriodStart(UUID.fromString(propertyId), LocalDate.of(2026, 2, 28), owner))
                 .thenReturn(new PropertyPricingClient.Policy(UUID.randomUUID(), 3, LocalDate.of(2026, 2, 1), null,
                         List.of(new PropertyPricingClient.Item("INTERNET_WASTE", "SERVICE_FEE",
-                                "Internet and waste", "PERSON_MONTH", 50000L))));
+                                        "Internet and waste", "PERSON_MONTH", 50000L),
+                                new PropertyPricingClient.Item("ELECTRICITY", "ELECTRICITY", "Electricity", "KWH", 3500L),
+                                new PropertyPricingClient.Item("WATER", "WATER", "Water", "M3", 15000L))));
+        var bytes = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB), "png", bytes);
+        evidence = bytes.toByteArray();
+        electricMeter = register(UtilityType.ELECTRICITY);
+        waterMeter = register(UtilityType.WATER);
+        verify(record(electricMeter, OPEN, "100", null, null, null));
+        verify(record(waterMeter, OPEN, "12", null, null, null));
+    }
+
+    @AfterEach
+    void removeMeterFixtures() {
+        while (jdbc.update("""
+                DELETE r FROM rental_meter_readings r
+                JOIN room_utility_meters m ON m.id = r.meter_id
+                LEFT JOIN rental_meter_readings newer ON newer.supersedes_id = r.id
+                WHERE m.room_id = ? AND newer.id IS NULL
+                """, roomId) > 0) {
+            // Delete revisions before their predecessors.
+        }
+        jdbc.update("DELETE FROM room_utility_meters WHERE room_id = ?", roomId);
     }
 
     @Test
     void retainsTheOriginalSnapshotAcrossCancelledDraftReplacement() {
+        zeroUsage();
         var original = create(null);
         UUID originalId = UUID.fromString(original.id());
         assertEquals(InvoiceStatus.DRAFT, original.status());
         assertEquals(1500000, original.totalAmount());
-        assertEquals(1500000, original.lines().getFirst().amount());
+        assertEquals(1500000, original.lines().stream().filter(line -> line.lineType() == InvoiceLineType.RENT)
+                .findFirst().orElseThrow().amount());
         assertNull(original.billingPeriod());
         assertEquals(2, jdbc.queryForObject("SELECT rental_period_number FROM invoices WHERE id=?", Integer.class, original.id()));
         var snapshot = snapshot(original);
@@ -61,8 +105,7 @@ class RentalInvoiceDraftMySqlIT extends MySqlIntegrationTestSupport {
         assertEquals(3100000L, snapshot.path("rentAmount").asLong());
         assertEquals(1, snapshot.path("termsVersion").asInt());
         assertEquals("sha256:" + "a".repeat(64), snapshot.path("contextFingerprint").asString());
-        assertEquals("RENTAL_PERIOD_INVOICE_NOT_ISSUABLE",
-                assertThrows(ResponseStatusException.class, () -> invoices.issue(originalId, owner)).getReason());
+        assertEquals(3, original.lines().size());
         assertEquals(409, assertThrows(ResponseStatusException.class, () -> create(originalId)).getStatusCode().value());
 
         invoices.cancel(originalId, "Replace draft", owner);
@@ -81,6 +124,7 @@ class RentalInvoiceDraftMySqlIT extends MySqlIntegrationTestSupport {
 
     @Test
     void snapshotsOnlyApplicableFeesAtThePeriodStartPriceAndProratesCertifiedPersonDays() {
+        zeroUsage();
         var draft = drafts.create(contractId, UUID.fromString(roomId), UUID.fromString(propertyId), 2, null,
                 java.util.Set.of("INTERNET_WASTE"), owner);
         assertEquals(1_524_194L, draft.totalAmount());
@@ -94,6 +138,7 @@ class RentalInvoiceDraftMySqlIT extends MySqlIntegrationTestSupport {
 
     @Test
     void legacyIssuedMonthKeepsItsIdentityAndCannotActAsARentalReplacement() {
+        zeroUsage();
         var legacy = invoices.create(new InvoiceRequest(UUID.fromString(propertyId), UUID.fromString(roomId),
                 contractId, tenantId, "2026-02", List.of(new InvoiceLineRequest(InvoiceLineType.RENT,
                         "Legacy rent", BigDecimal.ONE, 1000L))), owner);
@@ -109,6 +154,7 @@ class RentalInvoiceDraftMySqlIT extends MySqlIntegrationTestSupport {
 
     @Test
     void concurrentDraftsCanPersistOnlyOneInvoiceAndSnapshot() throws Exception {
+        zeroUsage();
         var barrier = new CyclicBarrier(2);
         java.util.concurrent.Callable<Integer> create = () -> {
             barrier.await(10, TimeUnit.SECONDS);
@@ -133,6 +179,7 @@ class RentalInvoiceDraftMySqlIT extends MySqlIntegrationTestSupport {
 
     @Test
     void rollsBackTheSnapshotAndRejectsUnavailableRentalContextBeforeWriting() {
+        zeroUsage();
         String draftId = newTransaction().execute(status -> {
             var draft = create(null);
             assertNotNull(snapshot(draft));
@@ -145,6 +192,99 @@ class RentalInvoiceDraftMySqlIT extends MySqlIntegrationTestSupport {
                 .thenThrow(new ResponseStatusException(HttpStatus.CONFLICT, "RENTAL_BILLING_CONTEXT_REJECTED"));
         assertEquals(409, assertThrows(ResponseStatusException.class, () -> create(null)).getStatusCode().value());
         assertEquals(0, count("SELECT COUNT(*) FROM invoices WHERE contract_id=?", contractId.toString()));
+    }
+
+    @Test
+    void requiresVerifiedBoundariesAndPricesActualUsageAcrossReplacement() {
+        var replacement = record(electricMeter, Instant.parse("2026-03-07T07:00:00Z"), "110.125", "new-electric",
+                "2.250", null);
+        verify(replacement);
+        var end = record(replacement.replacementMeterId(), CLOSE, "5.000", null, null, null);
+        assertEquals(end, record(replacement.replacementMeterId(), CLOSE, "5.000", null, null, null));
+        assertEquals("READING_ALREADY_RECORDED", assertThrows(ResponseStatusException.class,
+                () -> record(replacement.replacementMeterId(), CLOSE, "6.000", null, null, null)).getReason());
+        verify(record(waterMeter, CLOSE, "12", null, null, null));
+
+        assertEquals("VERIFIED_METER_BOUNDARY_REQUIRED_ELECTRICITY",
+                assertThrows(ResponseStatusException.class, () -> create(null)).getReason());
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
+                () -> meters.decide(UUID.fromString(roomId), UUID.fromString(propertyId), end.id(),
+                        new RentalMeter.Decision(RentalMeter.Action.VERIFY, null), staff)).getStatusCode());
+
+        verify(end);
+        var draft = create(null);
+        var utility = draft.lines().stream().filter(line -> line.lineType() == InvoiceLineType.ELECTRICITY)
+                .findFirst().orElseThrow();
+        assertEquals(new BigDecimal("12.875"), utility.quantity());
+        assertEquals(3500L, utility.unitPrice());
+        assertEquals(45063L, utility.amount());
+        assertEquals(1_545_063L, draft.totalAmount());
+        var snapshot = snapshot(draft);
+        assertEquals(2, snapshot.at("/utilities/0/segments").size());
+        assertEquals(replacement.evidenceUrl(), snapshot.at("/utilities/0/segments/0/closing/evidenceUrl").asString());
+        var issued = invoices.issue(UUID.fromString(draft.id()), owner);
+        assertEquals(InvoiceStatus.ISSUED, issued.status());
+        verify(record(replacement.replacementMeterId(), CLOSE, "6", null, null, end.id()));
+        assertEquals(snapshot, snapshot(draft));
+        assertEquals(issued, invoices.findById(UUID.fromString(draft.id()), owner));
+    }
+
+    @Test
+    void rejectsStaffOutsideTheAssignedPropertyBeforeReturningMeterHistory() {
+        UUID otherProperty = UUID.randomUUID();
+        org.mockito.Mockito.doThrow(new ResponseStatusException(HttpStatus.FORBIDDEN))
+                .when(meterPropertyVerifier).verify(roomId, otherProperty.toString());
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
+                () -> meters.list(UUID.fromString(roomId), otherProperty, null, staff)).getStatusCode());
+    }
+
+    @Test
+    void rejectsDisputedOrSupersededSourceAndChangedRentalContext() {
+        var end = record(electricMeter, CLOSE, "100", null, null, null);
+        verify(end);
+        verify(record(waterMeter, CLOSE, "12", null, null, null));
+        var draft = create(null);
+        UUID id = UUID.fromString(draft.id());
+        var original = snapshot(draft);
+
+        when(rental.fetch(contractId, UUID.fromString(roomId), UUID.fromString(propertyId), 2, owner))
+                .thenReturn(context(6200000, "b"));
+        assertEquals("RENTAL_DRAFT_SOURCE_CHANGED",
+                assertThrows(ResponseStatusException.class, () -> invoices.issue(id, owner)).getReason());
+        when(rental.fetch(contractId, UUID.fromString(roomId), UUID.fromString(propertyId), 2, owner))
+                .thenReturn(context(3100000, "a"));
+
+        meters.decide(UUID.fromString(roomId), UUID.fromString(propertyId), end.id(),
+                new RentalMeter.Decision(RentalMeter.Action.DISPUTE, "Unreadable label"), owner);
+        assertEquals("VERIFIED_METER_BOUNDARY_REQUIRED_ELECTRICITY",
+                assertThrows(ResponseStatusException.class, () -> invoices.issue(id, owner)).getReason());
+
+        verify(record(electricMeter, CLOSE, "100", null, null, end.id()));
+        assertEquals("RENTAL_DRAFT_SOURCE_CHANGED",
+                assertThrows(ResponseStatusException.class, () -> invoices.issue(id, owner)).getReason());
+        assertEquals(original, snapshot(draft));
+    }
+
+    private UUID register(UtilityType type) {
+        return meters.register(new RentalMeter.Register(UUID.fromString(propertyId), UUID.fromString(roomId),
+                type, type.name(), OPEN), owner).id();
+    }
+
+    private RentalMeter.Reading record(UUID meter, Instant time, String value, String serial, String initial, UUID correction) {
+        return meters.record(new RentalMeter.Measure(UUID.fromString(propertyId), UUID.fromString(roomId), meter, time,
+                new BigDecimal(value), serial, initial == null ? null : new BigDecimal(initial), correction,
+                correction != null ? "Correct the index" : serial != null ? "Replaced meter" : null),
+                new MockMultipartFile("image", "meter.png", "image/png", evidence), correction == null ? staff : owner);
+    }
+
+    private void verify(RentalMeter.Reading reading) {
+        meters.decide(UUID.fromString(roomId), UUID.fromString(propertyId), reading.id(),
+                new RentalMeter.Decision(RentalMeter.Action.VERIFY, null), owner);
+    }
+
+    private void zeroUsage() {
+        verify(record(electricMeter, CLOSE, "100", null, null, null));
+        verify(record(waterMeter, CLOSE, "12", null, null, null));
     }
 
     private tools.jackson.databind.JsonNode snapshot(InvoiceResponse invoice) {

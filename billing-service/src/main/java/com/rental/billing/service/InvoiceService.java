@@ -31,17 +31,19 @@ public class InvoiceService {
 
     private final MeterPropertyVerifier property;
     private final FinanceNotifications notifications;
+    private final RentalInvoiceSources rentalSources;
 
     public InvoiceService(
             InvoiceRepository invoiceRepository,
             InvoiceLineRepository lineRepository, InvoiceContractVerifier contractVerifier,
-            MeterPropertyVerifier property, FinanceNotifications notifications) {
+            MeterPropertyVerifier property, FinanceNotifications notifications, RentalInvoiceSources rentalSources) {
 
         this.invoiceRepository = invoiceRepository;
         this.lineRepository = lineRepository;
         this.contractVerifier = contractVerifier;
         this.property = property;
         this.notifications = notifications;
+        this.rentalSources = rentalSources;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -226,7 +228,7 @@ public class InvoiceService {
         }
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public InvoiceResponse issue(
             UUID id,
             Authentication authentication) {
@@ -235,9 +237,7 @@ public class InvoiceService {
 
         Invoice invoice = lockInvoice(id);
         requireDraft(invoice, "INVOICE_NOT_ISSUABLE");
-        if (invoice.getRentalPeriodNumber() != null) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "RENTAL_PERIOD_INVOICE_NOT_ISSUABLE");
-        }
+
 
         List<InvoiceLine> lines =
                 lineRepository.findByInvoice_IdOrderByIdAsc(
@@ -249,7 +249,11 @@ public class InvoiceService {
                     "Hóa đơn phải có ít nhất một khoản thu");
         }
 
-        contractVerifier.verify(invoice);
+        if (invoice.getRentalPeriodNumber() == null) {
+            contractVerifier.verify(invoice);
+        } else {
+            rentalSources.validateForIssue(invoice, authentication);
+        }
 
         try {
             invoice.issue(Invoice.businessDate());
@@ -289,7 +293,7 @@ public class InvoiceService {
                 roomId.toString(), period, propertyId));
     }
 
-    private List<InvoiceResponse> responses(List<Invoice> invoices) {
+    List<InvoiceResponse> responses(List<Invoice> invoices) {
         return invoices.stream()
                 .map(invoice -> InvoiceResponse.fromEntity(invoice, lineRepository.findByInvoice_IdOrderByIdAsc(invoice.getId())))
                 .toList();

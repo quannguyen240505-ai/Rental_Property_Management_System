@@ -80,7 +80,11 @@ public class SecurityConfig {
                                 "/internal/online-payment-applications", "/internal/online-payment-applications/**").denyAll()
                         .requestMatchers(HttpMethod.GET, "/actuator/health")
                         .permitAll()
-                        .requestMatchers("/api/meter-readings", "/api/meter-readings/evidence/*")
+                        .requestMatchers(HttpMethod.POST, "/api/meter-readings/meters",
+                                "/api/meter-readings/boundaries/*/decision", "/api/invoices/rental-periods").hasRole("OWNER")
+                        .requestMatchers(HttpMethod.GET, "/api/invoices/rental-periods")
+                        .hasAnyRole("OWNER", "STAFF")
+                        .requestMatchers("/api/meter-readings", "/api/meter-readings/evidence/*", "/api/meter-readings/boundaries")
                         .hasAnyRole("OWNER", "STAFF")
                         .requestMatchers(HttpMethod.POST, "/api/invoices/*/manual-payments", "/api/invoices", "/api/invoices/*/issue", "/api/invoices/*/cancel")
                         .hasRole("OWNER")

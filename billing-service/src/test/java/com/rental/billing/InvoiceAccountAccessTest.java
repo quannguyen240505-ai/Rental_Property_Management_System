@@ -23,7 +23,7 @@ class InvoiceAccountAccessTest {
     private final MeterPropertyVerifier property = mock(MeterPropertyVerifier.class);
     private final InvoiceAccountService accounts=new InvoiceAccountService(invoices,lines,jdbc,property);
     private final InvoiceService service=new InvoiceService(invoices,lines,mock(InvoiceContractVerifier.class),property,
-            mock(com.rental.billing.notification.FinanceNotifications.class));
+            mock(com.rental.billing.notification.FinanceNotifications.class), null);
     private final String tenant=UUID.randomUUID().toString();
 
     @Test void tenantListAlwaysUsesAuthenticatedSubjectAndExcludesDrafts() {

@@ -1,5 +1,6 @@
 package com.rental.billing.repository;
 
+import java.util.List;
 import java.util.Optional;
 
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -31,6 +32,9 @@ public interface InvoiceRepository
             String billingPeriod);
 
     boolean existsByContractIdAndBillingPeriodAndStatusNot(String contractId, String billingPeriod, InvoiceStatus status);
+
+    List<Invoice> findByContractIdAndRoomIdAndPropertyIdAndRentalPeriodNumberOrderByCreatedAtDesc(
+            String contractId, String roomId, String propertyId, Integer rentalPeriodNumber);
 
     boolean existsByContractIdAndRentalPeriodNumber(String contractId, Integer rentalPeriodNumber);
     boolean existsByContractIdAndRentalPeriodNumberAndStatusNot(String contractId, Integer rentalPeriodNumber,
