@@ -618,4 +618,484 @@ class RentalDepositHoldIT {
         assertEquals(1000000L, after.totalAppliedAmount());
         assertEquals(1000000L, after.availableAmount());
     }
+
+    // CHECKPOINT_C_TESTS_BEGIN
+    @Autowired
+    private RentalDepositSettlementService settlementService;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    private RentalFinanceEvidenceClient financeEvidence;
+    private void createSettlementHold() {
+        service.hold(
+                contractId,
+                settlementId,
+                request(UUID.randomUUID(), 0, 500000L)
+        );
+    }
+    private com.rental.rental.dto.DepositApplyRequest
+            applyRequest(UUID operationId, long version) {
+        return new com.rental.rental.dto.DepositApplyRequest(
+                operationId, checkoutId, version);
+    }
+    private com.rental.rental.dto.DepositReleaseRequest
+            releaseRequest(UUID operationId, long version) {
+        return new com.rental.rental.dto.DepositReleaseRequest(
+                operationId, checkoutId, version);
+    }
+    private RentalFinanceEvidenceClient.VerifiedEvidence evidence(
+            String status,
+            long debt,
+            long deduction,
+            long refundDue,
+            long refundPaid,
+            boolean confirmed,
+            boolean fenced,
+            boolean noImpact) {
+        var billing =
+                new com.rental.rental.dto.BillingSettlementVerificationResponse(
+                        settlementId,
+                        checkoutId,
+                        contractId,
+                        status,
+                        debt,
+                        deduction,
+                        refundDue,
+                        0L,
+                        0L,
+                        debt + deduction > 0
+                                ? List.of("ledger-1") : List.of(),
+                        null,
+                        "CANCELLED".equals(status),
+                        null
+                );
+        var payment =
+                new com.rental.rental.dto.PaymentSettlementVerificationResponse(
+                        settlementId,
+                        checkoutId,
+                        contractId,
+                        refundPaid,
+                        0L,
+                        refundPaid > 0
+                                ? "TEST_CONFIRMED"
+                                : "TEST_NOT_REQUIRED",
+                        "TEST_NOT_REQUIRED",
+                        refundPaid > 0
+                                ? List.of("refund-1") : List.of(),
+                        List.of(),
+                        java.time.Instant.now()
+                );
+        return new RentalFinanceEvidenceClient.VerifiedEvidence(
+                billing,
+                payment,
+                confirmed,
+                fenced,
+                noImpact
+        );
+    }
+    private void mockValidApply() {
+        org.mockito.Mockito.when(
+                financeEvidence.verifyForApply(settlementId)
+        ).thenReturn(evidence(
+                "PROCESSING",
+                200000L,
+                100000L,
+                200000L,
+                200000L,
+                true,
+                false,
+                false
+        ));
+    }
+    private void mockValidRelease() {
+        org.mockito.Mockito.when(
+                financeEvidence.verifyForRelease(settlementId)
+        ).thenReturn(evidence(
+                "CANCELLED",
+                0L,
+                0L,
+                0L,
+                0L,
+                false,
+                true,
+                true
+        ));
+    }
+    private void assertStillHeld() {
+        var balance = balances.getBalance(contractId);
+        assertEquals(1L, balance.balanceVersion());
+        assertEquals(500000L, balance.heldAmount());
+        assertEquals(500000L, balance.availableAmount());
+        assertEquals(0L, balance.consumedAmount());
+        assertEquals(0L, balance.refundedAmount());
+        assertEquals(1L, ackCount());
+    }
+    @Test
+    void applyConsumesAndRefundsHeldDeposit() {
+        createSettlementHold();
+        mockValidApply();
+        var ack = settlementService.apply(
+                contractId,
+                settlementId,
+                applyRequest(UUID.randomUUID(), 1L)
+        );
+        assertEquals("APPLIED", ack.status());
+        var balance = balances.getBalance(contractId);
+        assertEquals(2L, balance.balanceVersion());
+        assertEquals(0L, balance.heldAmount());
+        assertEquals(300000L, balance.consumedAmount());
+        assertEquals(200000L, balance.refundedAmount());
+        assertEquals(500000L, balance.availableAmount());
+        assertEquals(2L, ackCount());
+    }
+    @Test
+    void releaseRestoresAvailableDeposit() {
+        createSettlementHold();
+        mockValidRelease();
+        var ack = settlementService.release(
+                contractId,
+                settlementId,
+                releaseRequest(UUID.randomUUID(), 1L)
+        );
+        assertEquals("RELEASED", ack.status());
+        var balance = balances.getBalance(contractId);
+        assertEquals(2L, balance.balanceVersion());
+        assertEquals(0L, balance.heldAmount());
+        assertEquals(1000000L, balance.availableAmount());
+        assertEquals(0L, balance.consumedAmount());
+        assertEquals(0L, balance.refundedAmount());
+        assertEquals(2L, ackCount());
+    }
+    @Test
+    void applyRetryReturnsOriginalAckWithoutCallingUpstream() {
+        createSettlementHold();
+        mockValidApply();
+        var req = applyRequest(UUID.randomUUID(), 1L);
+        var first = settlementService.apply(
+                contractId, settlementId, req);
+        var replay = settlementService.apply(
+                contractId, settlementId, req);
+        assertEquals(first, replay);
+        org.mockito.Mockito.verify(
+                financeEvidence,
+                org.mockito.Mockito.times(1)
+        ).verifyForApply(settlementId);
+        assertEquals(2L, ackCount());
+        assertEquals(
+                2L,
+                balances.getBalance(contractId).balanceVersion()
+        );
+    }
+    @Test
+    void releaseRetryReturnsOriginalAckWithoutCallingUpstream() {
+        createSettlementHold();
+        mockValidRelease();
+        var req = releaseRequest(UUID.randomUUID(), 1L);
+        var first = settlementService.release(
+                contractId, settlementId, req);
+        var replay = settlementService.release(
+                contractId, settlementId, req);
+        assertEquals(first, replay);
+        org.mockito.Mockito.verify(
+                financeEvidence,
+                org.mockito.Mockito.times(1)
+        ).verifyForRelease(settlementId);
+        assertEquals(2L, ackCount());
+        assertEquals(
+                2L,
+                balances.getBalance(contractId).balanceVersion()
+        );
+    }
+    @Test
+    void applyRejectsIncorrectFinancialAmount() {
+        createSettlementHold();
+        org.mockito.Mockito.when(
+                financeEvidence.verifyForApply(settlementId)
+        ).thenReturn(evidence(
+                "PROCESSING",
+                100000L,
+                100000L,
+                100000L,
+                100000L,
+                true,
+                false,
+                false
+        ));
+        assertThrows(
+                ContractConflictException.class,
+                () -> settlementService.apply(
+                        contractId,
+                        settlementId,
+                        applyRequest(UUID.randomUUID(), 1L)
+                )
+        );
+        assertStillHeld();
+    }
+    @Test
+    void applyRejectsUnconfirmedRefund() {
+        createSettlementHold();
+        org.mockito.Mockito.when(
+                financeEvidence.verifyForApply(settlementId)
+        ).thenReturn(evidence(
+                "PROCESSING",
+                200000L,
+                100000L,
+                200000L,
+                200000L,
+                false,
+                false,
+                false
+        ));
+        assertThrows(
+                ContractConflictException.class,
+                () -> settlementService.apply(
+                        contractId,
+                        settlementId,
+                        applyRequest(UUID.randomUUID(), 1L)
+                )
+        );
+        assertStillHeld();
+    }
+    @Test
+    void releaseRejectsCancellationWithoutFence() {
+        createSettlementHold();
+        org.mockito.Mockito.when(
+                financeEvidence.verifyForRelease(settlementId)
+        ).thenReturn(evidence(
+                "CANCELLED",
+                0L, 0L, 0L, 0L,
+                false, false, true
+        ));
+        assertThrows(
+                ContractConflictException.class,
+                () -> settlementService.release(
+                        contractId,
+                        settlementId,
+                        releaseRequest(UUID.randomUUID(), 1L)
+                )
+        );
+        assertStillHeld();
+    }
+    @Test
+    void releaseRejectsPendingFinancialOperations() {
+        createSettlementHold();
+        org.mockito.Mockito.when(
+                financeEvidence.verifyForRelease(settlementId)
+        ).thenReturn(evidence(
+                "CANCELLED",
+                0L, 0L, 0L, 0L,
+                false, true, false
+        ));
+        assertThrows(
+                ContractConflictException.class,
+                () -> settlementService.release(
+                        contractId,
+                        settlementId,
+                        releaseRequest(UUID.randomUUID(), 1L)
+                )
+        );
+        assertStillHeld();
+    }
+    @Test
+    void releaseRejectsExistingFinancialImpact() {
+        createSettlementHold();
+        org.mockito.Mockito.when(
+                financeEvidence.verifyForRelease(settlementId)
+        ).thenReturn(evidence(
+                "CANCELLED",
+                100000L, 0L, 0L, 0L,
+                false, true, true
+        ));
+        assertThrows(
+                ContractConflictException.class,
+                () -> settlementService.release(
+                        contractId,
+                        settlementId,
+                        releaseRequest(UUID.randomUUID(), 1L)
+                )
+        );
+        assertStillHeld();
+    }
+    @Test
+    void applyRejectsStaleBalanceVersion() {
+        createSettlementHold();
+        assertThrows(
+                ContractConflictException.class,
+                () -> settlementService.apply(
+                        contractId,
+                        settlementId,
+                        applyRequest(UUID.randomUUID(), 0L)
+                )
+        );
+        org.mockito.Mockito.verifyNoInteractions(
+                financeEvidence
+        );
+        assertStillHeld();
+    }
+    @Test
+    void applyRejectsUnavailableEvidence() {
+        createSettlementHold();
+        org.mockito.Mockito.when(
+                financeEvidence.verifyForApply(settlementId)
+        ).thenReturn(null);
+        assertThrows(
+                com.rental.rental.exception.FinanceEvidenceUnavailableException.class,
+                () -> settlementService.apply(
+                        contractId,
+                        settlementId,
+                        applyRequest(UUID.randomUUID(), 1L)
+                )
+        );
+        assertStillHeld();
+    }
+    @Test
+    void appliedHoldCannotBeReleased() {
+        createSettlementHold();
+        mockValidApply();
+        settlementService.apply(
+                contractId,
+                settlementId,
+                applyRequest(UUID.randomUUID(), 1L)
+        );
+        assertThrows(
+                ContractConflictException.class,
+                () -> settlementService.release(
+                        contractId,
+                        settlementId,
+                        releaseRequest(UUID.randomUUID(), 2L)
+                )
+        );
+        assertEquals(2L, ackCount());
+        assertEquals(
+                2L,
+                balances.getBalance(contractId).balanceVersion()
+        );
+    }
+    @Test
+    void releasedHoldCannotBeApplied() {
+        createSettlementHold();
+        mockValidRelease();
+        settlementService.release(
+                contractId,
+                settlementId,
+                releaseRequest(UUID.randomUUID(), 1L)
+        );
+        assertThrows(
+                ContractConflictException.class,
+                () -> settlementService.apply(
+                        contractId,
+                        settlementId,
+                        applyRequest(UUID.randomUUID(), 2L)
+                )
+        );
+        assertEquals(2L, ackCount());
+        assertEquals(
+                1000000L,
+                balances.getBalance(contractId).availableAmount()
+        );
+    }
+    @Test
+    void applyRollbackRestoresHeldDeposit() {
+        createSettlementHold();
+        mockValidApply();
+        assertThrows(
+                IllegalStateException.class,
+                () -> applicationTransaction()
+                        .executeWithoutResult(status -> {
+                            settlementService.apply(
+                                    contractId,
+                                    settlementId,
+                                    applyRequest(
+                                            UUID.randomUUID(), 1L)
+                            );
+                            throw new IllegalStateException(
+                                    "Simulated failure before commit");
+                        })
+        );
+        assertStillHeld();
+    }
+    @Test
+    void releaseRollbackRestoresHeldDeposit() {
+        createSettlementHold();
+        mockValidRelease();
+        assertThrows(
+                IllegalStateException.class,
+                () -> applicationTransaction()
+                        .executeWithoutResult(status -> {
+                            settlementService.release(
+                                    contractId,
+                                    settlementId,
+                                    releaseRequest(
+                                            UUID.randomUUID(), 1L)
+                            );
+                            throw new IllegalStateException(
+                                    "Simulated failure before commit");
+                        })
+        );
+        assertStillHeld();
+    }
+    @Test
+    void concurrentApplyAndReleaseAllowOnlyOneTransition()
+            throws Exception {
+        createSettlementHold();
+        mockValidApply();
+        mockValidRelease();
+        var executor =
+                java.util.concurrent.Executors
+                        .newFixedThreadPool(2);
+        var start =
+                new java.util.concurrent.CountDownLatch(1);
+        try {
+            var apply = executor.submit(() -> {
+                start.await();
+                try {
+                    settlementService.apply(
+                            contractId,
+                            settlementId,
+                            applyRequest(UUID.randomUUID(), 1L)
+                    );
+                    return 1;
+                } catch (ContractConflictException ex) {
+                    return 0;
+                }
+            });
+            var release = executor.submit(() -> {
+                start.await();
+                try {
+                    settlementService.release(
+                            contractId,
+                            settlementId,
+                            releaseRequest(UUID.randomUUID(), 1L)
+                    );
+                    return 1;
+                } catch (ContractConflictException ex) {
+                    return 0;
+                }
+            });
+            start.countDown();
+            int successes =
+                    apply.get(
+                            30,
+                            java.util.concurrent.TimeUnit.SECONDS)
+                    + release.get(
+                            30,
+                            java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals(1, successes);
+            assertEquals(2L, ackCount());
+            var balance = balances.getBalance(contractId);
+            assertEquals(2L, balance.balanceVersion());
+            assertEquals(0L, balance.heldAmount());
+            assertEquals(
+                    balance.totalAppliedAmount(),
+                    balance.availableAmount()
+                            + balance.consumedAmount()
+                            + balance.refundedAmount()
+            );
+        } finally {
+            executor.shutdownNow();
+            executor.awaitTermination(
+                    30,
+                    java.util.concurrent.TimeUnit.SECONDS
+            );
+        }
+    }
+    // CHECKPOINT_C_TESTS_END
 }
