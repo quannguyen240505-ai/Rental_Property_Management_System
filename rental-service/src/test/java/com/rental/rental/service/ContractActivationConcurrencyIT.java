@@ -168,6 +168,12 @@ class ContractActivationConcurrencyIT {
             return;
         }
 
+        jdbcTemplate.update("""
+                DELETE FROM rental_property_activation_intents
+                WHERE contract_id IN (?, ?)
+                """,
+                bytes(contractA),
+                bytes(contractB));
         jdbcTemplate.update(
                 """
                 DELETE FROM contract_deposits
@@ -205,4 +211,328 @@ class ContractActivationConcurrencyIT {
                 bytes(tenantId)
         );
     }
+
+    // CHECKPOINT_E1_TESTS_BEGIN
+    @Autowired
+    private RentalPropertyActivationService lifecycle;
+    @MockitoBean
+    private com.rental.rental.property.PropertyVerificationClient
+            propertyVerification;
+    private final UUID propertyId = UUID.randomUUID();
+    private final UUID authUserId = UUID.randomUUID();
+    private void prepareLifecycleFixture() {
+        jdbcTemplate.update("""
+                UPDATE tenant_profiles
+                SET user_id = ?
+                WHERE id = ?
+                """,
+                bytes(authUserId),
+                bytes(tenantId)
+        );
+        authenticateLifecycleOwner();
+        org.mockito.Mockito.when(
+                propertyVerification.getContractEligibility(
+                        org.mockito.ArgumentMatchers.eq(roomId),
+                        org.mockito.ArgumentMatchers.anyString()
+                )
+        ).thenReturn(
+                new com.rental.rental.property
+                        .RoomContractEligibilityResponse(
+                        roomId,
+                        propertyId,
+                        "AVAILABLE",
+                        true,
+                        null,
+                        false,
+                        null,
+                        null,
+                        null
+                )
+        );
+    }
+    private void authenticateLifecycleOwner() {
+        var auth =
+                new org.springframework.security.authentication
+                        .UsernamePasswordAuthenticationToken(
+                        "test-owner",
+                        "unused",
+                        java.util.List.of(
+                                new org.springframework.security.core
+                                        .authority.SimpleGrantedAuthority(
+                                        "ROLE_OWNER"))
+                );
+        org.springframework.security.core.context
+                .SecurityContextHolder.getContext()
+                .setAuthentication(auth);
+    }
+    @AfterEach
+    void clearLifecycleAuthentication() {
+        org.springframework.security.core.context
+                .SecurityContextHolder.clearContext();
+    }
+    private com.rental.rental.property.PropertyLifecycleAck
+            occupiedAck(
+                    RentalPropertyActivationService.ActivationIntent
+                            intent) {
+        var request = intent.request();
+        return new com.rental.rental.property.PropertyLifecycleAck(
+                request.operationId(),
+                request.contractId(),
+                request.propertyId(),
+                intent.roomId(),
+                request.occupancyId(),
+                "OCCUPIED",
+                java.time.Instant.now()
+        );
+    }
+    private String lifecycleStatus(UUID contractId) {
+        return jdbcTemplate.queryForObject("""
+                SELECT status
+                FROM rental_contracts
+                WHERE id = ?
+                """,
+                String.class,
+                bytes(contractId)
+        );
+    }
+    private long activationCount(UUID contractId) {
+        return jdbcTemplate.queryForObject("""
+                SELECT COUNT(*)
+                FROM rental_property_activation_intents
+                WHERE contract_id = ?
+                """,
+                Long.class,
+                bytes(contractId)
+        );
+    }
+    private long billingSnapshotCount(UUID contractId) {
+        return jdbcTemplate.queryForObject("""
+                SELECT COUNT(*)
+                FROM billing_period_snapshots
+                WHERE contract_id = ?
+                """,
+                Long.class,
+                bytes(contractId)
+        );
+    }
+    @Test
+    void activationIntentKeepsContractDraft() {
+        prepareLifecycleFixture();
+        var intent = lifecycle.prepare(contractA);
+        assertEquals("DRAFT", lifecycleStatus(contractA));
+        assertEquals("PENDING", intent.status());
+        assertEquals(
+                authUserId,
+                intent.request().tenantUserId()
+        );
+        assertEquals(
+                propertyId,
+                intent.request().propertyId()
+        );
+        assertNotNull(intent.request().operationId());
+        assertNotNull(intent.request().occupancyId());
+        assertNull(intent.request().holdId());
+        assertEquals(1L, activationCount(contractA));
+        assertEquals(0L, billingSnapshotCount(contractA));
+    }
+    @Test
+    void activationRetryPreservesOperationAndOccupancyIds() {
+        prepareLifecycleFixture();
+        var first = lifecycle.prepare(contractA);
+        var retry = lifecycle.prepare(contractA);
+        assertEquals(first, retry);
+        assertEquals(1L, activationCount(contractA));
+        org.mockito.Mockito.verify(
+                propertyVerification,
+                org.mockito.Mockito.times(1)
+        ).getContractEligibility(
+                org.mockito.ArgumentMatchers.eq(roomId),
+                org.mockito.ArgumentMatchers.anyString()
+        );
+    }
+    @Test
+    void occupiedAckActivatesContractAndInitializesBilling() {
+        prepareLifecycleFixture();
+        var intent = lifecycle.prepare(contractA);
+        var result = lifecycle.acknowledge(
+                contractA,
+                occupiedAck(intent)
+        );
+        assertEquals(
+                com.rental.rental.entity.ContractStatus.ACTIVE,
+                result.getStatus()
+        );
+        assertEquals("ACTIVE", lifecycleStatus(contractA));
+        assertEquals(1L, billingSnapshotCount(contractA));
+        assertEquals(
+                "ACKNOWLEDGED",
+                jdbcTemplate.queryForObject("""
+                        SELECT status
+                        FROM rental_property_activation_intents
+                        WHERE contract_id = ?
+                        """,
+                        String.class,
+                        bytes(contractA))
+        );
+    }
+    @Test
+    void occupiedAckRetryDoesNotDuplicateBillingPeriod() {
+        prepareLifecycleFixture();
+        var intent = lifecycle.prepare(contractA);
+        var ack = occupiedAck(intent);
+        lifecycle.acknowledge(contractA, ack);
+        lifecycle.acknowledge(contractA, ack);
+        assertEquals("ACTIVE", lifecycleStatus(contractA));
+        assertEquals(1L, billingSnapshotCount(contractA));
+        assertEquals(1L, activationCount(contractA));
+    }
+    @Test
+    void activationRejectsTenantWithoutAuthIdentity() {
+        prepareLifecycleFixture();
+        jdbcTemplate.update("""
+                UPDATE tenant_profiles
+                SET user_id = NULL
+                WHERE id = ?
+                """, bytes(tenantId));
+        assertThrows(
+                ContractConflictException.class,
+                () -> lifecycle.prepare(contractA)
+        );
+        assertEquals("DRAFT", lifecycleStatus(contractA));
+        assertEquals(0L, activationCount(contractA));
+    }
+    @Test
+    void pendingActivationBlocksSecondContractForSameRoom() {
+        prepareLifecycleFixture();
+        lifecycle.prepare(contractA);
+        assertThrows(
+                ContractConflictException.class,
+                () -> lifecycle.prepare(contractB)
+        );
+        assertEquals("DRAFT", lifecycleStatus(contractA));
+        assertEquals("DRAFT", lifecycleStatus(contractB));
+        assertEquals(1L, activationCount(contractA));
+        assertEquals(0L, activationCount(contractB));
+    }
+    @Test
+    void occupiedAckRejectsWrongOccupancyIdentity() {
+        prepareLifecycleFixture();
+        var intent = lifecycle.prepare(contractA);
+        var valid = occupiedAck(intent);
+        var wrong =
+                new com.rental.rental.property.PropertyLifecycleAck(
+                        valid.operationId(),
+                        valid.contractId(),
+                        valid.propertyId(),
+                        valid.roomId(),
+                        UUID.randomUUID(),
+                        "OCCUPIED",
+                        valid.appliedAt()
+                );
+        assertThrows(
+                ContractConflictException.class,
+                () -> lifecycle.acknowledge(contractA, wrong)
+        );
+        assertEquals("DRAFT", lifecycleStatus(contractA));
+        assertEquals(0L, billingSnapshotCount(contractA));
+    }
+    @Test
+    void occupiedAckRejectsStaleContractVersion() {
+        prepareLifecycleFixture();
+        var intent = lifecycle.prepare(contractA);
+        jdbcTemplate.update("""
+                UPDATE rental_contracts
+                SET version = version + 1
+                WHERE id = ?
+                """, bytes(contractA));
+        assertThrows(
+                ContractConflictException.class,
+                () -> lifecycle.acknowledge(
+                        contractA,
+                        occupiedAck(intent))
+        );
+        assertEquals("DRAFT", lifecycleStatus(contractA));
+        assertEquals(0L, billingSnapshotCount(contractA));
+    }
+    @Test
+    void reservedRoomRequiresMatchingApprovedHold() {
+        prepareLifecycleFixture();
+        UUID holdId = UUID.randomUUID();
+        jdbcTemplate.update("""
+                UPDATE rental_contracts
+                SET hold_id = ?
+                WHERE id = ?
+                """,
+                bytes(holdId),
+                bytes(contractA)
+        );
+        org.mockito.Mockito.when(
+                propertyVerification.getContractEligibility(
+                        org.mockito.ArgumentMatchers.eq(roomId),
+                        org.mockito.ArgumentMatchers.anyString()
+                )
+        ).thenReturn(
+                new com.rental.rental.property
+                        .RoomContractEligibilityResponse(
+                        roomId,
+                        propertyId,
+                        "RESERVED",
+                        true,
+                        null,
+                        true,
+                        holdId,
+                        "APPROVED",
+                        authUserId
+                )
+        );
+        var intent = lifecycle.prepare(contractA);
+        assertEquals(
+                holdId,
+                intent.request().holdId()
+        );
+        assertEquals(
+                authUserId,
+                intent.request().tenantUserId()
+        );
+        assertEquals("DRAFT", lifecycleStatus(contractA));
+    }
+    @Test
+    void reservedRoomRejectsDifferentHoldCustomer() {
+        prepareLifecycleFixture();
+        UUID holdId = UUID.randomUUID();
+        jdbcTemplate.update("""
+                UPDATE rental_contracts
+                SET hold_id = ?
+                WHERE id = ?
+                """,
+                bytes(holdId),
+                bytes(contractA)
+        );
+        org.mockito.Mockito.when(
+                propertyVerification.getContractEligibility(
+                        org.mockito.ArgumentMatchers.eq(roomId),
+                        org.mockito.ArgumentMatchers.anyString()
+                )
+        ).thenReturn(
+                new com.rental.rental.property
+                        .RoomContractEligibilityResponse(
+                        roomId,
+                        propertyId,
+                        "RESERVED",
+                        true,
+                        null,
+                        true,
+                        holdId,
+                        "APPROVED",
+                        UUID.randomUUID()
+                )
+        );
+        assertThrows(
+                ContractConflictException.class,
+                () -> lifecycle.prepare(contractA)
+        );
+        assertEquals(0L, activationCount(contractA));
+        assertEquals("DRAFT", lifecycleStatus(contractA));
+    }
+    // CHECKPOINT_E1_TESTS_END
 }
