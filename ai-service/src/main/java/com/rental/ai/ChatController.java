@@ -1,20 +1,32 @@
 package com.rental.ai;
 
+import java.util.Set;
 import java.util.regex.Pattern;
 
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.io.Resource;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
 
 @RestController
 class ChatController {
     static final String CHAT_PATH = "/api/ai/chat";
+    static final String DOCUMENTS_PATH = "/api/ai/documents";
+    private static final MediaType MARKDOWN = MediaType.parseMediaType("text/markdown;charset=UTF-8");
+    private static final Set<String> DOWNLOADABLE_DOCUMENTS = Set.of(
+            "rental-regulations.md", "room-booking.md", "rental-contract.md", "billing-and-payment.md",
+            "system-user-guide.md", "property-information.md", "pricing-and-fees.md", "tenant-support.md");
     private static final int MAX_QUESTION_LENGTH = 1000;
     private static final Pattern JWT_OR_GOOGLE_KEY = Pattern.compile(
             "eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+|AIza[A-Za-z0-9_-]{35}");
@@ -36,6 +48,25 @@ class ChatController {
                     "Hãy bỏ token hoặc khóa API khỏi nội dung câu hỏi.");
         }
         return assistant.answer(question.strip());
+    }
+
+    @GetMapping(DOCUMENTS_PATH)
+    ResponseEntity<Resource> downloadDocument(@RequestParam("name") String name) {
+        if (!DOWNLOADABLE_DOCUMENTS.contains(name)) {
+            throw documentNotFound();
+        }
+        Resource document = new ClassPathResource("knowledge-base/" + name);
+        if (!document.exists()) {
+            throw documentNotFound();
+        }
+
+        return ResponseEntity.ok().contentType(MARKDOWN)
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(name).build().toString())
+                .body(document);
+    }
+
+    private static AiException documentNotFound() {
+        return new AiException(HttpStatus.NOT_FOUND, "AI_DOCUMENT_NOT_FOUND", "Không tìm thấy tài liệu để tải.");
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
