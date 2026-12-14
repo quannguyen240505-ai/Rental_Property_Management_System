@@ -22,4 +22,17 @@ public interface ContractDepositRepository
     Long sumAppliedAmountByContractId(
             @Param("contractId") UUID contractId
     );
+
+    @org.springframework.data.jpa.repository.Modifying(
+            flushAutomatically = true)
+    @Query(value = """
+            INSERT INTO rental_deposit_balances
+                (contract_id, balance_version,
+                 consumed_amount, refunded_amount)
+            VALUES (:contractId, 1, 0, 0)
+            ON DUPLICATE KEY UPDATE
+                balance_version = balance_version + 1
+            """, nativeQuery = true)
+    int incrementBalanceVersion(
+            @Param("contractId") byte[] contractId);
 }
