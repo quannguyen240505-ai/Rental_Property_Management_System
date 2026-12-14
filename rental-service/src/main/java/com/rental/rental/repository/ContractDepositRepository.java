@@ -6,11 +6,13 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.util.UUID;
+import java.util.List;
 
 public interface ContractDepositRepository
         extends JpaRepository<ContractDeposit, UUID> {
 
     boolean existsBySourceReceiptId(UUID sourceReceiptId);
+    List<ContractDeposit> findByContract_IdOrderByCreatedAtAsc(UUID contractId);
 
     @Query("""
         SELECT COALESCE(SUM(d.appliedAmount), 0)
