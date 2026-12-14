@@ -50,6 +50,16 @@ public class RentalDepositHoldService {
             UUID contractId,
             UUID settlementId,
             DepositHoldRequest request) {
+        if (request == null
+                || request.expectedBalanceVersion() == null
+                || request.amount() == null
+                || request.receipts() == null
+                || request.receipts().stream().anyMatch(
+                        receipt -> receipt == null
+                                || receipt.amount() == null)) {
+            throw new IllegalArgumentException(
+                    "Required deposit hold fields are missing");
+        }
         validateRequest(contractId, settlementId, request);
         String requestHash = canonicalHash(
                 contractId, settlementId, request);

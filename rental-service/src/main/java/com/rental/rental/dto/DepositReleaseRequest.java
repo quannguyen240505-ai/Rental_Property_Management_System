@@ -1,7 +1,9 @@
 package com.rental.rental.dto;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.PositiveOrZero;
 import java.util.UUID;
 public record DepositReleaseRequest(
-        UUID operationId,
-        UUID checkoutId,
-        Long expectedBalanceVersion
+        @NotNull UUID operationId,
+        @NotNull UUID checkoutId,
+        @NotNull @PositiveOrZero Long expectedBalanceVersion
 ) {}
