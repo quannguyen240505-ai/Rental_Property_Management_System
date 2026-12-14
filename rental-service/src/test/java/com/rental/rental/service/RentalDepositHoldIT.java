@@ -88,6 +88,12 @@ class RentalDepositHoldIT {
                 WHERE h.contract_id = ?
                 """, bytes(contractId));
         jdbc.update(
+                "DELETE FROM rental_property_release_intents WHERE contract_id = ?",
+                bytes(contractId));
+        jdbc.update(
+                "DELETE FROM rental_finance_completions WHERE contract_id = ?",
+                bytes(contractId));
+        jdbc.update(
                 "DELETE FROM rental_finance_operations WHERE contract_id = ?",
                 bytes(contractId));
         jdbc.update(
@@ -1098,4 +1104,453 @@ class RentalDepositHoldIT {
         }
     }
     // CHECKPOINT_C_TESTS_END
+
+    // CHECKPOINT_D_TESTS_BEGIN
+    @Autowired
+    private RentalFinanceCompletionService completionService;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    private RentalFinanceCompletionEvidenceClient completionEvidence;
+    private UUID fullyApplyDepositForCompletion() {
+        service.hold(
+                contractId,
+                settlementId,
+                new DepositHoldRequest(
+                        UUID.randomUUID(),
+                        checkoutId,
+                        0L,
+                        1000000L,
+                        List.of(
+                                new ReceiptAllocation(receiptA, 600000L),
+                                new ReceiptAllocation(receiptB, 400000L)
+                        )
+                )
+        );
+        org.mockito.Mockito.when(
+                financeEvidence.verifyForApply(settlementId)
+        ).thenReturn(evidence(
+                "PROCESSING",
+                400000L,
+                100000L,
+                500000L,
+                500000L,
+                true,
+                false,
+                false
+        ));
+        var applied = settlementService.apply(
+                contractId,
+                settlementId,
+                applyRequest(UUID.randomUUID(), 1L)
+        );
+        return applied.ackId();
+    }
+    private com.rental.rental.dto.FinanceCompletionRequest
+            completionRequest(UUID operationId) {
+        return new com.rental.rental.dto.FinanceCompletionRequest(
+                operationId, checkoutId);
+    }
+    private void mockCompletion(
+            String billingStatus,
+            UUID applyAck,
+            long outstanding,
+            long refundDue,
+            long refundPaid,
+            long additionalDue,
+            long additionalPaid,
+            boolean finalEvidence,
+            boolean zeroDeposit,
+            UUID evidenceContract) {
+        long debt = zeroDeposit ? 0L : 400000L;
+        long deduction = zeroDeposit ? 0L : 100000L;
+        var billing =
+                new com.rental.rental.dto.BillingSettlementVerificationResponse(
+                        settlementId,
+                        checkoutId,
+                        evidenceContract,
+                        billingStatus,
+                        debt,
+                        deduction,
+                        refundDue,
+                        additionalDue,
+                        outstanding,
+                        zeroDeposit
+                                ? List.of()
+                                : List.of("completion-ledger"),
+                        applyAck,
+                        false,
+                        null
+                );
+        var payment =
+                new com.rental.rental.dto.PaymentSettlementVerificationResponse(
+                        settlementId,
+                        checkoutId,
+                        evidenceContract,
+                        refundPaid,
+                        additionalPaid,
+                        refundPaid > 0L
+                                ? "TEST_CONFIRMED"
+                                : "TEST_NOT_REQUIRED",
+                        additionalPaid > 0L
+                                ? "TEST_CONFIRMED"
+                                : "TEST_NOT_REQUIRED",
+                        refundPaid > 0L
+                                ? List.of("completion-refund")
+                                : List.of(),
+                        additionalPaid > 0L
+                                ? List.of("completion-payment")
+                                : List.of(),
+                        java.time.Instant.now()
+                );
+        org.mockito.Mockito.when(
+                completionEvidence.verifyForCompletion(settlementId)
+        ).thenReturn(
+                new RentalFinanceCompletionEvidenceClient.VerifiedCompletion(
+                        billing, payment, finalEvidence
+                )
+        );
+    }
+    private void mockValidCompletion(UUID applyAck) {
+        mockCompletion(
+                "READY_FOR_COMPLETION",
+                applyAck,
+                0L,
+                500000L,
+                500000L,
+                0L,
+                0L,
+                true,
+                false,
+                contractId
+        );
+    }
+    private long completionCount() {
+        return jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM rental_finance_completions
+                WHERE contract_id = ?
+                """, Long.class, bytes(contractId));
+    }
+    private long releaseIntentCount() {
+        return jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM rental_property_release_intents
+                WHERE contract_id = ?
+                """, Long.class, bytes(contractId));
+    }
+    private String currentContractStatus() {
+        return jdbc.queryForObject("""
+                SELECT status
+                FROM rental_contracts
+                WHERE id = ?
+                """, String.class, bytes(contractId));
+    }
+    private void assertCompletionNotCommitted() {
+        assertEquals("ACTIVE", currentContractStatus());
+        assertEquals(0L, completionCount());
+        assertEquals(0L, releaseIntentCount());
+    }
+    @Test
+    void financeCompletionEndsContractAndPersistsReleaseIntent() {
+        UUID applyAck = fullyApplyDepositForCompletion();
+        mockValidCompletion(applyAck);
+        var ack = completionService.complete(
+                contractId,
+                settlementId,
+                completionRequest(UUID.randomUUID())
+        );
+        assertEquals("COMPLETED", ack.status());
+        assertEquals("ENDED", currentContractStatus());
+        assertEquals(1L, completionCount());
+        assertEquals(1L, releaseIntentCount());
+        assertEquals(3L, ackCount());
+        assertEquals(
+                "AWAITING_OCCUPANCY_IDENTITY",
+                jdbc.queryForObject("""
+                        SELECT status
+                        FROM rental_property_release_intents
+                        WHERE contract_id = ?
+                        """, String.class, bytes(contractId))
+        );
+    }
+    @Test
+    void financeCompletionRetryReturnsOriginalAck() {
+        UUID applyAck = fullyApplyDepositForCompletion();
+        mockValidCompletion(applyAck);
+        var req = completionRequest(UUID.randomUUID());
+        var first = completionService.complete(
+                contractId, settlementId, req);
+        var second = completionService.complete(
+                contractId, settlementId, req);
+        assertEquals(first, second);
+        org.mockito.Mockito.verify(
+                completionEvidence,
+                org.mockito.Mockito.times(1)
+        ).verifyForCompletion(settlementId);
+        assertEquals(1L, completionCount());
+        assertEquals(1L, releaseIntentCount());
+        assertEquals(3L, ackCount());
+    }
+    @Test
+    void financeCompletionRejectsOutstandingDebt() {
+        UUID applyAck = fullyApplyDepositForCompletion();
+        mockCompletion(
+                "READY_FOR_COMPLETION",
+                applyAck,
+                100000L,
+                500000L,
+                500000L,
+                0L,
+                0L,
+                true,
+                false,
+                contractId
+        );
+        assertThrows(ContractConflictException.class, () ->
+                completionService.complete(
+                        contractId,
+                        settlementId,
+                        completionRequest(UUID.randomUUID())));
+        assertCompletionNotCommitted();
+        assertEquals(2L, ackCount());
+    }
+    @Test
+    void financeCompletionRejectsUnpaidRefund() {
+        UUID applyAck = fullyApplyDepositForCompletion();
+        mockCompletion(
+                "READY_FOR_COMPLETION",
+                applyAck,
+                0L,
+                500000L,
+                400000L,
+                0L,
+                0L,
+                true,
+                false,
+                contractId
+        );
+        assertThrows(ContractConflictException.class, () ->
+                completionService.complete(
+                        contractId,
+                        settlementId,
+                        completionRequest(UUID.randomUUID())));
+        assertCompletionNotCommitted();
+    }
+    @Test
+    void financeCompletionRejectsUnpaidAdditionalAmount() {
+        UUID applyAck = fullyApplyDepositForCompletion();
+        mockCompletion(
+                "READY_FOR_COMPLETION",
+                applyAck,
+                0L,
+                500000L,
+                500000L,
+                100000L,
+                0L,
+                true,
+                false,
+                contractId
+        );
+        assertThrows(ContractConflictException.class, () ->
+                completionService.complete(
+                        contractId,
+                        settlementId,
+                        completionRequest(UUID.randomUUID())));
+        assertCompletionNotCommitted();
+    }
+    @Test
+    void financeCompletionRejectsInvalidDepositApplyAck() {
+        fullyApplyDepositForCompletion();
+        mockValidCompletion(UUID.randomUUID());
+        assertThrows(ContractConflictException.class, () ->
+                completionService.complete(
+                        contractId,
+                        settlementId,
+                        completionRequest(UUID.randomUUID())));
+        assertCompletionNotCommitted();
+    }
+    @Test
+    void financeCompletionRejectsMissingDepositApplyAck() {
+        fullyApplyDepositForCompletion();
+        mockValidCompletion(null);
+        assertThrows(ContractConflictException.class, () ->
+                completionService.complete(
+                        contractId,
+                        settlementId,
+                        completionRequest(UUID.randomUUID())));
+        assertCompletionNotCommitted();
+    }
+    @Test
+    void financeCompletionRejectsUnresolvedDeposit() {
+        createSettlementHold();
+        assertThrows(ContractConflictException.class, () ->
+                completionService.complete(
+                        contractId,
+                        settlementId,
+                        completionRequest(UUID.randomUUID())));
+        org.mockito.Mockito.verifyNoInteractions(
+                completionEvidence
+        );
+        assertCompletionNotCommitted();
+    }
+    @Test
+    void financeCompletionRejectsProcessingSettlement() {
+        UUID applyAck = fullyApplyDepositForCompletion();
+        mockCompletion(
+                "PROCESSING",
+                applyAck,
+                0L,
+                500000L,
+                500000L,
+                0L,
+                0L,
+                true,
+                false,
+                contractId
+        );
+        assertThrows(ContractConflictException.class, () ->
+                completionService.complete(
+                        contractId,
+                        settlementId,
+                        completionRequest(UUID.randomUUID())));
+        assertCompletionNotCommitted();
+    }
+    @Test
+    void financeCompletionRejectsMismatchedEvidenceIdentity() {
+        UUID applyAck = fullyApplyDepositForCompletion();
+        mockCompletion(
+                "READY_FOR_COMPLETION",
+                applyAck,
+                0L,
+                500000L,
+                500000L,
+                0L,
+                0L,
+                true,
+                false,
+                UUID.randomUUID()
+        );
+        assertThrows(ContractConflictException.class, () ->
+                completionService.complete(
+                        contractId,
+                        settlementId,
+                        completionRequest(UUID.randomUUID())));
+        assertCompletionNotCommitted();
+    }
+    @Test
+    void financeCompletionRejectsNonFinalEvidence() {
+        UUID applyAck = fullyApplyDepositForCompletion();
+        mockCompletion(
+                "READY_FOR_COMPLETION",
+                applyAck,
+                0L,
+                500000L,
+                500000L,
+                0L,
+                0L,
+                false,
+                false,
+                contractId
+        );
+        assertThrows(ContractConflictException.class, () ->
+                completionService.complete(
+                        contractId,
+                        settlementId,
+                        completionRequest(UUID.randomUUID())));
+        assertCompletionNotCommitted();
+    }
+    @Test
+    void financeCompletionWithoutDepositIsSupported() {
+        jdbc.update("""
+                DELETE FROM contract_deposits
+                WHERE contract_id = ?
+                """, bytes(contractId));
+        jdbc.update("""
+                UPDATE rental_contracts
+                SET deposit_required = 0
+                WHERE id = ?
+                """, bytes(contractId));
+        mockCompletion(
+                "READY_FOR_COMPLETION",
+                null,
+                0L,
+                0L,
+                0L,
+                150000L,
+                150000L,
+                true,
+                true,
+                contractId
+        );
+        var ack = completionService.complete(
+                contractId,
+                settlementId,
+                completionRequest(UUID.randomUUID())
+        );
+        assertEquals("COMPLETED", ack.status());
+        assertEquals("ENDED", currentContractStatus());
+        assertEquals(1L, completionCount());
+        assertEquals(1L, releaseIntentCount());
+        assertEquals(1L, ackCount());
+    }
+    @Test
+    void financeCompletionRollbackRestoresAllState() {
+        UUID applyAck = fullyApplyDepositForCompletion();
+        mockValidCompletion(applyAck);
+        var req = completionRequest(UUID.randomUUID());
+        assertThrows(
+                IllegalStateException.class,
+                () -> applicationTransaction()
+                        .executeWithoutResult(status -> {
+                            completionService.complete(
+                                    contractId,
+                                    settlementId,
+                                    req);
+                            assertEquals(1L, completionCount());
+                            assertEquals(1L, releaseIntentCount());
+                            throw new IllegalStateException(
+                                    "Simulated completion failure");
+                        })
+        );
+        assertCompletionNotCommitted();
+        assertEquals(2L, ackCount());
+        completionService.complete(
+                contractId, settlementId, req);
+        assertEquals("ENDED", currentContractStatus());
+        assertEquals(1L, completionCount());
+        assertEquals(1L, releaseIntentCount());
+    }
+    @Test
+    void concurrentFinanceCompletionCreatesOneReleaseIntent()
+            throws Exception {
+        UUID applyAck = fullyApplyDepositForCompletion();
+        mockValidCompletion(applyAck);
+        var req = completionRequest(UUID.randomUUID());
+        var executor = Executors.newFixedThreadPool(2);
+        var start = new CountDownLatch(1);
+        try {
+            var first = executor.submit(() -> {
+                start.await();
+                return completionService.complete(
+                        contractId, settlementId, req);
+            });
+            var second = executor.submit(() -> {
+                start.await();
+                return completionService.complete(
+                        contractId, settlementId, req);
+            });
+            start.countDown();
+            assertEquals(
+                    first.get(30, TimeUnit.SECONDS),
+                    second.get(30, TimeUnit.SECONDS)
+            );
+            assertEquals("ENDED", currentContractStatus());
+            assertEquals(1L, completionCount());
+            assertEquals(1L, releaseIntentCount());
+            assertEquals(3L, ackCount());
+        } finally {
+            executor.shutdownNow();
+            executor.awaitTermination(30, TimeUnit.SECONDS);
+        }
+    }
+    // CHECKPOINT_D_TESTS_END
 }
