@@ -460,3 +460,42 @@ Property integration candidate:
 Property lifecycle and recipient lookup contracts
 remain compatible with Rental.
 Actual inter-service E2E remains pending.
+## 16. Tenant Recipient E2E acceptance
+Status: PASSED.
+Tested checkpoints:
+- Rental: 7c326ba3fcaac1e57058448dc82bd9bb9c45adeb
+- Auth: c0f0a432fb0b5a88af294f964f858fe35db84183
+- Property: 2de6baa571502149dcb430fd2e0b71e4d6771033
+- Property integration PR: #47.
+Independent Rental regression:
+- Unit/HTTP/Controller: 303/303 PASS.
+- MySQL Integration: 115/115 PASS.
+- Total: 418/418 PASS.
+Real inter-service E2E:
+- Auth and receiver security: 12/12 PASS.
+- Tenant Recipient business checks: 10/10 PASS.
+- Property outage and recovery: 2/2 PASS.
+- Total: 24/24 PASS.
+Auth, Property and Rental ran on loopback with
+independent test credentials and isolated MySQL schemas.
+Verified actual RSA JWKS, workload token issuance,
+scope and audience restrictions, receiver authorization,
+Property room lookup, recipient deduplication,
+property isolation, contract status and date filtering,
+missing resources and empty properties.
+Property outage returned HTTP 503 from Rental.
+After Property restart, Rental returned the original
+eligible tenant UUID set without restarting Rental.
+Evidence:
+- evidence/tenant-recipient-e2e-report.json
+The business checks used synthetic SQL fixtures.
+They do not establish acceptance of contract activation,
+Property occupancy lifecycle or Finance Settlement.
+Remaining integration gates:
+- Property Lifecycle workload registry.
+- Occupy/Release, lost ACK and stale protection E2E.
+- Durable lifecycle intent restart recovery.
+- STAFF deposit eligibility verification.
+- Billing Hold Authorization verification.
+- Finance Settlement E2E.
+PR #44 remains unmerged pending final integration review.
