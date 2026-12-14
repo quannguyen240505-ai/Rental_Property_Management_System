@@ -39,13 +39,13 @@ Common API prefix:
 /internal/contracts/{contractId}
 | Method | Path suffix | Required scope |
 |---|---|---|
-| GET | /checkout-context | rental.checkout.read |
-| GET | /deposit-balance | rental.deposits.read |
-| PUT | /deposit-holds/{settlementId} | rental.deposits.hold |
-| POST | /deposit-holds/{settlementId}/apply | rental.deposits.apply |
-| POST | /deposit-holds/{settlementId}/release | rental.deposits.release |
-| POST | /finance-completion | rental.finance.complete |
-| GET | /finance-operations/{operationId} | rental.finance.ack.read |
+| GET | /checkout-context | rental.settlement.read |
+| GET | /deposit-balance | rental.settlement.read |
+| PUT | /deposit-holds/{settlementId} | rental.settlement.allocate |
+| POST | /deposit-holds/{settlementId}/apply | rental.settlement.allocate |
+| POST | /deposit-holds/{settlementId}/release | rental.settlement.allocate |
+| POST | /finance-completion | rental.settlement.complete |
+| GET | /finance-operations/{operationId} | rental.settlement.read |
 Require valid RS256 workload JWT, trusted issuer,
 expected audience, caller identity and exact scope.
 User JWTs cannot replace workload authentication.
@@ -378,3 +378,40 @@ until the required acceptance gates pass.
 | Hardening Tests | c4b382b |
 | Controller Validation | 54921ef |
 | Trusted Finance Evidence | 99dc142 |
+## 14. Auth PR 45 and Tenant Recipients integration
+Settlement authorization follows Auth PR #45:
+- rental.settlement.read: Checkout Context, Deposit Balance,
+  Finance Operation ACK.
+- rental.settlement.allocate: Hold, Apply, Release.
+- rental.settlement.complete: Finance Completion.
+Caller: billing-settlement-rental.
+Audience: rental-service.
+Tenant Recipient Lookup:
+GET /internal/properties/{propertyId}/tenant-user-ids?asOf=YYYY-MM-DD
+Caller: property-rental-lookup.
+Audience: rental-service.
+Scope: rental.tenants.read.
+Rental uses a single workload security chain for both
+Finance and Tenant Recipient endpoints.
+Caller identity and scope must both match each route.
+The old seven Finance scopes are no longer accepted.
+User API authorization remains separate.
+Recipient outbound Property lookup retains its existing
+app.workload configuration until transport consolidation.
+The Property lifecycle identity rental-property-lifecycle
+and property.rooms.write scope have been agreed with Thien.
+Auth registry confirmation is still required.
+The 366-test result above describes the previous code
+checkpoint.
+Integrated regression after Auth PR #45 and Tenant
+Recipients PR #39:
+- Verification date: 2026-12-14.
+- Unit/HTTP/Controller tests: 295 passed.
+- MySQL integration tests: 115 passed.
+- Total: 410 passed.
+- Failures/errors/skipped: 0.
+- Maven BUILD SUCCESS.
+Regression covers the three registered Settlement scopes,
+legacy scope rejection, caller isolation, shared JWT
+validation and Tenant Recipient Lookup.
+Actual cross-service E2E remains pending.

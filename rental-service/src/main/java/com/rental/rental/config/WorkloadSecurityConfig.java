@@ -3,6 +3,9 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpHeaders;
@@ -37,6 +40,18 @@ public class WorkloadSecurityConfig {
     private static final Pattern CLIENT_ID =
             Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,63}");
     @Bean
+    @ConditionalOnProperty(
+            name = "rental.workload.internal-enabled",
+            havingValue = "true")
+    JwtDecoder workloadJwtDecoder(
+            @Value("${rental.workload.issuer:}")
+                    String issuer,
+            @Value("${rental.workload.jwks-url:}")
+                    String jwksUrl) {
+        return WorkloadJwtDecoder.create(
+                issuer, AUDIENCE, jwksUrl);
+    }
+    @Bean
     @Order(1)
     SecurityFilterChain workloadSecurityFilterChain(
             HttpSecurity http,
@@ -47,7 +62,8 @@ public class WorkloadSecurityConfig {
             @Value("${rental.workload.jwks-url:}")
                     String jwksUrl,
             @Value("${rental.workload.billing-client-id:billing-settlement-rental}")
-                    String billingClientId
+                    String billingClientId,
+            ObjectProvider<JwtDecoder> decoders
     ) throws Exception {
         http.securityMatcher("/internal", "/internal/**")
                 .csrf(AbstractHttpConfigurer::disable)
@@ -81,11 +97,11 @@ public class WorkloadSecurityConfig {
         scopes.setAuthorityPrefix("SCOPE_");
         var converter = new JwtAuthenticationConverter();
         converter.setJwtGrantedAuthoritiesConverter(scopes);
-        var decoder = WorkloadJwtDecoder.create(
-                issuer,
-                AUDIENCE,
-                jwksUrl
-        );
+        var decoder = decoders.getIfAvailable();
+        if (decoder == null) {
+            throw new IllegalStateException(
+                    "Workload JWT decoder is required");
+        }
         var provider = new JwtAuthenticationProvider(decoder);
         provider.setJwtAuthenticationConverter(converter);
         var bearer = new BearerTokenAuthenticationFilter(
@@ -102,50 +118,56 @@ public class WorkloadSecurityConfig {
                         .requestMatchers(
                                 HttpMethod.GET,
                                 BASE + "/checkout-context")
-                        .access(requireBilling(
+                        .access(requireCaller(
                                 billingClientId,
-                                "rental.checkout.read"))
+                                "rental.settlement.read"))
                         .requestMatchers(
                                 HttpMethod.GET,
                                 BASE + "/deposit-balance")
-                        .access(requireBilling(
+                        .access(requireCaller(
                                 billingClientId,
-                                "rental.deposits.read"))
+                                "rental.settlement.read"))
                         .requestMatchers(
                                 HttpMethod.PUT,
                                 HOLD)
-                        .access(requireBilling(
+                        .access(requireCaller(
                                 billingClientId,
-                                "rental.deposits.hold"))
+                                "rental.settlement.allocate"))
                         .requestMatchers(
                                 HttpMethod.POST,
                                 HOLD + "/apply")
-                        .access(requireBilling(
+                        .access(requireCaller(
                                 billingClientId,
-                                "rental.deposits.apply"))
+                                "rental.settlement.allocate"))
                         .requestMatchers(
                                 HttpMethod.POST,
                                 HOLD + "/release")
-                        .access(requireBilling(
+                        .access(requireCaller(
                                 billingClientId,
-                                "rental.deposits.release"))
+                                "rental.settlement.allocate"))
                         .requestMatchers(
                                 HttpMethod.POST,
                                 BASE + "/finance-completion")
-                        .access(requireBilling(
+                        .access(requireCaller(
                                 billingClientId,
-                                "rental.finance.complete"))
+                                "rental.settlement.complete"))
                         .requestMatchers(
                                 HttpMethod.GET,
                                 BASE + "/finance-operations/{operationId}")
-                        .access(requireBilling(
+                        .access(requireCaller(
                                 billingClientId,
-                                "rental.finance.ack.read"))
+                                "rental.settlement.read"))
+                        .requestMatchers(
+                                HttpMethod.GET,
+                                "/internal/properties/{propertyId}/tenant-user-ids")
+                        .access(requireCaller(
+                                "property-rental-lookup",
+                                "rental.tenants.read"))
                         .anyRequest().denyAll())
                 .build();
     }
     private static AuthorizationManager<RequestAuthorizationContext>
-            requireBilling(
+            requireCaller(
                     String clientId,
                     String scope) {
         return (authentication, context) -> {

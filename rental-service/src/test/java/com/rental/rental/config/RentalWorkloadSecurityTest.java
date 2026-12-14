@@ -50,7 +50,7 @@ class RentalWorkloadSecurityTest {
      * This is not the production Billing client registration.
      */
     private static final String CLIENT =
-            "billing-rental-test";
+            "billing-settlement-rental";
     private static final String BASE =
             "/internal/contracts/"
             + "11111111-1111-4111-8111-111111111111";
@@ -69,32 +69,41 @@ class RentalWorkloadSecurityTest {
             new Route(
                     HttpMethod.GET,
                     BASE + "/checkout-context",
-                    "rental.checkout.read"),
+                    "rental.settlement.read"),
             new Route(
                     HttpMethod.GET,
                     BASE + "/deposit-balance",
-                    "rental.deposits.read"),
+                    "rental.settlement.read"),
             new Route(
                     HttpMethod.PUT,
                     HOLD,
-                    "rental.deposits.hold"),
+                    "rental.settlement.allocate"),
             new Route(
                     HttpMethod.POST,
                     HOLD + "/apply",
-                    "rental.deposits.apply"),
+                    "rental.settlement.allocate"),
             new Route(
                     HttpMethod.POST,
                     HOLD + "/release",
-                    "rental.deposits.release"),
+                    "rental.settlement.allocate"),
             new Route(
                     HttpMethod.POST,
                     BASE + "/finance-completion",
-                    "rental.finance.complete"),
+                    "rental.settlement.complete"),
             new Route(
                     HttpMethod.GET,
                     OPERATION,
-                    "rental.finance.ack.read")
+                    "rental.settlement.read")
     );
+    private static final String RECIPIENT_CLIENT =
+            "property-rental-lookup";
+    private static final Route RECIPIENT_ROUTE =
+            new Route(
+                    HttpMethod.GET,
+                    "/internal/properties/"
+                    + "44444444-4444-4444-8444-444444444444"
+                    + "/tenant-user-ids",
+                    "rental.tenants.read");
     private RSAKey key;
     private RSAKey wrongKey;
     private HttpServer jwksServer;
@@ -256,7 +265,7 @@ class RentalWorkloadSecurityTest {
             throws Exception {
         String valid = token(
                 CLIENT,
-                "rental.checkout.read");
+                "rental.settlement.read");
         mvc.perform(
                 request(
                         HttpMethod.DELETE,
@@ -288,6 +297,84 @@ class RentalWorkloadSecurityTest {
                     .andExpect(status().isUnauthorized());
         }
     }
+    @Test
+    void recipientCallerCanReadTenantRecipients()
+            throws Exception {
+        perform(
+                mvc,
+                RECIPIENT_ROUTE,
+                token(RECIPIENT_CLIENT, RECIPIENT_ROUTE.scope()))
+                .andExpect(status().isOk());
+    }
+    @Test
+    void billingCannotReadTenantRecipientsEvenWithRecipientScope()
+            throws Exception {
+        perform(
+                mvc,
+                RECIPIENT_ROUTE,
+                token(CLIENT, RECIPIENT_ROUTE.scope()))
+                .andExpect(status().isForbidden());
+    }
+    @Test
+    void recipientCallerCannotAccessAnyFinanceRoute()
+            throws Exception {
+        for (Route route : ROUTES) {
+            perform(
+                    mvc,
+                    route,
+                    token(RECIPIENT_CLIENT, route.scope()))
+                    .andExpect(status().isForbidden());
+        }
+    }
+    @Test
+    void oldFinanceScopesAreRejected()
+            throws Exception {
+        var oldScopes = List.of(
+                "rental.checkout.read",
+                "rental.deposits.read",
+                "rental.deposits.hold",
+                "rental.deposits.apply",
+                "rental.deposits.release",
+                "rental.finance.complete",
+                "rental.finance.ack.read");
+        for (int i = 0; i < ROUTES.size(); i++) {
+            perform(
+                    mvc,
+                    ROUTES.get(i),
+                    token(CLIENT, oldScopes.get(i)))
+                    .andExpect(status().isForbidden());
+        }
+    }
+    @Test
+    void settlementScopesCannotEscalatePrivileges()
+            throws Exception {
+        var scopes = List.of(
+                "rental.settlement.read",
+                "rental.settlement.allocate",
+                "rental.settlement.complete");
+        for (Route route : ROUTES) {
+            for (String scope : scopes) {
+                if (!route.scope().equals(scope)) {
+                    perform(
+                            mvc,
+                            route,
+                            token(CLIENT, scope))
+                            .andExpect(status().isForbidden());
+                }
+            }
+        }
+    }
+    @Test
+    void recipientScopeIsRequired()
+            throws Exception {
+        perform(
+                mvc,
+                RECIPIENT_ROUTE,
+                token(
+                        RECIPIENT_CLIENT,
+                        "rental.settlement.read"))
+                .andExpect(status().isForbidden());
+    }
     private String token(
             String clientId,
             String scope
@@ -312,7 +399,7 @@ class RentalWorkloadSecurityTest {
         claims.put("aud", List.of(AUDIENCE));
         claims.put("sub", CLIENT);
         claims.put("client_id", CLIENT);
-        claims.put("scope", "rental.checkout.read");
+        claims.put("scope", "rental.settlement.read");
         claims.put("iat", Date.from(now.minusSeconds(10)));
         claims.put("exp", Date.from(now.plusSeconds(240)));
         claims.put("jti", UUID.randomUUID().toString());
@@ -398,7 +485,10 @@ class RentalWorkloadSecurityTest {
     @RestController
     @TestComponent
     static class InternalFixture {
-        @RequestMapping("/internal/contracts/{contractId}/**")
+        @RequestMapping({
+                "/internal/contracts/{contractId}/**",
+                "/internal/properties/{propertyId}/tenant-user-ids"
+        })
         String authorized() {
             return "AUTHORIZED";
         }
