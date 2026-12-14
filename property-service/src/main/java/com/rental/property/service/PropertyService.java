@@ -15,13 +15,35 @@ import java.util.UUID;
 @Service
 public class PropertyService {
     private final PropertyRepository propertyRepository;
+    private final PropertyGalleryService gallery;
 
-    public PropertyService(PropertyRepository propertyRepository) {
+    public PropertyService(PropertyRepository propertyRepository) { this(propertyRepository, null); }
+    @org.springframework.beans.factory.annotation.Autowired
+    public PropertyService(PropertyRepository propertyRepository, PropertyGalleryService gallery) {
         this.propertyRepository = propertyRepository;
+        this.gallery = gallery;
     }
 
     @Transactional
     public PropertyResponse createProperty(CreatePropertyRequest request) {
+        Property property = new Property();
+        applyInformation(property, request);
+        Property saved = propertyRepository.saveAndFlush(property);
+        if (request.photos() != null) gallery.replaceProperty(saved.getId(), request.photos());
+        return toResponse(saved, true);
+    }
+
+    @Transactional
+    public PropertyResponse updateProperty(UUID id, CreatePropertyRequest request) {
+        Property property = propertyRepository.findByIdForUpdate(id).orElseThrow(() ->
+                new ResponseStatusException(HttpStatus.NOT_FOUND, "Property not found"));
+        applyInformation(property, request);
+        Property saved = propertyRepository.saveAndFlush(property);
+        if (request.photos() != null) gallery.replaceProperty(id, request.photos());
+        return toResponse(saved, true);
+    }
+
+    private void applyInformation(Property property, CreatePropertyRequest request) {
         if (request == null
                 || request.name() == null
                 || request.name().isBlank()
@@ -37,7 +59,6 @@ public class PropertyService {
                     "Invalid property information"
             );
         }
-        Property property = new Property();
         property.setName(request.name().trim());
         property.setAddress(request.address().trim());
         property.setDescription(request.description());
@@ -46,13 +67,18 @@ public class PropertyService {
                         ? null
                         : request.contactPhone().trim()
         );
-        return toResponse(propertyRepository.saveAndFlush(property));
     }
 
-    private PropertyResponse toResponse(Property property) {
-        return new PropertyResponse(property.getId(), property.getName(),
+    private PropertyResponse toResponse(Property property) { return toResponse(property, false); }
+    private PropertyResponse toResponse(Property property, boolean full) {
+        if (gallery == null) return new PropertyResponse(property.getId(), property.getName(),
                 property.getAddress(), property.getDescription(), property.getContactPhone(),
                 property.getCreatedAt(), property.getUpdatedAt());
+        var extra = gallery.propertySummary(property.getId(), full);
+        return new PropertyResponse(property.getId(), property.getName(),
+                property.getAddress(), property.getDescription(), property.getContactPhone(),
+                property.getCreatedAt(), property.getUpdatedAt(), extra.cover(), extra.staffIds(),
+                extra.total(), extra.available(), extra.published());
     }
 
     @Transactional(readOnly = true)
@@ -69,6 +95,6 @@ public class PropertyService {
     public PropertyResponse getPropertyById(UUID id) {
         Property property = propertyRepository.findById(id).orElseThrow(() ->
                 new ResponseStatusException(HttpStatus.NOT_FOUND, "Property not found"));
-        return toResponse(property);
+        return toResponse(property, true);
     }
 }

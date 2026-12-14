@@ -29,6 +29,11 @@ public class NotificationController {
 		return notifications.myNotifications(UUID.fromString(authentication.getName()));
 	}
 
+    @PatchMapping("/me/read-all")
+    public List<NotificationResponse> readAll(Authentication authentication) {
+        return notifications.markAllRead(UUID.fromString(authentication.getName()));
+    }
+
 	@PatchMapping("/{id}/read")
 	public NotificationResponse read(@PathVariable UUID id, Authentication authentication) {
 		return notifications.markRead(UUID.fromString(authentication.getName()), id);

@@ -31,19 +31,33 @@ public class PropertyController {
         return ResponseEntity.status(HttpStatus.CREATED).body(propertyService.createProperty(request));
     }
 
+    @PutMapping("/{id}")
+    public ResponseEntity<PropertyResponse> updateProperty(@PathVariable UUID id,
+            @RequestBody CreatePropertyRequest request, HttpServletRequest httpRequest) {
+        access.requireOwner(httpRequest);
+        return ResponseEntity.ok(propertyService.updateProperty(id, request));
+    }
+
     @GetMapping
     public ResponseEntity<List<PropertyResponse>> getAllProperties(HttpServletRequest httpRequest) {
         if (access.isOwner(httpRequest)) {
             return ResponseEntity.ok(propertyService.getAllProperties());
         }
         return ResponseEntity.ok(propertyService.getPropertiesByIds(
-                access.getVisiblePropertyIds(httpRequest)));
+                access.getVisiblePropertyIds(httpRequest)).stream().map(this::withoutStaff).toList());
     }
 
     @GetMapping("/{id}")
     public ResponseEntity<PropertyResponse> getPropertyById(
             @PathVariable UUID id, HttpServletRequest httpRequest) {
         access.requirePropertyAccess(httpRequest, id);
-        return ResponseEntity.ok(propertyService.getPropertyById(id));
+        PropertyResponse item = propertyService.getPropertyById(id);
+        return ResponseEntity.ok(access.isOwner(httpRequest) ? item : withoutStaff(item));
+    }
+
+    private PropertyResponse withoutStaff(PropertyResponse p) {
+        if (p == null || p.assignedStaffIds() == null) return p;
+        return new PropertyResponse(p.id(), p.name(), p.address(), p.description(), p.contactPhone(),
+                p.createdAt(), p.updatedAt(), p.coverPhoto(), null, p.roomCount(), p.availableCount(), p.publicCount());
     }
 }
