@@ -11,12 +11,19 @@
   "variable": [{"key": "gateway_base_url", "value": "http://localhost:8080"}],
   "item": [
     {
-      "name": "Hỏi về phát hành hóa đơn",
+      "name": "Hỏi về đơn giá trên hóa đơn đã phát hành",
       "request": {
         "method": "POST",
         "header": [{"key": "Content-Type", "value": "application/json"}],
-        "body": {"mode": "raw", "raw": "{\"question\":\"Khi phát hành, hóa đơn DRAFT chuyển sang trạng thái nào?\"}"},
+        "body": {"mode": "raw", "raw": "{\"question\":\"Hóa đơn đã phát hành tính lại theo bảng giá mới không?\"}"},
         "url": "{{gateway_base_url}}/api/ai/chat"
+      }
+    },
+    {
+      "name": "Tải tài liệu bảng giá gốc",
+      "request": {
+        "method": "GET",
+        "url": "{{gateway_base_url}}/api/ai/documents?name=pricing-and-fees.md"
       }
     },
     {

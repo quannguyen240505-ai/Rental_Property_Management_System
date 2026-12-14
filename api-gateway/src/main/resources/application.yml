@@ -66,6 +66,15 @@ spring:
                 connect-timeout: 2000
                 response-timeout: 35000
 
+            - id: ai-documents
+              uri: lb://AI-SERVICE
+              predicates:
+                - Path=/api/ai/documents
+                - Method=GET
+              metadata:
+                connect-timeout: 2000
+                response-timeout: 10000
+
           # Remove untrusted internal headers
           default-filters:
             - RemoveRequestHeader=X-Service-Key

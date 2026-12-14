@@ -1,11 +1,18 @@
-# Quy định nghiệp vụ thuê trọ
+# Nội quy sinh hoạt khu trọ
 
-Các quy tắc dưới đây mô tả hệ thống của đồ án. Nội quy sinh hoạt, giờ ra vào, vật nuôi, mức phạt và các khoản thu riêng phải tra theo hợp đồng hoặc nội quy của khu trọ tương ứng. Bộ tài liệu này chưa có các mức hoặc điều khoản đó.
+Đây là nội quy của **khu trọ demo**. Hỏi chủ trọ về nội quy của khu bạn định thuê và đối chiếu hợp đồng trước khi chuyển vào.
 
-## Phòng và hợp đồng
+## Khách đến chơi và ở qua đêm
 
-Danh sách công khai chỉ hiển thị phòng còn trống ở trạng thái `AVAILABLE` và đã được công khai. Hai hợp đồng đang hoạt động không được chồng thời gian thuê trên cùng một phòng. Chủ trọ (`OWNER`) thực hiện kích hoạt hợp đồng. Hợp đồng nháp có trạng thái `DRAFT`, hợp đồng đã kích hoạt có trạng thái `ACTIVE`.
+Ở khu trọ demo, bạn được mời bạn bè đến chơi nếu giữ trật tự và tránh ảnh hưởng tới người thuê khác. Nếu bạn bè muốn **ở lại qua đêm**, hãy báo trước và chờ chủ trọ đồng ý. Cung cấp họ tên khách và thời gian lưu trú qua kênh chủ trọ hướng dẫn. Nếu cần đối chiếu giấy tờ tùy thân, chỉ cung cấp thông tin cần thiết qua kênh an toàn đã xác nhận với chủ trọ. Giữ ảnh giấy tờ và thông tin nhạy cảm ngoài cuộc trò chuyện với trợ lý.
 
-## Phạm vi truy cập
+## Giờ yên tĩnh, ra vào và thú cưng
 
-Nhân viên (`STAFF`) thực hiện các nghiệp vụ được cấp quyền trong khu trọ được giao. Khách tạo tài khoản bằng đăng ký công khai nhận vai trò `CUSTOMER`. Việc đăng ký chưa cấp vai trò người thuê (`TENANT`).
+- **Giờ giữ yên tĩnh của khu trọ demo** là từ **22:00 đến 06:00**. Giảm âm lượng và tránh hoạt động gây ồn trong khung giờ này.
+- Khu trọ demo **không giới hạn giờ ra vào**. Khi ra vào, nhớ đóng cổng và đảm bảo an ninh chung.
+- Hỏi và được **chủ trọ đồng ý** trước khi đưa thú cưng về nuôi tại khu trọ demo.
+- Số người ở phải phù hợp với sức chứa phòng và số người đã thỏa thuận trong hợp đồng. Báo chủ trọ trước khi thay đổi người ở cùng.
+
+## Không gian chung và bàn giao phòng
+
+Giữ sạch khu vực dùng chung, bỏ rác đúng nơi và báo chủ trọ hoặc nhân viên phụ trách khi có vấn đề về vệ sinh hay an ninh. Khi trả phòng, đối chiếu điều kiện hoàn cọc trong hợp đồng và kết quả quyết toán với chủ trọ.

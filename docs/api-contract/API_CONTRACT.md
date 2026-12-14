@@ -20,6 +20,7 @@
 | `rental-service` | Sáng | Hồ sơ thuê, hợp đồng, cọc, gia hạn, trả phòng, quyết toán |
 | `billing-service` | Quốc | Chỉ số điện/nước, hóa đơn, công nợ, thanh toán thủ công |
 | `payment-service` | Quốc | Giao dịch và kết quả thanh toán mô phỏng qua sandbox/test |
+| `ai-service` | Quân | Tư vấn thuê trọ theo bộ tài liệu và cung cấp tài liệu tham khảo |
 | `frontend` (Angular) | Cả nhóm | Giao diện theo module, gọi API qua Gateway |
 
 ## 2. Quy ước chung
@@ -392,3 +393,49 @@ Service nào tổng hợp báo cáo và cách lấy snapshot từ Property/Renta
 - Chuẩn callback sandbox và dịch vụ chịu trách nhiệm tổng hợp dashboard.
 
 **Nguồn nghiệp vụ:** SRS nền trước đây của dự án (GUEST/OWNER/STAFF/TENANT, FR-01 → FR-22, UC-01 → UC-10) cùng mã Auth thực tế hiện bổ sung role CUSTOMER, đăng ký public và JWT introspection. **Những thay đổi ảnh hưởng các nghiệp vụ Property/Rental/Billing/Payment cần được đồng bộ SRS riêng**, không tự coi các API DESIGN là đã triển khai. Danh sách endpoint DESIGN chỉ là đề xuất tích hợp, không phải đường dẫn được SRS quy định cố định.
+
+## 13. Trợ lý Rental — Quân (`ai-service`)
+
+Cả hai API nhận `Authorization: Bearer <User JWT>` qua Gateway và mở cho người dùng đã đăng nhập. Gateway và AI Service xác thực qua Auth introspection.
+
+| Method | Path | Phản hồi thành công |
+|---|---|---|
+| `POST` | `/api/ai/chat` | `200 application/json` với câu trả lời và các đoạn trích |
+| `GET` | `/api/ai/documents?name=pricing-and-fees.md` | `200 text/markdown;charset=UTF-8` với tệp gốc |
+
+### Gửi câu hỏi
+
+Gửi `Content-Type: application/json` và body như sau.
+
+```json
+{"question":"Tiền Wi-Fi mỗi tháng bao nhiêu?"}
+```
+
+`question` là văn bản tối đa 1.000 ký tự. `answer` là chuỗi văn bản có thể chứa Markdown. Mỗi phần tử của `sources` có các trường dưới đây.
+
+| Trường | Kiểu | Ý nghĩa |
+|---|---|---|
+| `title` | string | Tiêu đề tài liệu |
+| `source` | string | Tên tệp gốc dùng cho tham số `name` |
+| `chunkId` | string | Định danh đoạn trích |
+| `score` | number | Điểm tương đồng từ Neo4j |
+| `content` | string | Nguyên văn nội dung đoạn đã được đưa vào context cho Gemini |
+
+`sources` có tối đa 5 mục, theo thứ tự các đoạn được dùng. Một tài liệu có thể có nhiều mục. AI Service đính kèm các đoạn từ kết quả truy xuất thực tế. Khi thiếu đoạn phù hợp, API trả `200` với thông báo thiếu thông tin và `sources: []`.
+
+### Tải tệp gốc
+
+Truyền tên tệp qua tham số truy vấn `name`. Response thành công có header `Content-Disposition: attachment; filename="pricing-and-fees.md"` tương ứng với tệp đã chọn. Body chứa toàn bộ tệp Markdown trong bản chạy hiện tại.
+
+Danh sách tài liệu cho phép tải gồm `rental-regulations.md`, `room-booking.md`, `rental-contract.md`, `billing-and-payment.md`, `system-user-guide.md`, `property-information.md`, `pricing-and-fees.md` và `tenant-support.md`. Tên phải khớp chính xác.
+
+| HTTP | Điều kiện hoặc mã lỗi |
+|---|---|
+| `400` | Câu hỏi không hợp lệ (`AI_INVALID_QUESTION`) hoặc thiếu tham số `name` khi tải |
+| `401` | Phiên đăng nhập thiếu, không hợp lệ, hết hạn hoặc đã bị thu hồi |
+| `404` | `AI_DOCUMENT_NOT_FOUND` khi tên tài liệu nằm ngoài danh sách hoặc tệp không có trong bản chạy |
+| `413` | Body chat vượt giới hạn 16 KB của Gateway |
+| `429` | `AI_BUSY` |
+| `503` | Auth, tuyến Gateway hoặc thành phần truy xuất và sinh câu trả lời tạm thời không khả dụng |
+
+Lỗi nghiệp vụ có JSON `{"code":"...","message":"..."}`. Lỗi từ xác thực, Gateway hoặc thiếu tham số có thể dùng định dạng lỗi của tầng trả về. Xem các bước cấu hình, giới hạn và bộ request mẫu trong [hướng dẫn Rental RAG](../setup/RENTAL_RAG.md).
