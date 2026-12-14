@@ -21,82 +21,110 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class WorkloadClientRegistryTest {
-    private static final String CLIENT = "payment-checkout";
-    private static final String AUDIENCE = "billing-service";
-    private static final String SECRET = "test-only-checkout-credential";
-    private static final String READ = "billing.reservations.read";
-    private static final String PREPARE = "billing.reservations.prepare";
-    private static WorkloadClientRegistry registry;
+	private static final String CLIENT = "payment-checkout";
+	private static final String AUDIENCE = "billing-service";
+	private static final String SECRET = "test-only-checkout-credential";
+	private static final String READ = "billing.reservations.read";
+	private static final String PREPARE = "billing.reservations.prepare";
+	private static WorkloadClientRegistry registry;
 
-    @BeforeAll
-    static void registerClients() {
-        String hash = new BCryptPasswordEncoder(12).encode(SECRET);
-        registry = new WorkloadClientRegistry(Map.of(
-                CLIENT, new WorkloadProperties.Client(true, hash, AUDIENCE, Set.of(READ, PREPARE)),
-                "disabled-client", new WorkloadProperties.Client(false, hash, AUDIENCE, Set.of(READ))));
-    }
+	@BeforeAll
+	static void registerClients() {
+		String hash = new BCryptPasswordEncoder(12).encode(SECRET);
+		registry = new WorkloadClientRegistry(
+				Map.of(CLIENT, new WorkloadProperties.Client(true, hash, AUDIENCE, Set.of(READ, PREPARE)),
+						"disabled-client", new WorkloadProperties.Client(false, hash, AUDIENCE, Set.of(READ))));
+	}
 
-    @Test
-    void grantsOnlyRequestedScopesInRequestOrder() {
-        assertThat(registry.authorize(CLIENT, SECRET, null, READ))
-                .isEqualTo(new WorkloadClientRegistry.Grant(CLIENT, AUDIENCE, READ));
-        assertThat(registry.authorize(CLIENT, SECRET, AUDIENCE, PREPARE + " " + READ + " " + PREPARE).scope())
-                .isEqualTo(PREPARE + " " + READ);
-    }
+	@Test
+	void grantsOnlyRequestedScopesInRequestOrder() {
+		assertThat(registry.authorize(CLIENT, SECRET, null, READ))
+				.isEqualTo(new WorkloadClientRegistry.Grant(CLIENT, AUDIENCE, READ));
+		assertThat(registry.authorize(CLIENT, SECRET, AUDIENCE, PREPARE + " " + READ + " " + PREPARE).scope())
+				.isEqualTo(PREPARE + " " + READ);
+	}
 
-    @ParameterizedTest
-    @ValueSource(strings = {"unknown-client", "disabled-client"})
-    void unknownAndDisabledClientsReturnTheSameError(String client) {
-        assertError("invalid_client", client, SECRET, AUDIENCE, READ);
-    }
+	@ParameterizedTest
+	@ValueSource(strings = { "unknown-client", "disabled-client" })
+	void unknownAndDisabledClientsReturnTheSameError(String client) {
+		assertError("invalid_client", client, SECRET, AUDIENCE, READ);
+	}
 
-    @Test
-    void rejectsWrongAndOverlongSecrets() {
-        assertError("invalid_client", CLIENT, "wrong-test-credential", null, READ);
-        assertError("invalid_client", CLIENT, "x".repeat(73), null, READ);
-    }
+	@Test
+	void rejectsWrongAndOverlongSecrets() {
+		assertError("invalid_client", CLIENT, "wrong-test-credential", null, READ);
+		assertError("invalid_client", CLIENT, "x".repeat(73), null, READ);
+	}
 
-    @ParameterizedTest
-    @NullAndEmptySource
-    @ValueSource(strings = {"*", "billing.*", "billing.ledger.apply", "billing.reservations.read ",
-            "billing.reservations.read\tbilling.reservations.prepare", " billing.reservations.read"})
-    void rejectsMissingMalformedOrUnregisteredScopes(String scope) {
-        assertError("invalid_scope", CLIENT, SECRET, null, scope);
-    }
+	@ParameterizedTest
+	@NullAndEmptySource
+	@ValueSource(strings = { "*", "billing.*", "billing.ledger.apply", "billing.reservations.read ",
+			"billing.reservations.read\tbilling.reservations.prepare", " billing.reservations.read" })
+	void rejectsMissingMalformedOrUnregisteredScopes(String scope) {
+		assertError("invalid_scope", CLIENT, SECRET, null, scope);
+	}
 
-    @Test
-    void rejectsAudienceOutsideTheRegistration() {
-        assertError("invalid_request", CLIENT, SECRET, "another-service", READ);
-    }
+	@Test
+	void rejectsAudienceOutsideTheRegistration() {
+		assertError("invalid_request", CLIENT, SECRET, "another-service", READ);
+	}
 
-    @Test
-    void keepsAllShippedClientsDisabledWithoutEnvironmentOverrides() throws IOException {
-        var environment = new MockEnvironment();
-        var defaults = new YamlPropertySourceLoader().load("auth defaults", new ClassPathResource("application.yml"));
-        defaults.forEach(environment.getPropertySources()::addLast);
-        var clients = Binder.get(environment).bind("app.workload", WorkloadProperties.class).get().clients();
-        assertThat(clients).hasSize(13).containsKeys("property-rental-lookup", "rental-property-lookup",
-                "property-owner-lookup", "billing-owner-lookup", "gateway-introspection", "billing-introspection",
-                "payment-introspection", "property-introspection", "rental-introspection", "notification-introspection");
-        assertThat(clients.values()).allSatisfy(client -> {
-            assertThat(client.enabled()).isFalse();
-            assertThat(client.secretHash()).isEmpty();
-        });
-    }
+	@Test
+	void keepsAllShippedClientsDisabledWithoutEnvironmentOverrides() throws IOException {
+		var environment = new MockEnvironment();
 
-    @Test
-    void rejectsPlaintextConfigurationAndWildcardRegistration() {
-        var plaintext = new WorkloadProperties.Client(true, SECRET, AUDIENCE, Set.of(READ));
-        assertThatThrownBy(() -> new WorkloadClientRegistry(Map.of(CLIENT, plaintext)))
-                .isInstanceOf(IllegalStateException.class).hasMessageContaining("BCrypt").hasMessageNotContaining(SECRET);
-        var wildcard = new WorkloadProperties.Client(false, "", AUDIENCE, Set.of("billing.*"));
-        assertThatThrownBy(() -> new WorkloadClientRegistry(Map.of(CLIENT, wildcard)))
-                .isInstanceOf(IllegalStateException.class).hasMessageContaining("registration");
-    }
+		var defaults = new YamlPropertySourceLoader().load("auth defaults", new ClassPathResource("application.yml"));
 
-    private static void assertError(String code, String client, String secret, String audience, String scope) {
-        var error = assertThrows(OAuth2AuthenticationException.class,
-                () -> registry.authorize(client, secret, audience, scope));
-        assertThat(error.getError().getErrorCode()).isEqualTo(code);
-    }
+		defaults.forEach(environment.getPropertySources()::addLast);
+
+		var clients = Binder.get(environment).bind("app.workload", WorkloadProperties.class).get().clients();
+
+		assertThat(clients).hasSize(17).containsOnlyKeys("payment-checkout", "payment-reconciliation", "payment-outbox",
+				"property-rental-lookup", "rental-property-lookup", "property-owner-lookup", "billing-owner-lookup",
+				"gateway-introspection", "billing-introspection", "payment-introspection", "property-introspection",
+				"rental-introspection", "notification-introspection", "billing-settlement-rental",
+				"billing-settlement-payment", "rental-billing-settlement", "rental-payment-settlement");
+
+		assertThat(clients.values()).allSatisfy(client -> {
+			assertThat(client.enabled()).isFalse();
+			assertThat(client.secretHash()).isEmpty();
+		});
+
+		// Kiem tra audience va scope cua cac client Settlement.
+		assertThat(clients.get("billing-settlement-rental").audience()).isEqualTo("rental-service");
+
+		assertThat(clients.get("billing-settlement-rental").scopes()).containsExactlyInAnyOrder(
+				"rental.settlement.read", "rental.settlement.complete", "rental.settlement.allocate");
+
+		assertThat(clients.get("billing-settlement-payment").audience()).isEqualTo("payment-service");
+
+		assertThat(clients.get("billing-settlement-payment").scopes()).containsExactlyInAnyOrder(
+				"payment.deposits.read", "payment.refunds.read", "payment.settlements.plan.write",
+				"payment.settlements.cancel");
+
+		assertThat(clients.get("rental-billing-settlement").audience()).isEqualTo("billing-service");
+
+		assertThat(clients.get("rental-billing-settlement").scopes()).containsExactly("billing.settlements.read");
+
+		assertThat(clients.get("rental-payment-settlement").audience()).isEqualTo("payment-service");
+
+		assertThat(clients.get("rental-payment-settlement").scopes()).containsExactly("payment.settlements.read");
+	}
+
+	@Test
+	void rejectsPlaintextConfigurationAndWildcardRegistration() {
+		var plaintext = new WorkloadProperties.Client(true, SECRET, AUDIENCE, Set.of(READ));
+		assertThatThrownBy(() -> new WorkloadClientRegistry(Map.of(CLIENT, plaintext)))
+				.isInstanceOf(IllegalStateException.class).hasMessageContaining("BCrypt")
+				.hasMessageNotContaining(SECRET);
+		var wildcard = new WorkloadProperties.Client(false, "", AUDIENCE, Set.of("billing.*"));
+		assertThatThrownBy(() -> new WorkloadClientRegistry(Map.of(CLIENT, wildcard)))
+				.isInstanceOf(IllegalStateException.class).hasMessageContaining("registration");
+	}
+
+	private static void assertError(String code, String client, String secret, String audience, String scope) {
+		var error = assertThrows(OAuth2AuthenticationException.class,
+				() -> registry.authorize(client, secret, audience, scope));
+		assertThat(error.getError().getErrorCode()).isEqualTo(code);
+	}
 }
