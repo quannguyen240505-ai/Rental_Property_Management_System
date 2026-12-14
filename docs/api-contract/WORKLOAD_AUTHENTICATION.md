@@ -33,6 +33,7 @@ Auth đọc registry từ `app.workload.clients`. Mỗi mục có `enabled`, `se
 | `billing-settlement-payment` | `payment-service` | `payment.deposits.read`, `payment.refunds.read`, `payment.settlements.plan.write`, `payment.settlements.cancel` |
 | `rental-billing-settlement` | `billing-service` | `billing.settlements.read` |
 | `rental-payment-settlement` | `payment-service` | `payment.settlements.read` |
+| `rental-property-lifecycle` | `property-service` | `property.rooms.write` |
 
 Mỗi client dùng credential độc lập và mặc định tắt. Auth lưu BCrypt hash qua biến môi trường. Service gọi giữ secret gốc trong cấu hình riêng. [Biến môi trường STS](../setup/WORKLOAD_AUTHENTICATION_TESTING.md)
 
@@ -252,3 +253,31 @@ Kiểm thử cấp token và giới hạn scope bằng Postman:
 
 Kiểm thử tích hợp tại Billing, Rental và Payment sẽ được
 thực hiện khi các API Settlement tương ứng hoàn thành.
+## 9. Workload Authentication cho Property Lifecycle
+
+Client `rental-property-lifecycle` được sử dụng để Rental Service gọi các API nội bộ quản lý vòng đời sử dụng phòng tại Property Service.
+
+| Thuộc tính | Giá trị |
+|---|---|
+| Client ID | `rental-property-lifecycle` |
+| Audience | `property-service` |
+| Scope | `property.rooms.write` |
+| Trạng thái mặc định | Disabled |
+
+Các API thuộc phạm vi tích hợp:
+
+- `POST /internal/rooms/{roomId}/occupy`
+- `POST /internal/rooms/{roomId}/release`
+
+Client sử dụng credential độc lập và không được cấp quyền `property.rooms.read`. Client `rental-property-lookup` hiện tại tiếp tục chỉ có quyền `property.rooms.read`.
+
+Property Service chịu trách nhiệm xác minh chữ ký JWT, issuer, audience, thời hạn, caller identity, scope và điều kiện nghiệp vụ trước khi thực hiện thay đổi trạng thái phòng.
+
+### Kết quả kiểm thử ngày 15/12/2026
+
+- Auth Java Regression: 152/152 PASS.
+- Property Lifecycle Postman Regression: 20/20 assertions PASS.
+- Read Write Client Isolation: 7/7 assertions PASS.
+- Failures, Errors, Skipped: 0.
+
+Kiểm thử cấp token và cô lập scope đã hoàn thành. Nghiệm thu Occupy/Release, durable ACK, stale protection và restart recovery được thực hiện tại môi trường tích hợp Rental–Property.

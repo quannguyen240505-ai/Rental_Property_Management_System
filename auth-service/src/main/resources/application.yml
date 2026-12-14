@@ -196,6 +196,12 @@ app:
         audience: payment-service
         scopes:
           - payment.settlements.read
+      rental-property-lifecycle:
+        enabled: ${WORKLOAD_AUTH_RENTAL_PROPERTY_LIFECYCLE_ENABLED:false}
+        secret-hash: ${WORKLOAD_AUTH_RENTAL_PROPERTY_LIFECYCLE_SECRET_HASH:}
+        audience: property-service
+        scopes:
+          - property.rooms.write
 
   bootstrap:
     owner:
