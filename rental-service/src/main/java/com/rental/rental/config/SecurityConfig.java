@@ -4,6 +4,7 @@ import com.rental.rental.security.BearerTokenFilter;
 import jakarta.servlet.DispatcherType;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
+import org.springframework.core.annotation.Order;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -18,6 +19,7 @@ import org.springframework.security.config.annotation.web.configuration.EnableWe
 public class SecurityConfig {
 
     @Bean
+    @Order(2)
     public SecurityFilterChain securityFilterChain(
             HttpSecurity http,
             BearerTokenFilter bearerTokenFilter
@@ -90,6 +92,33 @@ public class SecurityConfig {
                         .requestMatchers(
                                 HttpMethod.POST,
                                 "/api/contracts/*/checkout"
+                        ).hasRole("OWNER")
+
+
+                        // Record occupancy: OWNER or STAFF with property access
+                        .requestMatchers(
+                                 HttpMethod.POST,
+                                 "/api/contracts/*/occupancy"
+                        ).hasAnyRole("OWNER", "STAFF")
+
+
+                        // Close occupancy: OWNER or STAFF with property access
+                        .requestMatchers(
+                                HttpMethod.PATCH,
+                                "/api/contracts/*/occupancy/*/close"
+                        ).hasAnyRole("OWNER", "STAFF")
+
+
+                        // Certify occupancy: OWNER only
+                        .requestMatchers(
+                                HttpMethod.POST,
+                                "/api/contracts/*/billing-context/*/certify"
+                        ).        hasRole("OWNER")
+
+                        // Create subsequent billing periods: OWNER only
+                        .requestMatchers(
+                                HttpMethod.POST,
+                                "/api/contracts/*/billing-periods"
                         ).hasRole("OWNER")
 
                         // Deny all other API requests

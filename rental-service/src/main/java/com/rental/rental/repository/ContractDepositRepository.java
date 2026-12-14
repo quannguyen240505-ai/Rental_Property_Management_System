@@ -6,11 +6,13 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.util.UUID;
+import java.util.List;
 
 public interface ContractDepositRepository
         extends JpaRepository<ContractDeposit, UUID> {
 
     boolean existsBySourceReceiptId(UUID sourceReceiptId);
+    List<ContractDeposit> findByContract_IdOrderByCreatedAtAsc(UUID contractId);
 
     @Query("""
         SELECT COALESCE(SUM(d.appliedAmount), 0)
@@ -20,4 +22,17 @@ public interface ContractDepositRepository
     Long sumAppliedAmountByContractId(
             @Param("contractId") UUID contractId
     );
+
+    @org.springframework.data.jpa.repository.Modifying(
+            flushAutomatically = true)
+    @Query(value = """
+            INSERT INTO rental_deposit_balances
+                (contract_id, balance_version,
+                 consumed_amount, refunded_amount)
+            VALUES (:contractId, 1, 0, 0)
+            ON DUPLICATE KEY UPDATE
+                balance_version = balance_version + 1
+            """, nativeQuery = true)
+    int incrementBalanceVersion(
+            @Param("contractId") byte[] contractId);
 }
