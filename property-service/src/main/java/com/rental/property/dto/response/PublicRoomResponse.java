@@ -13,6 +13,7 @@ public record PublicRoomResponse(
         Integer floorNumber,
         BigDecimal areaM2,
         Long monthlyRent,
-        String contactPhone
+        String contactPhone,
+        String propertyAddress
 ) {
 }

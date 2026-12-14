@@ -1,10 +1,10 @@
 # API CONTRACT — TOÀN NHÓM
 
 **Dự án:** Rental Property Management System — SOA  
-**Cập nhật:** 21/11/2026 — Auth Service và Internal JWT Introspection  
+**Cập nhật:** 09/12/2026 — Workload Authentication cho Auth Service\
 **Base URL dự kiến qua API Gateway:** `http://localhost:8080` (chưa xác nhận chạy tích hợp Gateway)  
 **Auth Service đang kiểm thử trực tiếp:** `http://localhost:8081`  
-**Quy ước:** API nghiệp vụ dùng `/api/...` (không dùng `/api/v1`); API nội bộ Auth dùng `/internal/auth/introspect`.
+**Quy ước:** API nghiệp vụ dùng `/api/...`. API nội bộ Auth gồm `/internal/auth/introspect` và `/internal/auth/owner`.
 
 > **Định nghĩa trạng thái:** `AUTH-TESTED` = có source trên `feature/auth-service` và đã được kiểm thử Postman trong môi trường local; `W1-CODE` = ghi nhận có code từ tài liệu tuần 1, chưa xác minh tích hợp trong lần cập nhật này; `DESIGN` = API/luồng đề xuất, chưa mặc định coi là triển khai. Kết quả kiểm thử local không phải chứng nhận CI hoặc tích hợp liên service.
 
@@ -20,6 +20,7 @@
 | `rental-service` | Sáng | Hồ sơ thuê, hợp đồng, cọc, gia hạn, trả phòng, quyết toán |
 | `billing-service` | Quốc | Chỉ số điện/nước, hóa đơn, công nợ, thanh toán thủ công |
 | `payment-service` | Quốc | Giao dịch và kết quả thanh toán mô phỏng qua sandbox/test |
+| `ai-service` | Quân | Tư vấn thuê trọ theo bộ tài liệu và cung cấp tài liệu tham khảo |
 | `frontend` (Angular) | Cả nhóm | Giao diện theo module, gọi API qua Gateway |
 
 ## 2. Quy ước chung
@@ -139,22 +140,27 @@ Mật khẩu phải có tối thiểu 10 ký tự, gồm chữ và số; dài t�
 
 ### 3.2. Internal JWT Introspection (backend-to-backend)
 
-**Trạng thái: `AUTH-TESTED`**. API có mã nguồn trên nhánh `feature/auth-service`, **không phải API công khai cho Frontend**. Các service nghiệp vụ sử dụng nó để xác nhận JWT còn hiệu lực, bao gồm `token_version`.
+API dùng trong mạng nội bộ để xác nhận User JWT còn hiệu lực, bao gồm trạng thái tài khoản, role và `token_version`. Auth mặc định xác thực caller bằng `X-Service-Key` ở chế độ `LEGACY`.
 
 | Thuộc tính | Contract hiện tại |
 |---|---|
 | Method | `POST` |
 | Path | `/internal/auth/introspect` |
 | Dev URL | `http://localhost:8081/internal/auth/introspect` |
-| Header bắt buộc | `Content-Type: application/json`, `X-Service-Key: <internal-service-secret>` |
-| Authorization | **No Auth đối với request introspect**; JWT cần kiểm tra ở JSON body |
-| JSON body | `{"token":"<raw-jwt>"}` — không có prefix `Bearer ` |
-| Key đúng, token hợp lệ | HTTP `200` + `active: true` |
-| Key đúng, token hết hạn/sai/đã thu hồi | HTTP `200` + `active: false` |
-| Key sai/thiếu | HTTP `401`, `code: INVALID_SERVICE_KEY` |
-| Body thiếu/rỗng token, key đúng | HTTP `400`, `code: VALIDATION_ERROR` |
+| Header nội dung | `Content-Type: application/json` |
+| Xác thực service gọi | Một header `X-Service-Key` hoặc một header `Authorization: Bearer <workload-jwt>`, tùy chế độ |
+| JSON body | `{"token":"<raw-user-jwt>"}` |
+| Caller hợp lệ, User JWT hợp lệ | HTTP `200` + `active: true` |
+| Caller hợp lệ, User JWT hết hạn/sai/đã thu hồi | HTTP `200` + `active: false` |
+| Service key sai hoặc thiếu ở luồng legacy | HTTP `401` + `INVALID_SERVICE_KEY` |
+| Lỗi bearer ở luồng Workload hoặc header xác thực mơ hồ | HTTP `401` + `UNAUTHORIZED` |
+| Workload JWT hợp lệ nhưng sai scope hoặc client | HTTP `403` + `ACCESS_DENIED` |
+| Body thiếu/rỗng token sau khi xác thực caller | HTTP `400` + `VALIDATION_ERROR` |
+| Body JSON sai định dạng sau khi xác thực caller | HTTP `400` + `INVALID_JSON` |
 
-**Request:**
+`WORKLOAD_AUTH_INTROSPECTION_MODE` hỗ trợ `LEGACY`, `TRANSITION` và `WORKLOAD_ONLY`. Workload JWT của caller có audience `auth-service` và scope `auth.tokens.introspect`. Auth xác minh chữ ký từ public key đã nạp tại chỗ. Gửi đúng một loại credential trong mỗi request. Xem bảng chế độ và danh sách client trong [Workload Authentication](WORKLOAD_AUTHENTICATION.md).
+
+**Request `LEGACY`**
 
 ```http
 POST /internal/auth/introspect
@@ -163,7 +169,7 @@ X-Service-Key: <internal-service-secret>
 ```
 
 ```json
-{"token":"<raw-jwt>"}
+{"token":"<raw-user-jwt>"}
 ```
 
 **Response hợp lệ — HTTP `200`:**
@@ -201,7 +207,7 @@ X-Service-Key: <internal-service-secret>
 **Quy trình xác thực liên service:**
 
 1. Client/Payment chuyển `Authorization: Bearer <user-jwt>` đến service nghiệp vụ khi hành động **thay mặt người dùng**.
-2. Service nhận JWT gọi trực tiếp Auth nội bộ bằng `POST /internal/auth/introspect`, gửi `X-Service-Key` riêng và JWT dạng raw trong body. **Không gửi JWT đã hết hạn vào Authorization header của request introspect.**
+2. Service nhận JWT gọi trực tiếp Auth nội bộ bằng `POST /internal/auth/introspect`. Đặt User JWT dạng raw trong body. Dùng `X-Service-Key` hoặc Workload JWT trong `Authorization` để xác thực service theo chế độ triển khai.
 3. Nếu `active=true`, dùng `userId` và `role` từ **response của Auth** để kiểm tra quyền nghiệp vụ và quyền sở hữu tài nguyên; không tin dữ liệu role/userId do client tự cung cấp.
 4. Nếu `active=false`, từ chối với `401`; nếu token hợp lệ nhưng thiếu quyền, trả `403` (hoặc `404` để tránh lộ tài nguyên theo policy service).
 5. Khi Auth timeout/không phản hồi, service **fail closed**, không cho qua xác thực; trả mã lỗi hạ tầng thích hợp, chẳng hạn `503`, đồng thời theo dõi lỗi/timeout.
@@ -209,7 +215,7 @@ X-Service-Key: <internal-service-secret>
 **Các quy định về khóa và SOA:**
 
 - `JWT_SECRET`: chỉ **Auth Service** giữ để ký/xác minh HS256; không phân phối cho Property/Rental/Billing/Payment.
-- `AUTH_INTERNAL_SERVICE_KEY`: secret riêng tối thiểu 32 byte UTF-8, xác thực backend có quyền gọi introspection qua `X-Service-Key`; **khác `JWT_SECRET`**. Giai đoạn hiện tại dùng một shared key, chưa có danh tính/khóa riêng từng service.
+- `AUTH_INTERNAL_SERVICE_KEY` là shared key riêng tối thiểu 32 byte UTF-8 cho `LEGACY` và `TRANSITION`. Khi migrate, cấp client và secret riêng cho từng service gọi Auth.
 - Không đưa hai khóa lên Frontend/Postman Collection public/GitHub; dùng biến môi trường và cơ chế quản lý secret. Không đưa `/internal/auth/introspect` thành route công khai trên Gateway; khi triển khai qua mạng cần network isolation + HTTPS/TLS + hạn chế thời gian chờ và luân chuyển khóa.
 - Payment có thể forward Bearer JWT sang Property nếu xử lý thay mặt người dùng; Property **vẫn phải introspect**. Với lời gọi nội bộ không đại diện user hoặc callback của payment provider, dùng cơ chế xác thực service-to-service **riêng**, không mượn JWT của OWNER hoặc người dùng.
 - Auth xác thực danh tính/token; **mỗi service vẫn tự kiểm tra authorization nghiệp vụ** (theo tài nguyên/khu/hợp đồng/hóa đơn của người dùng).
@@ -220,6 +226,14 @@ X-Service-Key: <internal-service-secret>
 - Internal Introspection: **30 request, 64 assertions PASS**, chạy lại thành công hai lượt liên tiếp (ngày 21/11/2026, theo báo cáo kiểm thử của nhóm).
 - Collections và environment mẫu được lưu trong thư mục `postman/` ở repository; **không commit** `JWT_SECRET`, `AUTH_INTERNAL_SERVICE_KEY`, JWT thật hoặc mật khẩu OWNER.
 - **Chưa kiểm thử** Forgot/Reset Password qua Gmail SMTP thật và end-to-end Payment → Property → Auth. Chưa được xác nhận CI, kiểm thử tải hoặc an ninh môi trường triển khai.
+
+### 3.4. Workload Authentication — Payment → Auth → Billing
+
+Payment dùng ba client OAuth2 có scope riêng để lấy JWT RS256 tại Auth. Billing xác minh JWT qua JWKS nội bộ. Gateway chặn các namespace nội bộ và hai endpoint OAuth2 của Auth. Billing đặt cờ mở API nội bộ ở `false` theo mặc định. Xem [hợp đồng Workload Authentication](WORKLOAD_AUTHENTICATION.md) và [hướng dẫn STS/Postman](../setup/WORKLOAD_AUTHENTICATION_TESTING.md).
+
+### 3.5. OWNER Lookup (backend-to-backend)
+
+`GET /internal/auth/owner` trả HTTP `200` với `{"ownerUserId":"<uuid>"}` khi Auth database có đúng một tài khoản `OWNER` ở trạng thái `ACTIVE`. Client `property-owner-lookup` và `billing-owner-lookup` gửi Workload JWT với audience `auth-service` và scope `auth.owner.read`. Các lỗi nghiệp vụ là `404 OWNER_NOT_FOUND` và `409 OWNER_DATA_CONFLICT`. Auth dùng `401 UNAUTHORIZED` cho credential không hợp lệ và `403 ACCESS_DENIED` cho JWT hợp lệ thiếu quyền. [API Auth nội bộ](WORKLOAD_AUTHENTICATION.md)
 
 ## 4. Property / Room / Viewing — Thiện (`property-service`)
 
@@ -379,3 +393,49 @@ Service nào tổng hợp báo cáo và cách lấy snapshot từ Property/Renta
 - Chuẩn callback sandbox và dịch vụ chịu trách nhiệm tổng hợp dashboard.
 
 **Nguồn nghiệp vụ:** SRS nền trước đây của dự án (GUEST/OWNER/STAFF/TENANT, FR-01 → FR-22, UC-01 → UC-10) cùng mã Auth thực tế hiện bổ sung role CUSTOMER, đăng ký public và JWT introspection. **Những thay đổi ảnh hưởng các nghiệp vụ Property/Rental/Billing/Payment cần được đồng bộ SRS riêng**, không tự coi các API DESIGN là đã triển khai. Danh sách endpoint DESIGN chỉ là đề xuất tích hợp, không phải đường dẫn được SRS quy định cố định.
+
+## 13. Trợ lý Rental — Quân (`ai-service`)
+
+Cả hai API nhận `Authorization: Bearer <User JWT>` qua Gateway và mở cho người dùng đã đăng nhập. Gateway và AI Service xác thực qua Auth introspection.
+
+| Method | Path | Phản hồi thành công |
+|---|---|---|
+| `POST` | `/api/ai/chat` | `200 application/json` với câu trả lời và các đoạn trích |
+| `GET` | `/api/ai/documents?name=pricing-and-fees.md` | `200 text/markdown;charset=UTF-8` với tệp gốc |
+
+### Gửi câu hỏi
+
+Gửi `Content-Type: application/json` và body như sau.
+
+```json
+{"question":"Tiền Wi-Fi mỗi tháng bao nhiêu?"}
+```
+
+`question` là văn bản tối đa 1.000 ký tự. `answer` là chuỗi văn bản có thể chứa Markdown. Mỗi phần tử của `sources` có các trường dưới đây.
+
+| Trường | Kiểu | Ý nghĩa |
+|---|---|---|
+| `title` | string | Tiêu đề tài liệu |
+| `source` | string | Tên tệp gốc dùng cho tham số `name` |
+| `chunkId` | string | Định danh đoạn trích |
+| `score` | number | Điểm tương đồng từ Neo4j |
+| `content` | string | Nguyên văn nội dung đoạn đã được đưa vào context cho Gemini |
+
+`sources` có tối đa 5 mục, theo thứ tự các đoạn được dùng. Một tài liệu có thể có nhiều mục. AI Service đính kèm các đoạn từ kết quả truy xuất thực tế. Khi thiếu đoạn phù hợp, API trả `200` với thông báo thiếu thông tin và `sources: []`.
+
+### Tải tệp gốc
+
+Truyền tên tệp qua tham số truy vấn `name`. Response thành công có header `Content-Disposition: attachment; filename="pricing-and-fees.md"` tương ứng với tệp đã chọn. Body chứa toàn bộ tệp Markdown trong bản chạy hiện tại.
+
+Danh sách tài liệu cho phép tải gồm `rental-regulations.md`, `room-booking.md`, `rental-contract.md`, `billing-and-payment.md`, `system-user-guide.md`, `property-information.md`, `pricing-and-fees.md` và `tenant-support.md`. Tên phải khớp chính xác.
+
+| HTTP | Điều kiện hoặc mã lỗi |
+|---|---|
+| `400` | Câu hỏi không hợp lệ (`AI_INVALID_QUESTION`) hoặc thiếu tham số `name` khi tải |
+| `401` | Phiên đăng nhập thiếu, không hợp lệ, hết hạn hoặc đã bị thu hồi |
+| `404` | `AI_DOCUMENT_NOT_FOUND` khi tên tài liệu nằm ngoài danh sách hoặc tệp không có trong bản chạy |
+| `413` | Body chat vượt giới hạn 16 KB của Gateway |
+| `429` | `AI_BUSY` |
+| `503` | Auth, tuyến Gateway hoặc thành phần truy xuất và sinh câu trả lời tạm thời không khả dụng |
+
+Lỗi nghiệp vụ có JSON `{"code":"...","message":"..."}`. Lỗi từ xác thực, Gateway hoặc thiếu tham số có thể dùng định dạng lỗi của tầng trả về. Xem các bước cấu hình, giới hạn và bộ request mẫu trong [hướng dẫn Rental RAG](../setup/RENTAL_RAG.md).

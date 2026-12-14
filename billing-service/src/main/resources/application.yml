@@ -37,3 +37,10 @@ management:
 auth:
   base-url: ${AUTH_BASE_URL:http://localhost:8081}
   service-key: ${AUTH_INTERNAL_SERVICE_KEY}
+
+billing:
+  workload:
+    internal-enabled: ${WORKLOAD_BILLING_INTERNAL_ENABLED:false}
+    issuer: ${WORKLOAD_BILLING_ISSUER:}
+    audience: ${WORKLOAD_BILLING_AUDIENCE:billing-service}
+    jwks-url: ${WORKLOAD_BILLING_JWKS_URL:}
