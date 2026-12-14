@@ -79,11 +79,12 @@ class WorkloadClientRegistryTest {
 
 		var clients = Binder.get(environment).bind("app.workload", WorkloadProperties.class).get().clients();
 
-		assertThat(clients).hasSize(17).containsOnlyKeys("payment-checkout", "payment-reconciliation", "payment-outbox",
+		assertThat(clients).hasSize(18).containsOnlyKeys("payment-checkout", "payment-reconciliation", "payment-outbox",
 				"property-rental-lookup", "rental-property-lookup", "property-owner-lookup", "billing-owner-lookup",
 				"gateway-introspection", "billing-introspection", "payment-introspection", "property-introspection",
 				"rental-introspection", "notification-introspection", "billing-settlement-rental",
-				"billing-settlement-payment", "rental-billing-settlement", "rental-payment-settlement");
+				"billing-settlement-payment", "rental-billing-settlement", "rental-payment-settlement",
+				"rental-property-lifecycle");
 
 		assertThat(clients.values()).allSatisfy(client -> {
 			assertThat(client.enabled()).isFalse();
@@ -109,6 +110,10 @@ class WorkloadClientRegistryTest {
 		assertThat(clients.get("rental-payment-settlement").audience()).isEqualTo("payment-service");
 
 		assertThat(clients.get("rental-payment-settlement").scopes()).containsExactly("payment.settlements.read");
+
+		assertThat(clients.get("rental-property-lifecycle").audience()).isEqualTo("property-service");
+
+		assertThat(clients.get("rental-property-lifecycle").scopes()).containsExactly("property.rooms.write");
 	}
 
 	@Test

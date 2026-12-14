@@ -44,6 +44,7 @@ Các cờ client dưới đây mặc định `false`. Với từng client cần 
 | `billing-settlement-payment` | `WORKLOAD_AUTH_BILLING_SETTLEMENT_PAYMENT_ENABLED` | `WORKLOAD_AUTH_BILLING_SETTLEMENT_PAYMENT_SECRET_HASH` |
 | `rental-billing-settlement` | `WORKLOAD_AUTH_RENTAL_BILLING_SETTLEMENT_ENABLED` | `WORKLOAD_AUTH_RENTAL_BILLING_SETTLEMENT_SECRET_HASH` |
 | `rental-payment-settlement` | `WORKLOAD_AUTH_RENTAL_PAYMENT_SETTLEMENT_ENABLED` | `WORKLOAD_AUTH_RENTAL_PAYMENT_SETTLEMENT_SECRET_HASH` |
+| `rental-property-lifecycle` | `WORKLOAD_AUTH_RENTAL_PROPERTY_LIFECYCLE_ENABLED` | `WORKLOAD_AUTH_RENTAL_PROPERTY_LIFECYCLE_SECRET_HASH` |
 
 Điền `AUTH_DB_URL`, `AUTH_DB_USERNAME`, `AUTH_DB_PASSWORD` và `JWT_SECRET` của môi trường test. Trỏ `AUTH_DB_URL` tới schema test trên MySQL QA cổng `3307`. Cấu hình `AUTH_INTERNAL_SERVICE_KEY` theo chế độ introspection. Secret ký User JWT chỉ dùng ở Auth và dài ít nhất 32 byte UTF-8. Đặt `OWNER_BOOTSTRAP_PASSWORD` và `OWNER_BOOTSTRAP_EMAIL` test nếu cần tạo OWNER cho lần chạy mới.
 
@@ -365,3 +366,47 @@ Bộ kiểm thử xác nhận khả năng cấp token và giới hạn
 scope tại Auth Service. Việc decode JWT không thay thế
 xác minh chữ ký RSA. Kiểm thử bảo mật tại service nhận
 và tích hợp nghiệp vụ Settlement thuộc giai đoạn tiếp theo.
+## 7. Property Lifecycle Workload Regression
+
+### 7.1. Điều kiện kiểm thử
+
+- Auth Service đang chạy.
+- Client `rental-property-lifecycle` được bật và có BCrypt hash cost 12 hợp lệ.
+- Client `rental-property-lookup` được bật để kiểm thử cô lập quyền đọc và ghi.
+- Sử dụng RSA key và JWKS hiện tại.
+- Không lưu credential thực tế vào Git.
+
+### 7.2. Postman Environment
+
+| Variable | Nội dung |
+|---|---|
+| `rentalPropertyLifecycleSecret` | Secret gốc của Lifecycle client |
+| `rentalPropertyLookupSecret` | Secret gốc của Lookup client |
+
+Chạy hai folder:
+
+- WA-PL - Property Lifecycle Workload regression.
+- WA-PL-ISO - Read Write Client Isolation.
+
+### 7.3. Test cases
+
+| ID | Nội dung | HTTP mong đợi |
+|---|---|---|
+| WA-PL01 | Cấp token Lifecycle hợp lệ | 200 |
+| WA-PL02 | Sai client secret | 401 |
+| WA-PL03 | Sai audience | 400 |
+| WA-PL04 | Lifecycle yêu cầu quyền đọc | 400 |
+| WA-PL05 | Kết hợp scope hợp lệ và không hợp lệ | 400 |
+| WA-PL06 | Scope rỗng | 400 |
+| WA-PL07 | Lookup yêu cầu quyền đọc | 200 |
+| WA-PL08 | Lookup yêu cầu quyền ghi | 400 |
+
+### 7.4. Kết quả kiểm thử ngày 15/12/2026
+
+- WA-PL: 6 requests, 20/20 assertions PASS, 4.680 giây.
+- WA-PL-ISO: 2 requests, 7/7 assertions PASS, 1.944 giây.
+- Tổng cộng: 8 requests, 27/27 assertions PASS.
+- Maven Auth Regression: 152/152 PASS, BUILD SUCCESS, 30.645 giây.
+- MySQL QA: auth_test_db, port 3307.
+
+Bộ Postman này kiểm tra cấp token, JWT header và claims thông qua decode, OAuth error response và cô lập scope. Không thay thế kiểm thử xác minh chữ ký và thực thi nghiệp vụ tại Property Service.

@@ -2886,6 +2886,780 @@
                                                    ]
                                   }
                               ]
+                 },
+                 {
+                     "name":  "WA-PL - Property Lifecycle Workload regression",
+                     "item":  [
+                                  {
+                                      "name":  "WA-PL01 - Issue lifecycle token",
+                                      "event":  [
+                                                    {
+                                                        "listen":  "prerequest",
+                                                        "script":  {
+                                                                       "type":  "text/javascript",
+                                                                       "exec":  [
+                                                                                    "const secret = pm.environment.get(\"rentalPropertyLifecycleSecret\");",
+                                                                                    "if (!secret || !pm.environment.get(\"authBase\") || !pm.environment.get(\"expectedIssuer\") || !pm.environment.get(\"expectedKid\")) { throw new Error(\"Configure local environment and client secret first\"); }"
+                                                                                ]
+                                                                   }
+                                                    },
+                                                    {
+                                                        "listen":  "test",
+                                                        "script":  {
+                                                                       "type":  "text/javascript",
+                                                                       "exec":  [
+                                                                                    "pm.test(\"HTTP 200\", () =\u003e pm.response.to.have.status(200));",
+                                                                                    "const expectedScopes = [\"property.rooms.write\"];",
+                                                                                    "const expectedClient = \"rental-property-lifecycle\";",
+                                                                                    "const expectedAudience = \"property-service\";",
+                                                                                    "pm.test(\"OAuth response fields, Bearer, TTL and exact scopes\", () =\u003e {",
+                                                                                    "    const d = pm.response.json();",
+                                                                                    "    pm.expect(Object.keys(d)).to.have.members([\"access_token\", \"token_type\", \"expires_in\", \"scope\"]);",
+                                                                                    "    pm.expect(d.access_token).to.be.a(\"string\").and.not.empty;",
+                                                                                    "    pm.expect(d.token_type).to.eql(\"Bearer\");",
+                                                                                    "    pm.expect(d.expires_in).to.eql(300);",
+                                                                                    "    pm.expect(d.scope.split(/\\s+/)).to.have.members(expectedScopes);",
+                                                                                    "});",
+                                                                                    "pm.test(\"JWT header and claims (decode only)\", () =\u003e {",
+                                                                                    "    const parts = pm.response.json().access_token.split(\".\");",
+                                                                                    "    pm.expect(parts).to.have.lengthOf(3);",
+                                                                                    "    pm.expect(parts[2]).to.not.be.empty;",
+                                                                                    "    const decode = p =\u003e JSON.parse(require(\"buffer\").Buffer.from(p.replace(/-/g, \"+\").replace(/_/g, \"/\"), \"base64\").toString(\"utf8\"));",
+                                                                                    "    const h = decode(parts[0]), c = decode(parts[1]);",
+                                                                                    "    pm.expect(h.alg).to.eql(\"RS256\");",
+                                                                                    "    pm.expect(h.typ).to.eql(\"at+jwt\");",
+                                                                                    "    pm.expect(h.kid).to.eql(pm.environment.get(\"expectedKid\"));",
+                                                                                    "    pm.expect(c.iss).to.eql(pm.environment.get(\"expectedIssuer\"));",
+                                                                                    "    pm.expect(Array.isArray(c.aud) ? c.aud : [c.aud]).to.eql([expectedAudience]);",
+                                                                                    "    pm.expect(c.sub).to.eql(expectedClient);",
+                                                                                    "    pm.expect(c.client_id).to.eql(expectedClient);",
+                                                                                    "    pm.expect(c.iat).to.be.a(\"number\");",
+                                                                                    "    pm.expect(c.exp).to.be.a(\"number\");",
+                                                                                    "    pm.expect(c.exp - c.iat).to.eql(300);",
+                                                                                    "    pm.expect(c.jti).to.be.a(\"string\").and.not.empty;",
+                                                                                    "    pm.expect(c.scope.split(/\\s+/)).to.have.members(expectedScopes);",
+                                                                                    "});",
+                                                                                    "pm.test(\"Cache headers\", () =\u003e {",
+                                                                                    "    pm.expect(pm.response.headers.get(\"Cache-Control\") || \"\").to.include(\"no-store\");",
+                                                                                    "    pm.expect(pm.response.headers.get(\"Pragma\") || \"\").to.include(\"no-cache\");",
+                                                                                    "});"
+                                                                                ]
+                                                                   }
+                                                    }
+                                                ],
+                                      "request":  {
+                                                      "auth":  {
+                                                                   "type":  "basic",
+                                                                   "basic":  [
+                                                                                 {
+                                                                                     "key":  "username",
+                                                                                     "value":  "rental-property-lifecycle",
+                                                                                     "type":  "string"
+                                                                                 },
+                                                                                 {
+                                                                                     "key":  "password",
+                                                                                     "value":  "{{rentalPropertyLifecycleSecret}}",
+                                                                                     "type":  "string"
+                                                                                 }
+                                                                             ]
+                                                               },
+                                                      "method":  "POST",
+                                                      "header":  [
+                                                                     {
+                                                                         "key":  "Content-Type",
+                                                                         "value":  "application/x-www-form-urlencoded",
+                                                                         "type":  "text"
+                                                                     }
+                                                                 ],
+                                                      "body":  {
+                                                                   "mode":  "urlencoded",
+                                                                   "urlencoded":  [
+                                                                                      {
+                                                                                          "key":  "grant_type",
+                                                                                          "value":  "client_credentials",
+                                                                                          "type":  "text"
+                                                                                      },
+                                                                                      {
+                                                                                          "key":  "scope",
+                                                                                          "value":  "property.rooms.write",
+                                                                                          "type":  "text"
+                                                                                      },
+                                                                                      {
+                                                                                          "key":  "audience",
+                                                                                          "value":  "property-service",
+                                                                                          "type":  "text"
+                                                                                      }
+                                                                                  ]
+                                                               },
+                                                      "url":  {
+                                                                  "raw":  "{{authBase}}/oauth2/token",
+                                                                  "host":  [
+                                                                               "{{authBase}}"
+                                                                           ],
+                                                                  "path":  [
+                                                                               "oauth2",
+                                                                               "token"
+                                                                           ]
+                                                              },
+                                                      "description":  "Auth-only test. Use local original secret, not BCrypt hash. No token is saved."
+                                                  },
+                                      "response":  [
+
+                                                   ]
+                                  },
+                                  {
+                                      "name":  "WA-PL02 - Wrong secret",
+                                      "event":  [
+                                                    {
+                                                        "listen":  "prerequest",
+                                                        "script":  {
+                                                                       "type":  "text/javascript",
+                                                                       "exec":  [
+                                                                                    "const secret = pm.environment.get(\"rentalPropertyLifecycleSecret\");",
+                                                                                    "if (!secret || !pm.environment.get(\"authBase\") || !pm.environment.get(\"expectedIssuer\") || !pm.environment.get(\"expectedKid\")) { throw new Error(\"Configure local environment and client secret first\"); }",
+                                                                                    "pm.variables.set(\"lifecycleInvalidSecret\", secret + \"-invalid\");"
+                                                                                ]
+                                                                   }
+                                                    },
+                                                    {
+                                                        "listen":  "test",
+                                                        "script":  {
+                                                                       "type":  "text/javascript",
+                                                                       "exec":  [
+                                                                                    "pm.test(\"HTTP 401\", () =\u003e pm.response.to.have.status(401));",
+                                                                                    "pm.test(\"OAuth error: invalid_client\", () =\u003e pm.expect(pm.response.json().error).to.eql(\"invalid_client\"));",
+                                                                                    "pm.test(\"Basic challenge\", () =\u003e pm.expect(pm.response.headers.get(\"WWW-Authenticate\") || \"\").to.match(/^Basic\\b/i));",
+                                                                                    "pm.test(\"Cache headers\", () =\u003e {",
+                                                                                    "    pm.expect(pm.response.headers.get(\"Cache-Control\") || \"\").to.include(\"no-store\");",
+                                                                                    "    pm.expect(pm.response.headers.get(\"Pragma\") || \"\").to.include(\"no-cache\");",
+                                                                                    "});"
+                                                                                ]
+                                                                   }
+                                                    }
+                                                ],
+                                      "request":  {
+                                                      "auth":  {
+                                                                   "type":  "basic",
+                                                                   "basic":  [
+                                                                                 {
+                                                                                     "key":  "username",
+                                                                                     "value":  "rental-property-lifecycle",
+                                                                                     "type":  "string"
+                                                                                 },
+                                                                                 {
+                                                                                     "key":  "password",
+                                                                                     "value":  "{{lifecycleInvalidSecret}}",
+                                                                                     "type":  "string"
+                                                                                 }
+                                                                             ]
+                                                               },
+                                                      "method":  "POST",
+                                                      "header":  [
+                                                                     {
+                                                                         "key":  "Content-Type",
+                                                                         "value":  "application/x-www-form-urlencoded",
+                                                                         "type":  "text"
+                                                                     }
+                                                                 ],
+                                                      "body":  {
+                                                                   "mode":  "urlencoded",
+                                                                   "urlencoded":  [
+                                                                                      {
+                                                                                          "key":  "grant_type",
+                                                                                          "value":  "client_credentials",
+                                                                                          "type":  "text"
+                                                                                      },
+                                                                                      {
+                                                                                          "key":  "scope",
+                                                                                          "value":  "property.rooms.write",
+                                                                                          "type":  "text"
+                                                                                      },
+                                                                                      {
+                                                                                          "key":  "audience",
+                                                                                          "value":  "property-service",
+                                                                                          "type":  "text"
+                                                                                      }
+                                                                                  ]
+                                                               },
+                                                      "url":  {
+                                                                  "raw":  "{{authBase}}/oauth2/token",
+                                                                  "host":  [
+                                                                               "{{authBase}}"
+                                                                           ],
+                                                                  "path":  [
+                                                                               "oauth2",
+                                                                               "token"
+                                                                           ]
+                                                              },
+                                                      "description":  "Auth-only test. Use local original secret, not BCrypt hash. No token is saved."
+                                                  },
+                                      "response":  [
+
+                                                   ]
+                                  },
+                                  {
+                                      "name":  "WA-PL03 - Wrong audience",
+                                      "event":  [
+                                                    {
+                                                        "listen":  "prerequest",
+                                                        "script":  {
+                                                                       "type":  "text/javascript",
+                                                                       "exec":  [
+                                                                                    "const secret = pm.environment.get(\"rentalPropertyLifecycleSecret\");",
+                                                                                    "if (!secret || !pm.environment.get(\"authBase\") || !pm.environment.get(\"expectedIssuer\") || !pm.environment.get(\"expectedKid\")) { throw new Error(\"Configure local environment and client secret first\"); }"
+                                                                                ]
+                                                                   }
+                                                    },
+                                                    {
+                                                        "listen":  "test",
+                                                        "script":  {
+                                                                       "type":  "text/javascript",
+                                                                       "exec":  [
+                                                                                    "pm.test(\"HTTP 400\", () =\u003e pm.response.to.have.status(400));",
+                                                                                    "pm.test(\"OAuth error: invalid_request\", () =\u003e pm.expect(pm.response.json().error).to.eql(\"invalid_request\"));",
+                                                                                    "pm.test(\"Cache headers\", () =\u003e {",
+                                                                                    "    pm.expect(pm.response.headers.get(\"Cache-Control\") || \"\").to.include(\"no-store\");",
+                                                                                    "    pm.expect(pm.response.headers.get(\"Pragma\") || \"\").to.include(\"no-cache\");",
+                                                                                    "});"
+                                                                                ]
+                                                                   }
+                                                    }
+                                                ],
+                                      "request":  {
+                                                      "auth":  {
+                                                                   "type":  "basic",
+                                                                   "basic":  [
+                                                                                 {
+                                                                                     "key":  "username",
+                                                                                     "value":  "rental-property-lifecycle",
+                                                                                     "type":  "string"
+                                                                                 },
+                                                                                 {
+                                                                                     "key":  "password",
+                                                                                     "value":  "{{rentalPropertyLifecycleSecret}}",
+                                                                                     "type":  "string"
+                                                                                 }
+                                                                             ]
+                                                               },
+                                                      "method":  "POST",
+                                                      "header":  [
+                                                                     {
+                                                                         "key":  "Content-Type",
+                                                                         "value":  "application/x-www-form-urlencoded",
+                                                                         "type":  "text"
+                                                                     }
+                                                                 ],
+                                                      "body":  {
+                                                                   "mode":  "urlencoded",
+                                                                   "urlencoded":  [
+                                                                                      {
+                                                                                          "key":  "grant_type",
+                                                                                          "value":  "client_credentials",
+                                                                                          "type":  "text"
+                                                                                      },
+                                                                                      {
+                                                                                          "key":  "scope",
+                                                                                          "value":  "property.rooms.write",
+                                                                                          "type":  "text"
+                                                                                      },
+                                                                                      {
+                                                                                          "key":  "audience",
+                                                                                          "value":  "billing-service",
+                                                                                          "type":  "text"
+                                                                                      }
+                                                                                  ]
+                                                               },
+                                                      "url":  {
+                                                                  "raw":  "{{authBase}}/oauth2/token",
+                                                                  "host":  [
+                                                                               "{{authBase}}"
+                                                                           ],
+                                                                  "path":  [
+                                                                               "oauth2",
+                                                                               "token"
+                                                                           ]
+                                                              },
+                                                      "description":  "Auth-only test. Use local original secret, not BCrypt hash. No token is saved."
+                                                  },
+                                      "response":  [
+
+                                                   ]
+                                  },
+                                  {
+                                      "name":  "WA-PL04 - Lifecycle cannot read",
+                                      "event":  [
+                                                    {
+                                                        "listen":  "prerequest",
+                                                        "script":  {
+                                                                       "type":  "text/javascript",
+                                                                       "exec":  [
+                                                                                    "const secret = pm.environment.get(\"rentalPropertyLifecycleSecret\");",
+                                                                                    "if (!secret || !pm.environment.get(\"authBase\") || !pm.environment.get(\"expectedIssuer\") || !pm.environment.get(\"expectedKid\")) { throw new Error(\"Configure local environment and client secret first\"); }"
+                                                                                ]
+                                                                   }
+                                                    },
+                                                    {
+                                                        "listen":  "test",
+                                                        "script":  {
+                                                                       "type":  "text/javascript",
+                                                                       "exec":  [
+                                                                                    "pm.test(\"HTTP 400\", () =\u003e pm.response.to.have.status(400));",
+                                                                                    "pm.test(\"OAuth error: invalid_scope\", () =\u003e pm.expect(pm.response.json().error).to.eql(\"invalid_scope\"));",
+                                                                                    "pm.test(\"Cache headers\", () =\u003e {",
+                                                                                    "    pm.expect(pm.response.headers.get(\"Cache-Control\") || \"\").to.include(\"no-store\");",
+                                                                                    "    pm.expect(pm.response.headers.get(\"Pragma\") || \"\").to.include(\"no-cache\");",
+                                                                                    "});"
+                                                                                ]
+                                                                   }
+                                                    }
+                                                ],
+                                      "request":  {
+                                                      "auth":  {
+                                                                   "type":  "basic",
+                                                                   "basic":  [
+                                                                                 {
+                                                                                     "key":  "username",
+                                                                                     "value":  "rental-property-lifecycle",
+                                                                                     "type":  "string"
+                                                                                 },
+                                                                                 {
+                                                                                     "key":  "password",
+                                                                                     "value":  "{{rentalPropertyLifecycleSecret}}",
+                                                                                     "type":  "string"
+                                                                                 }
+                                                                             ]
+                                                               },
+                                                      "method":  "POST",
+                                                      "header":  [
+                                                                     {
+                                                                         "key":  "Content-Type",
+                                                                         "value":  "application/x-www-form-urlencoded",
+                                                                         "type":  "text"
+                                                                     }
+                                                                 ],
+                                                      "body":  {
+                                                                   "mode":  "urlencoded",
+                                                                   "urlencoded":  [
+                                                                                      {
+                                                                                          "key":  "grant_type",
+                                                                                          "value":  "client_credentials",
+                                                                                          "type":  "text"
+                                                                                      },
+                                                                                      {
+                                                                                          "key":  "scope",
+                                                                                          "value":  "property.rooms.read",
+                                                                                          "type":  "text"
+                                                                                      },
+                                                                                      {
+                                                                                          "key":  "audience",
+                                                                                          "value":  "property-service",
+                                                                                          "type":  "text"
+                                                                                      }
+                                                                                  ]
+                                                               },
+                                                      "url":  {
+                                                                  "raw":  "{{authBase}}/oauth2/token",
+                                                                  "host":  [
+                                                                               "{{authBase}}"
+                                                                           ],
+                                                                  "path":  [
+                                                                               "oauth2",
+                                                                               "token"
+                                                                           ]
+                                                              },
+                                                      "description":  "Auth-only test. Use local original secret, not BCrypt hash. No token is saved."
+                                                  },
+                                      "response":  [
+
+                                                   ]
+                                  },
+                                  {
+                                      "name":  "WA-PL05 - Mixed scopes",
+                                      "event":  [
+                                                    {
+                                                        "listen":  "prerequest",
+                                                        "script":  {
+                                                                       "type":  "text/javascript",
+                                                                       "exec":  [
+                                                                                    "const secret = pm.environment.get(\"rentalPropertyLifecycleSecret\");",
+                                                                                    "if (!secret || !pm.environment.get(\"authBase\") || !pm.environment.get(\"expectedIssuer\") || !pm.environment.get(\"expectedKid\")) { throw new Error(\"Configure local environment and client secret first\"); }"
+                                                                                ]
+                                                                   }
+                                                    },
+                                                    {
+                                                        "listen":  "test",
+                                                        "script":  {
+                                                                       "type":  "text/javascript",
+                                                                       "exec":  [
+                                                                                    "pm.test(\"HTTP 400\", () =\u003e pm.response.to.have.status(400));",
+                                                                                    "pm.test(\"OAuth error: invalid_scope\", () =\u003e pm.expect(pm.response.json().error).to.eql(\"invalid_scope\"));",
+                                                                                    "pm.test(\"Cache headers\", () =\u003e {",
+                                                                                    "    pm.expect(pm.response.headers.get(\"Cache-Control\") || \"\").to.include(\"no-store\");",
+                                                                                    "    pm.expect(pm.response.headers.get(\"Pragma\") || \"\").to.include(\"no-cache\");",
+                                                                                    "});"
+                                                                                ]
+                                                                   }
+                                                    }
+                                                ],
+                                      "request":  {
+                                                      "auth":  {
+                                                                   "type":  "basic",
+                                                                   "basic":  [
+                                                                                 {
+                                                                                     "key":  "username",
+                                                                                     "value":  "rental-property-lifecycle",
+                                                                                     "type":  "string"
+                                                                                 },
+                                                                                 {
+                                                                                     "key":  "password",
+                                                                                     "value":  "{{rentalPropertyLifecycleSecret}}",
+                                                                                     "type":  "string"
+                                                                                 }
+                                                                             ]
+                                                               },
+                                                      "method":  "POST",
+                                                      "header":  [
+                                                                     {
+                                                                         "key":  "Content-Type",
+                                                                         "value":  "application/x-www-form-urlencoded",
+                                                                         "type":  "text"
+                                                                     }
+                                                                 ],
+                                                      "body":  {
+                                                                   "mode":  "urlencoded",
+                                                                   "urlencoded":  [
+                                                                                      {
+                                                                                          "key":  "grant_type",
+                                                                                          "value":  "client_credentials",
+                                                                                          "type":  "text"
+                                                                                      },
+                                                                                      {
+                                                                                          "key":  "scope",
+                                                                                          "value":  "property.rooms.write property.rooms.read",
+                                                                                          "type":  "text"
+                                                                                      },
+                                                                                      {
+                                                                                          "key":  "audience",
+                                                                                          "value":  "property-service",
+                                                                                          "type":  "text"
+                                                                                      }
+                                                                                  ]
+                                                               },
+                                                      "url":  {
+                                                                  "raw":  "{{authBase}}/oauth2/token",
+                                                                  "host":  [
+                                                                               "{{authBase}}"
+                                                                           ],
+                                                                  "path":  [
+                                                                               "oauth2",
+                                                                               "token"
+                                                                           ]
+                                                              },
+                                                      "description":  "Auth-only test. Use local original secret, not BCrypt hash. No token is saved."
+                                                  },
+                                      "response":  [
+
+                                                   ]
+                                  },
+                                  {
+                                      "name":  "WA-PL06 - Empty scope",
+                                      "event":  [
+                                                    {
+                                                        "listen":  "prerequest",
+                                                        "script":  {
+                                                                       "type":  "text/javascript",
+                                                                       "exec":  [
+                                                                                    "const secret = pm.environment.get(\"rentalPropertyLifecycleSecret\");",
+                                                                                    "if (!secret || !pm.environment.get(\"authBase\") || !pm.environment.get(\"expectedIssuer\") || !pm.environment.get(\"expectedKid\")) { throw new Error(\"Configure local environment and client secret first\"); }"
+                                                                                ]
+                                                                   }
+                                                    },
+                                                    {
+                                                        "listen":  "test",
+                                                        "script":  {
+                                                                       "type":  "text/javascript",
+                                                                       "exec":  [
+                                                                                    "pm.test(\"HTTP 400\", () =\u003e pm.response.to.have.status(400));",
+                                                                                    "pm.test(\"OAuth error: invalid_scope\", () =\u003e pm.expect(pm.response.json().error).to.eql(\"invalid_scope\"));",
+                                                                                    "pm.test(\"Cache headers\", () =\u003e {",
+                                                                                    "    pm.expect(pm.response.headers.get(\"Cache-Control\") || \"\").to.include(\"no-store\");",
+                                                                                    "    pm.expect(pm.response.headers.get(\"Pragma\") || \"\").to.include(\"no-cache\");",
+                                                                                    "});"
+                                                                                ]
+                                                                   }
+                                                    }
+                                                ],
+                                      "request":  {
+                                                      "auth":  {
+                                                                   "type":  "basic",
+                                                                   "basic":  [
+                                                                                 {
+                                                                                     "key":  "username",
+                                                                                     "value":  "rental-property-lifecycle",
+                                                                                     "type":  "string"
+                                                                                 },
+                                                                                 {
+                                                                                     "key":  "password",
+                                                                                     "value":  "{{rentalPropertyLifecycleSecret}}",
+                                                                                     "type":  "string"
+                                                                                 }
+                                                                             ]
+                                                               },
+                                                      "method":  "POST",
+                                                      "header":  [
+                                                                     {
+                                                                         "key":  "Content-Type",
+                                                                         "value":  "application/x-www-form-urlencoded",
+                                                                         "type":  "text"
+                                                                     }
+                                                                 ],
+                                                      "body":  {
+                                                                   "mode":  "urlencoded",
+                                                                   "urlencoded":  [
+                                                                                      {
+                                                                                          "key":  "grant_type",
+                                                                                          "value":  "client_credentials",
+                                                                                          "type":  "text"
+                                                                                      },
+                                                                                      {
+                                                                                          "key":  "scope",
+                                                                                          "value":  "",
+                                                                                          "type":  "text"
+                                                                                      },
+                                                                                      {
+                                                                                          "key":  "audience",
+                                                                                          "value":  "property-service",
+                                                                                          "type":  "text"
+                                                                                      }
+                                                                                  ]
+                                                               },
+                                                      "url":  {
+                                                                  "raw":  "{{authBase}}/oauth2/token",
+                                                                  "host":  [
+                                                                               "{{authBase}}"
+                                                                           ],
+                                                                  "path":  [
+                                                                               "oauth2",
+                                                                               "token"
+                                                                           ]
+                                                              },
+                                                      "description":  "Auth-only test. Use local original secret, not BCrypt hash. No token is saved."
+                                                  },
+                                      "response":  [
+
+                                                   ]
+                                  }
+                              ]
+                 },
+                 {
+                     "name":  "WA-PL-ISO - Read Write Client Isolation",
+                     "item":  [
+                                  {
+                                      "name":  "WA-PL07 - Lookup can read",
+                                      "event":  [
+                                                    {
+                                                        "listen":  "prerequest",
+                                                        "script":  {
+                                                                       "type":  "text/javascript",
+                                                                       "exec":  [
+                                                                                    "const secret = pm.environment.get(\"rentalPropertyLookupSecret\");",
+                                                                                    "if (!secret || !pm.environment.get(\"authBase\") || !pm.environment.get(\"expectedIssuer\") || !pm.environment.get(\"expectedKid\")) { throw new Error(\"Configure local environment and client secret first\"); }"
+                                                                                ]
+                                                                   }
+                                                    },
+                                                    {
+                                                        "listen":  "test",
+                                                        "script":  {
+                                                                       "type":  "text/javascript",
+                                                                       "exec":  [
+                                                                                    "pm.test(\"HTTP 200\", () =\u003e pm.response.to.have.status(200));",
+                                                                                    "const expectedScopes = [\"property.rooms.read\"];",
+                                                                                    "const expectedClient = \"rental-property-lookup\";",
+                                                                                    "const expectedAudience = \"property-service\";",
+                                                                                    "pm.test(\"OAuth response fields, Bearer, TTL and exact scopes\", () =\u003e {",
+                                                                                    "    const d = pm.response.json();",
+                                                                                    "    pm.expect(Object.keys(d)).to.have.members([\"access_token\", \"token_type\", \"expires_in\", \"scope\"]);",
+                                                                                    "    pm.expect(d.access_token).to.be.a(\"string\").and.not.empty;",
+                                                                                    "    pm.expect(d.token_type).to.eql(\"Bearer\");",
+                                                                                    "    pm.expect(d.expires_in).to.eql(300);",
+                                                                                    "    pm.expect(d.scope.split(/\\s+/)).to.have.members(expectedScopes);",
+                                                                                    "});",
+                                                                                    "pm.test(\"JWT header and claims (decode only)\", () =\u003e {",
+                                                                                    "    const parts = pm.response.json().access_token.split(\".\");",
+                                                                                    "    pm.expect(parts).to.have.lengthOf(3);",
+                                                                                    "    pm.expect(parts[2]).to.not.be.empty;",
+                                                                                    "    const decode = p =\u003e JSON.parse(require(\"buffer\").Buffer.from(p.replace(/-/g, \"+\").replace(/_/g, \"/\"), \"base64\").toString(\"utf8\"));",
+                                                                                    "    const h = decode(parts[0]), c = decode(parts[1]);",
+                                                                                    "    pm.expect(h.alg).to.eql(\"RS256\");",
+                                                                                    "    pm.expect(h.typ).to.eql(\"at+jwt\");",
+                                                                                    "    pm.expect(h.kid).to.eql(pm.environment.get(\"expectedKid\"));",
+                                                                                    "    pm.expect(c.iss).to.eql(pm.environment.get(\"expectedIssuer\"));",
+                                                                                    "    pm.expect(Array.isArray(c.aud) ? c.aud : [c.aud]).to.eql([expectedAudience]);",
+                                                                                    "    pm.expect(c.sub).to.eql(expectedClient);",
+                                                                                    "    pm.expect(c.client_id).to.eql(expectedClient);",
+                                                                                    "    pm.expect(c.iat).to.be.a(\"number\");",
+                                                                                    "    pm.expect(c.exp).to.be.a(\"number\");",
+                                                                                    "    pm.expect(c.exp - c.iat).to.eql(300);",
+                                                                                    "    pm.expect(c.jti).to.be.a(\"string\").and.not.empty;",
+                                                                                    "    pm.expect(c.scope.split(/\\s+/)).to.have.members(expectedScopes);",
+                                                                                    "});",
+                                                                                    "pm.test(\"Cache headers\", () =\u003e {",
+                                                                                    "    pm.expect(pm.response.headers.get(\"Cache-Control\") || \"\").to.include(\"no-store\");",
+                                                                                    "    pm.expect(pm.response.headers.get(\"Pragma\") || \"\").to.include(\"no-cache\");",
+                                                                                    "});"
+                                                                                ]
+                                                                   }
+                                                    }
+                                                ],
+                                      "request":  {
+                                                      "auth":  {
+                                                                   "type":  "basic",
+                                                                   "basic":  [
+                                                                                 {
+                                                                                     "key":  "username",
+                                                                                     "value":  "rental-property-lookup",
+                                                                                     "type":  "string"
+                                                                                 },
+                                                                                 {
+                                                                                     "key":  "password",
+                                                                                     "value":  "{{rentalPropertyLookupSecret}}",
+                                                                                     "type":  "string"
+                                                                                 }
+                                                                             ]
+                                                               },
+                                                      "method":  "POST",
+                                                      "header":  [
+                                                                     {
+                                                                         "key":  "Content-Type",
+                                                                         "value":  "application/x-www-form-urlencoded",
+                                                                         "type":  "text"
+                                                                     }
+                                                                 ],
+                                                      "body":  {
+                                                                   "mode":  "urlencoded",
+                                                                   "urlencoded":  [
+                                                                                      {
+                                                                                          "key":  "grant_type",
+                                                                                          "value":  "client_credentials",
+                                                                                          "type":  "text"
+                                                                                      },
+                                                                                      {
+                                                                                          "key":  "scope",
+                                                                                          "value":  "property.rooms.read",
+                                                                                          "type":  "text"
+                                                                                      },
+                                                                                      {
+                                                                                          "key":  "audience",
+                                                                                          "value":  "property-service",
+                                                                                          "type":  "text"
+                                                                                      }
+                                                                                  ]
+                                                               },
+                                                      "url":  {
+                                                                  "raw":  "{{authBase}}/oauth2/token",
+                                                                  "host":  [
+                                                                               "{{authBase}}"
+                                                                           ],
+                                                                  "path":  [
+                                                                               "oauth2",
+                                                                               "token"
+                                                                           ]
+                                                              },
+                                                      "description":  "Auth-only test. Use local original secret, not BCrypt hash. No token is saved."
+                                                  },
+                                      "response":  [
+
+                                                   ]
+                                  },
+                                  {
+                                      "name":  "WA-PL08 - Lookup cannot write",
+                                      "event":  [
+                                                    {
+                                                        "listen":  "prerequest",
+                                                        "script":  {
+                                                                       "type":  "text/javascript",
+                                                                       "exec":  [
+                                                                                    "const secret = pm.environment.get(\"rentalPropertyLookupSecret\");",
+                                                                                    "if (!secret || !pm.environment.get(\"authBase\") || !pm.environment.get(\"expectedIssuer\") || !pm.environment.get(\"expectedKid\")) { throw new Error(\"Configure local environment and client secret first\"); }"
+                                                                                ]
+                                                                   }
+                                                    },
+                                                    {
+                                                        "listen":  "test",
+                                                        "script":  {
+                                                                       "type":  "text/javascript",
+                                                                       "exec":  [
+                                                                                    "pm.test(\"HTTP 400\", () =\u003e pm.response.to.have.status(400));",
+                                                                                    "pm.test(\"OAuth error: invalid_scope\", () =\u003e pm.expect(pm.response.json().error).to.eql(\"invalid_scope\"));",
+                                                                                    "pm.test(\"Cache headers\", () =\u003e {",
+                                                                                    "    pm.expect(pm.response.headers.get(\"Cache-Control\") || \"\").to.include(\"no-store\");",
+                                                                                    "    pm.expect(pm.response.headers.get(\"Pragma\") || \"\").to.include(\"no-cache\");",
+                                                                                    "});"
+                                                                                ]
+                                                                   }
+                                                    }
+                                                ],
+                                      "request":  {
+                                                      "auth":  {
+                                                                   "type":  "basic",
+                                                                   "basic":  [
+                                                                                 {
+                                                                                     "key":  "username",
+                                                                                     "value":  "rental-property-lookup",
+                                                                                     "type":  "string"
+                                                                                 },
+                                                                                 {
+                                                                                     "key":  "password",
+                                                                                     "value":  "{{rentalPropertyLookupSecret}}",
+                                                                                     "type":  "string"
+                                                                                 }
+                                                                             ]
+                                                               },
+                                                      "method":  "POST",
+                                                      "header":  [
+                                                                     {
+                                                                         "key":  "Content-Type",
+                                                                         "value":  "application/x-www-form-urlencoded",
+                                                                         "type":  "text"
+                                                                     }
+                                                                 ],
+                                                      "body":  {
+                                                                   "mode":  "urlencoded",
+                                                                   "urlencoded":  [
+                                                                                      {
+                                                                                          "key":  "grant_type",
+                                                                                          "value":  "client_credentials",
+                                                                                          "type":  "text"
+                                                                                      },
+                                                                                      {
+                                                                                          "key":  "scope",
+                                                                                          "value":  "property.rooms.write",
+                                                                                          "type":  "text"
+                                                                                      },
+                                                                                      {
+                                                                                          "key":  "audience",
+                                                                                          "value":  "property-service",
+                                                                                          "type":  "text"
+                                                                                      }
+                                                                                  ]
+                                                               },
+                                                      "url":  {
+                                                                  "raw":  "{{authBase}}/oauth2/token",
+                                                                  "host":  [
+                                                                               "{{authBase}}"
+                                                                           ],
+                                                                  "path":  [
+                                                                               "oauth2",
+                                                                               "token"
+                                                                           ]
+                                                              },
+                                                      "description":  "Auth-only test. Use local original secret, not BCrypt hash. No token is saved."
+                                                  },
+                                      "response":  [
+
+                                                   ]
+                                  }
+                              ]
                  }
              ],
     "variable":  [
