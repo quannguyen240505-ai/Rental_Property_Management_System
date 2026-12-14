@@ -68,6 +68,9 @@ public class RentalWorkloadHttpClient {
             if (response.statusCode() == 401) {
                 throw new UnauthorizedUpstreamException();
             }
+            if (response.statusCode() == 404) {
+                throw new NotFoundUpstreamException();
+            }
             if (response.statusCode() != 200) {
                 throw new FinanceEvidenceUnavailableException(
                         "Upstream workload request failed: HTTP "
@@ -103,6 +106,12 @@ public class RentalWorkloadHttpClient {
             extends FinanceEvidenceUnavailableException {
         public UnauthorizedUpstreamException() {
             super("Upstream workload authentication rejected");
+        }
+    }
+    public static final class NotFoundUpstreamException
+            extends FinanceEvidenceUnavailableException {
+        public NotFoundUpstreamException() {
+            super("Upstream resource not found");
         }
     }
     private static final class BoundedBodySubscriber

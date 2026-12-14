@@ -397,7 +397,28 @@ Caller identity and scope must both match each route.
 The old seven Finance scopes are no longer accepted.
 User API authorization remains separate.
 Recipient outbound Property lookup retains its existing
-app.workload configuration until transport consolidation.
+app.workload configuration and now reuses the hardened
+Rental workload HTTP and token implementations.
+Recipient outbound configuration:
+- app.workload.enabled=true
+- app.workload.token-uri: Auth /oauth2/token endpoint.
+- app.workload.client-id=rental-property-lookup
+- app.workload.client-secret: independent secret.
+- app.property.base-url: Property service base URL.
+Recipient inbound authorization additionally requires
+rental.workload.internal-enabled=true and the trusted
+issuer/JWKS configuration.
+Property room lookup uses:
+GET /internal/properties/{propertyId}/room-ids
+Client: rental-property-lookup.
+Audience: property-service.
+Scope: property.rooms.read.
+Property 404 is preserved. Auth errors, malformed JSON,
+oversized responses and unavailable upstream services
+fail closed with 503. Resource 401 permits one token
+refresh. Redirects are never followed.
+The legacy WorkloadTokenClient is now a compatibility
+facade over RentalWorkloadTokenClient.
 The Property lifecycle identity rental-property-lifecycle
 and property.rooms.write scope have been agreed with Thien.
 Auth registry confirmation is still required.
@@ -415,3 +436,27 @@ Regression covers the three registered Settlement scopes,
 legacy scope rejection, caller isolation, shared JWT
 validation and Tenant Recipient Lookup.
 Actual cross-service E2E remains pending.
+## 15. Workload transport consolidation
+Verification date: 2026-12-14.
+- Unit/HTTP/Controller tests: 303 passed.
+- MySQL integration tests: 115 passed.
+- Total regression: 418 passed.
+- Failures/errors/skipped: 0.
+- Maven BUILD SUCCESS.
+Recipient workload transport now reuses the hardened
+Rental HTTP and workload token implementations.
+Additional regression verifies:
+- URL-encoded Basic client credentials.
+- Rejection of incorrect granted scopes.
+- One token refresh after resource HTTP 401.
+- Repeated HTTP 401 rejection.
+- Redirect protection.
+- Oversized response rejection.
+- Auth HTTP 404 is not treated as Property HTTP 404.
+- Rejection of unexpected client identities.
+Property integration candidate:
+- Branch: integration/thien/property-lifecycle-final
+- SHA: 2de6baa571502149dcb430fd2e0b71e4d6771033
+Property lifecycle and recipient lookup contracts
+remain compatible with Rental.
+Actual inter-service E2E remains pending.
