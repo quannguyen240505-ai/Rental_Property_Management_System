@@ -106,6 +106,9 @@ class ContractActivationConcurrencyIT {
     @Test
     void onlyOneOverlappingContractCanBeActivated()
             throws Exception {
+        prepareLifecycleFixture();
+        mockLifecycleOccupy();
+
 
         ExecutorService executor =
                 Executors.newFixedThreadPool(2);
@@ -155,7 +158,13 @@ class ContractActivationConcurrencyIT {
 
     private boolean tryActivate(UUID contractId) {
         try {
-            activationService.activate(contractId);
+            authenticateLifecycleOwner();
+            try {
+                activationService.activate(contractId);
+            } finally {
+                org.springframework.security.core.context
+                        .SecurityContextHolder.clearContext();
+            }
             return true;
         } catch (ContractConflictException ex) {
             return false;
@@ -535,4 +544,119 @@ class ContractActivationConcurrencyIT {
         assertEquals("DRAFT", lifecycleStatus(contractA));
     }
     // CHECKPOINT_E1_TESTS_END
+
+    // CHECKPOINT_E2_TESTS_BEGIN
+    @MockitoBean
+    private com.rental.rental.property.PropertyLifecycleClient
+            propertyLifecycleClient;
+    private void mockLifecycleOccupy() {
+        org.mockito.Mockito.when(
+                propertyLifecycleClient.occupy(
+                        org.mockito.ArgumentMatchers.eq(roomId),
+                        org.mockito.ArgumentMatchers.any()
+                )
+        ).thenAnswer(invocation -> {
+            com.rental.rental.property.PropertyOccupyRequest req =
+                    invocation.getArgument(1);
+            return new com.rental.rental.property.PropertyLifecycleAck(
+                    req.operationId(),
+                    req.contractId(),
+                    req.propertyId(),
+                    roomId,
+                    req.occupancyId(),
+                    "OCCUPIED",
+                    java.time.Instant.now()
+            );
+        });
+    }
+    @Test
+    void activationOrchestratorRequiresPropertyAck() {
+        prepareLifecycleFixture();
+        mockLifecycleOccupy();
+        activationService.activate(contractA);
+        assertEquals("ACTIVE", lifecycleStatus(contractA));
+        assertEquals(1L, activationCount(contractA));
+        assertEquals(1L, billingSnapshotCount(contractA));
+    }
+    @Test
+    void activationTimeoutKeepsCommittedIntentAndDraftContract() {
+        prepareLifecycleFixture();
+        org.mockito.Mockito.when(
+                propertyLifecycleClient.occupy(
+                        org.mockito.ArgumentMatchers.eq(roomId),
+                        org.mockito.ArgumentMatchers.any()
+                )
+        ).thenThrow(new IllegalStateException(
+                "Simulated Property timeout"));
+        assertThrows(
+                IllegalStateException.class,
+                () -> activationService.activate(contractA)
+        );
+        assertEquals("DRAFT", lifecycleStatus(contractA));
+        assertEquals(1L, activationCount(contractA));
+        assertEquals(0L, billingSnapshotCount(contractA));
+        var original = lifecycle.prepare(contractA);
+        mockLifecycleOccupy();
+        activationService.activate(contractA);
+        assertEquals("ACTIVE", lifecycleStatus(contractA));
+        assertEquals(1L, activationCount(contractA));
+        assertEquals(1L, billingSnapshotCount(contractA));
+        org.mockito.Mockito.verify(
+                propertyLifecycleClient,
+                org.mockito.Mockito.times(2)
+        ).occupy(roomId, original.request());
+    }
+    @Test
+    void activationReplayDoesNotCallPropertyAgain() {
+        prepareLifecycleFixture();
+        mockLifecycleOccupy();
+        activationService.activate(contractA);
+        activationService.activate(contractA);
+        org.mockito.Mockito.verify(
+                propertyLifecycleClient,
+                org.mockito.Mockito.times(1)
+        ).occupy(
+                org.mockito.ArgumentMatchers.eq(roomId),
+                org.mockito.ArgumentMatchers.any()
+        );
+        assertEquals(1L, activationCount(contractA));
+        assertEquals(1L, billingSnapshotCount(contractA));
+    }
+    @Test
+    void activationRejectsInsufficientDepositBeforeDispatch() {
+        prepareLifecycleFixture();
+        jdbcTemplate.update("""
+                DELETE FROM contract_deposits
+                WHERE contract_id = ?
+                """, bytes(contractA));
+        assertThrows(
+                ContractConflictException.class,
+                () -> activationService.activate(contractA)
+        );
+        assertEquals("DRAFT", lifecycleStatus(contractA));
+        assertEquals(0L, activationCount(contractA));
+        org.mockito.Mockito.verifyNoInteractions(
+                propertyLifecycleClient);
+    }
+    @Test
+    void activationRejectsExistingActiveContractBeforeDispatch() {
+        prepareLifecycleFixture();
+        mockLifecycleOccupy();
+        activationService.activate(contractA);
+        assertThrows(
+                ContractConflictException.class,
+                () -> activationService.activate(contractB)
+        );
+        assertEquals("ACTIVE", lifecycleStatus(contractA));
+        assertEquals("DRAFT", lifecycleStatus(contractB));
+        assertEquals(0L, activationCount(contractB));
+        org.mockito.Mockito.verify(
+                propertyLifecycleClient,
+                org.mockito.Mockito.times(1)
+        ).occupy(
+                org.mockito.ArgumentMatchers.eq(roomId),
+                org.mockito.ArgumentMatchers.any()
+        );
+    }
+    // CHECKPOINT_E2_TESTS_END
 }

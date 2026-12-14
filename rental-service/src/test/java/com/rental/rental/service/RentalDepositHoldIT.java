@@ -88,6 +88,9 @@ class RentalDepositHoldIT {
                 WHERE h.contract_id = ?
                 """, bytes(contractId));
         jdbc.update(
+                "DELETE FROM rental_property_activation_intents WHERE contract_id = ?",
+                bytes(contractId));
+        jdbc.update(
                 "DELETE FROM rental_property_release_intents WHERE contract_id = ?",
                 bytes(contractId));
         jdbc.update(
@@ -1553,4 +1556,333 @@ class RentalDepositHoldIT {
         }
     }
     // CHECKPOINT_D_TESTS_END
+
+    // CHECKPOINT_E2_RELEASE_TESTS_BEGIN
+    @Autowired
+    private RentalPropertyReleaseService propertyReleases;
+    @Autowired
+    private RentalPropertyReleaseDispatcher releaseDispatcher;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    private com.rental.rental.property.PropertyLifecycleClient
+            releasePropertyClient;
+    private record ReleaseFixture(
+            UUID propertyId,
+            UUID roomId,
+            UUID occupancyId
+    ) {}
+    private UUID releaseUuid(byte[] data) {
+        var buffer = java.nio.ByteBuffer.wrap(data);
+        return new UUID(
+                buffer.getLong(),
+                buffer.getLong()
+        );
+    }
+    private ReleaseFixture createAcknowledgedOccupancy() {
+        UUID propertyId = UUID.randomUUID();
+        UUID occupancyId = UUID.randomUUID();
+        UUID tenantUserId = UUID.randomUUID();
+        UUID roomId = releaseUuid(
+                jdbc.queryForObject("""
+                        SELECT room_id
+                        FROM rental_contracts
+                        WHERE id = ?
+                        """,
+                        byte[].class,
+                        bytes(contractId))
+        );
+        jdbc.update("""
+                UPDATE tenant_profiles
+                SET user_id = ?
+                WHERE id = ?
+                """,
+                bytes(tenantUserId),
+                bytes(tenantId)
+        );
+        jdbc.update("""
+                INSERT INTO rental_property_activation_intents
+                    (operation_id, contract_id, property_id,
+                     room_id, occupancy_id, tenant_user_id,
+                     hold_id, contract_version, status,
+                     acknowledged_at)
+                VALUES (?, ?, ?, ?, ?, ?, NULL, 0,
+                        'ACKNOWLEDGED', UTC_TIMESTAMP(6))
+                """,
+                bytes(UUID.randomUUID()),
+                bytes(contractId),
+                bytes(propertyId),
+                bytes(roomId),
+                bytes(occupancyId),
+                bytes(tenantUserId)
+        );
+        return new ReleaseFixture(
+                propertyId,
+                roomId,
+                occupancyId
+        );
+    }
+    private ReleaseFixture completedReleaseFixture() {
+        var fixture = createAcknowledgedOccupancy();
+        UUID applyAck = fullyApplyDepositForCompletion();
+        mockValidCompletion(applyAck);
+        completionService.complete(
+                contractId,
+                settlementId,
+                completionRequest(UUID.randomUUID())
+        );
+        return fixture;
+    }
+    private String releaseStatus() {
+        return jdbc.queryForObject("""
+                SELECT status
+                FROM rental_property_release_intents
+                WHERE contract_id = ?
+                """,
+                String.class,
+                bytes(contractId)
+        );
+    }
+    private com.rental.rental.property.PropertyLifecycleAck
+            availableAck(
+                    RentalPropertyReleaseService.ReleaseIntent
+                            intent) {
+        var request = intent.request();
+        return new com.rental.rental.property.PropertyLifecycleAck(
+                request.operationId(),
+                request.contractId(),
+                request.propertyId(),
+                intent.roomId(),
+                request.occupancyId(),
+                "AVAILABLE",
+                java.time.Instant.now()
+        );
+    }
+    private void mockValidPropertyRelease() {
+        org.mockito.Mockito.doAnswer(invocation -> {
+            UUID roomId = invocation.getArgument(0);
+            com.rental.rental.property.PropertyReleaseRequest request =
+                    invocation.getArgument(1);
+            return new com.rental.rental.property.PropertyLifecycleAck(
+                    request.operationId(),
+                    request.contractId(),
+                    request.propertyId(),
+                    roomId,
+                    request.occupancyId(),
+                    "AVAILABLE",
+                    java.time.Instant.now()
+            );
+        }).when(releasePropertyClient).release(
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any()
+        );
+    }
+    @Test
+    void propertyReleaseRequiresCompletedFinance() {
+        createAcknowledgedOccupancy();
+        assertThrows(
+                ContractConflictException.class,
+                () -> releaseDispatcher.dispatch(contractId)
+        );
+        assertEquals("ACTIVE", currentContractStatus());
+        assertEquals(0L, releaseIntentCount());
+        org.mockito.Mockito.verifyNoInteractions(
+                releasePropertyClient);
+    }
+    @Test
+    void propertyReleaseBindsOriginalOccupancyIdentity() {
+        var fixture = completedReleaseFixture();
+        var intent = propertyReleases.prepare(contractId);
+        assertEquals("ENDED", currentContractStatus());
+        assertEquals("PENDING", intent.status());
+        assertEquals(
+                fixture.propertyId(),
+                intent.request().propertyId()
+        );
+        assertEquals(
+                fixture.occupancyId(),
+                intent.request().occupancyId()
+        );
+        assertEquals(
+                fixture.roomId(),
+                intent.roomId()
+        );
+        assertEquals(
+                contractId,
+                intent.request().contractId()
+        );
+        assertEquals(1L, releaseIntentCount());
+    }
+    @Test
+    void propertyReleasePrepareIsIdempotent() {
+        completedReleaseFixture();
+        var first = propertyReleases.prepare(contractId);
+        var second = propertyReleases.prepare(contractId);
+        assertEquals(first, second);
+        assertEquals(1L, releaseIntentCount());
+    }
+    @Test
+    void propertyReleaseRequiresVerifiedOccupancy() {
+        UUID applyAck = fullyApplyDepositForCompletion();
+        mockValidCompletion(applyAck);
+        completionService.complete(
+                contractId,
+                settlementId,
+                completionRequest(UUID.randomUUID())
+        );
+        assertThrows(
+                ContractConflictException.class,
+                () -> releaseDispatcher.dispatch(contractId)
+        );
+        assertEquals(
+                "AWAITING_OCCUPANCY_IDENTITY",
+                releaseStatus()
+        );
+        org.mockito.Mockito.verifyNoInteractions(
+                releasePropertyClient);
+    }
+    @Test
+    void propertyReleasePersistsAvailableAck() {
+        completedReleaseFixture();
+        mockValidPropertyRelease();
+        releaseDispatcher.dispatch(contractId);
+        assertEquals("ENDED", currentContractStatus());
+        assertEquals("ACKNOWLEDGED", releaseStatus());
+        assertEquals(1L, releaseIntentCount());
+        assertEquals(1L, completionCount());
+        assertEquals(3L, ackCount());
+        assertNotNull(
+                jdbc.queryForObject("""
+                        SELECT acknowledged_at
+                        FROM rental_property_release_intents
+                        WHERE contract_id = ?
+                        """,
+                        java.sql.Timestamp.class,
+                        bytes(contractId))
+        );
+    }
+    @Test
+    void propertyReleaseReplayDoesNotDispatchAgain() {
+        completedReleaseFixture();
+        mockValidPropertyRelease();
+        releaseDispatcher.dispatch(contractId);
+        releaseDispatcher.dispatch(contractId);
+        org.mockito.Mockito.verify(
+                releasePropertyClient,
+                org.mockito.Mockito.times(1)
+        ).release(
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any()
+        );
+        assertEquals("ACKNOWLEDGED", releaseStatus());
+        assertEquals(1L, releaseIntentCount());
+    }
+    @Test
+    void propertyReleaseTimeoutPreservesOperationIdentity() {
+        completedReleaseFixture();
+        var original = propertyReleases.prepare(contractId);
+        org.mockito.Mockito.when(
+                releasePropertyClient.release(
+                        original.roomId(),
+                        original.request())
+        ).thenThrow(
+                new IllegalStateException(
+                        "Simulated lost Property response")
+        );
+        assertThrows(
+                IllegalStateException.class,
+                () -> releaseDispatcher.dispatch(contractId)
+        );
+        assertEquals("PENDING", releaseStatus());
+        assertEquals("ENDED", currentContractStatus());
+        assertEquals(
+                original,
+                propertyReleases.prepare(contractId)
+        );
+        org.mockito.Mockito.doReturn(
+                availableAck(original)
+        ).when(releasePropertyClient).release(
+                original.roomId(),
+                original.request()
+        );
+        releaseDispatcher.dispatch(contractId);
+        assertEquals("ACKNOWLEDGED", releaseStatus());
+        org.mockito.Mockito.verify(
+                releasePropertyClient,
+                org.mockito.Mockito.times(2)
+        ).release(
+                original.roomId(),
+                original.request()
+        );
+    }
+    @Test
+    void propertyReleaseRejectsWrongOccupancyAck() {
+        completedReleaseFixture();
+        var intent = propertyReleases.prepare(contractId);
+        var valid = availableAck(intent);
+        var wrong =
+                new com.rental.rental.property.PropertyLifecycleAck(
+                        valid.operationId(),
+                        valid.contractId(),
+                        valid.propertyId(),
+                        valid.roomId(),
+                        UUID.randomUUID(),
+                        "AVAILABLE",
+                        valid.appliedAt()
+                );
+        assertThrows(
+                ContractConflictException.class,
+                () -> propertyReleases.acknowledge(
+                        contractId, wrong)
+        );
+        assertEquals("PENDING", releaseStatus());
+        assertEquals("ENDED", currentContractStatus());
+    }
+    @Test
+    void propertyReleaseRejectsOccupiedAck() {
+        completedReleaseFixture();
+        var intent = propertyReleases.prepare(contractId);
+        var valid = availableAck(intent);
+        var wrong =
+                new com.rental.rental.property.PropertyLifecycleAck(
+                        valid.operationId(),
+                        valid.contractId(),
+                        valid.propertyId(),
+                        valid.roomId(),
+                        valid.occupancyId(),
+                        "OCCUPIED",
+                        valid.appliedAt()
+                );
+        assertThrows(
+                ContractConflictException.class,
+                () -> propertyReleases.acknowledge(
+                        contractId, wrong)
+        );
+        assertEquals("PENDING", releaseStatus());
+    }
+    @Test
+    void propertyReleaseAckRollbackAllowsSafeRetry() {
+        completedReleaseFixture();
+        var intent = propertyReleases.prepare(contractId);
+        var ack = availableAck(intent);
+        assertThrows(
+                IllegalStateException.class,
+                () -> applicationTransaction()
+                        .executeWithoutResult(status -> {
+                            propertyReleases.acknowledge(
+                                    contractId, ack);
+                            assertEquals(
+                                    "ACKNOWLEDGED",
+                                    releaseStatus()
+                            );
+                            throw new IllegalStateException(
+                                    "Simulated release ACK rollback");
+                        })
+        );
+        assertEquals("PENDING", releaseStatus());
+        propertyReleases.acknowledge(
+                contractId, ack);
+        assertEquals("ACKNOWLEDGED", releaseStatus());
+        assertEquals("ENDED", currentContractStatus());
+        assertEquals(1L, releaseIntentCount());
+    }
+    // CHECKPOINT_E2_RELEASE_TESTS_END
 }
