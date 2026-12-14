@@ -46,6 +46,21 @@ class NotificationControllerTest {
     }
 
     @Test
+    void readAllUsesOnlyAuthenticatedRecipient() throws Exception {
+        UUID userId = UUID.randomUUID();
+        UUID notificationId = UUID.randomUUID();
+        Instant now = Instant.now();
+        when(service.markAllRead(userId)).thenReturn(List.of(new NotificationResponse(
+                notificationId, "QA", "Test", "PROPERTY", true, now, now)));
+        mvc.perform(patch("/api/notifications/me/read-all")
+                .principal(new UsernamePasswordAuthenticationToken(userId.toString(), null, List.of())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].read").value(true));
+        verify(service).markAllRead(userId);
+        verifyNoMoreInteractions(service);
+    }
+
+    @Test
     void returnsSuccessForAuthorizedRecipient() throws Exception {
         UUID userId = UUID.randomUUID();
         UUID notificationId = UUID.randomUUID();

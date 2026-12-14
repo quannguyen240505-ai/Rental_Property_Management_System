@@ -30,6 +30,11 @@ class NotificationServiceEventTest {
         Notification saved = captor.getValue();
         assertEquals(e.eventId(), saved.getSourceEventId());
         assertEquals(e.recipientUserId(), saved.getRecipientUserId());
+        assertEquals(e.eventType(), saved.getEventType());
+        assertEquals(e.entityId(), saved.getEntityId());
+        var response = com.rental.notification.dto.NotificationResponse.from(saved);
+        assertEquals(e.eventType(), response.eventType());
+        assertEquals(e.entityId(), response.entityId());
         assertEquals("BILLING", saved.getCategory());
         assertEquals("Hóa đơn mới", saved.getTitle());
     }
