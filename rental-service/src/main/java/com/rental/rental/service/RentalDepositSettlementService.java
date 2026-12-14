@@ -49,7 +49,8 @@ public class RentalDepositSettlementService {
                 request.operationId(),
                 request.checkoutId(),
                 request.expectedBalanceVersion(),
-                APPLY
+                APPLY,
+                request
         );
     }
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -66,7 +67,8 @@ public class RentalDepositSettlementService {
                 request.operationId(),
                 request.checkoutId(),
                 request.expectedBalanceVersion(),
-                RELEASE
+                RELEASE,
+                null
         );
     }
     private FinanceOperationAckResponse transition(
@@ -75,7 +77,8 @@ public class RentalDepositSettlementService {
             UUID operationId,
             UUID checkoutId,
             Long expectedVersion,
-            String operationType) {
+            String operationType,
+            DepositApplyRequest applyRequest) {
         if (contractId == null
                 || settlementId == null
                 || operationId == null
@@ -85,14 +88,28 @@ public class RentalDepositSettlementService {
             throw new IllegalArgumentException(
                     "IDs and non-negative balance version are required");
         }
-        String requestHash = RentalFinanceOperationStore.hash(
-                operationType + ":v1\n"
+        boolean applying = APPLY.equals(operationType);
+        String canonical =
+                operationType
+                + (applying ? ":v2\n" : ":v1\n")
                 + contractId + "\n"
                 + settlementId + "\n"
                 + operationId + "\n"
                 + checkoutId + "\n"
-                + expectedVersion + "\n"
-        );
+                + expectedVersion + "\n";
+        if (applying) {
+            validateApplyRequest(applyRequest);
+            canonical +=
+                    applyRequest.debtOffsetAmount() + "\n"
+                    + applyRequest.deductionOffsetAmount() + "\n"
+                    + applyRequest.refundPaidAmount() + "\n"
+                    + canonicalReferences(
+                            applyRequest.billingLedgerReferences())
+                    + canonicalReferences(
+                            applyRequest.paymentEvidenceReferences());
+        }
+        String requestHash =
+                RentalFinanceOperationStore.hash(canonical);
         var contract = contracts.findByIdForUpdate(contractId)
                 .orElseThrow(() ->
                         new ResourceNotFoundException(
@@ -130,7 +147,6 @@ public class RentalDepositSettlementService {
             throw new FinanceEvidenceUnavailableException(
                     "Trusted finance verification is not configured");
         }
-        boolean applying = APPLY.equals(operationType);
         var evidence = applying
                 ? client.verifyForApply(settlementId)
                 : client.verifyForRelease(settlementId);
@@ -150,9 +166,29 @@ public class RentalDepositSettlementService {
         String targetStatus;
         if (applying) {
             require(
-                    "PROCESSING".equals(billing.settlementStatus())
-                            || "READY_FOR_COMPLETION".equals(
-                                    billing.settlementStatus()),
+                    applyRequest.debtOffsetAmount() == debt
+                            && applyRequest.deductionOffsetAmount()
+                                    == deduction
+                            && applyRequest.refundPaidAmount()
+                                    == refundPaid,
+                    "Apply request amounts do not match verified finance"
+            );
+            require(
+                    canonicalReferences(
+                            applyRequest.billingLedgerReferences())
+                    .equals(canonicalReferences(
+                            billing.billingLedgerReferences())),
+                    "Billing ledger references do not match"
+            );
+            require(
+                    canonicalReferences(
+                            applyRequest.paymentEvidenceReferences())
+                    .equals(canonicalReferences(
+                            payment.refundEvidenceReferences())),
+                    "Payment refund evidence references do not match"
+            );
+            require(
+                    "PROCESSING".equals(billing.settlementStatus()),
                     "Settlement is not eligible for deposit apply"
             );
             require(
@@ -271,6 +307,59 @@ public class RentalDepositSettlementService {
                 targetStatus,
                 hold.amount()
         );
+    }
+    private static void validateApplyRequest(
+            DepositApplyRequest request) {
+        if (request == null
+                || request.debtOffsetAmount() == null
+                || request.deductionOffsetAmount() == null
+                || request.refundPaidAmount() == null
+                || request.debtOffsetAmount() < 0L
+                || request.deductionOffsetAmount() < 0L
+                || request.refundPaidAmount() < 0L) {
+            throw new IllegalArgumentException(
+                    "Apply financial amounts must be non-negative");
+        }
+        canonicalReferences(
+                request.billingLedgerReferences());
+        canonicalReferences(
+                request.paymentEvidenceReferences());
+        try {
+            long consumed = Math.addExact(
+                    request.debtOffsetAmount(),
+                    request.deductionOffsetAmount());
+            Math.addExact(
+                    consumed,
+                    request.refundPaidAmount());
+        } catch (ArithmeticException ex) {
+            throw new IllegalArgumentException(
+                    "Apply financial amount overflow");
+        }
+    }
+    /*
+     * Evidence references are treated as unordered sets.
+     * Length-prefix encoding avoids delimiter ambiguity.
+     */
+    private static String canonicalReferences(
+            List<String> references) {
+        if (references == null
+                || references.stream().anyMatch(
+                        ref -> ref == null || ref.isBlank())
+                || new HashSet<>(references).size()
+                        != references.size()) {
+            throw new IllegalArgumentException(
+                    "Invalid financial evidence references");
+        }
+        var canonical = new StringBuilder();
+        canonical.append(references.size()).append('\n');
+        for (String reference :
+                references.stream().sorted().toList()) {
+            canonical.append(reference.length())
+                    .append(':')
+                    .append(reference)
+                    .append('\n');
+        }
+        return canonical.toString();
     }
     private HoldRow findHold(
             UUID contractId,

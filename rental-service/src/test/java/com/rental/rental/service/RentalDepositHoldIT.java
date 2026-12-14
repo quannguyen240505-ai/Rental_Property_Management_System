@@ -643,7 +643,15 @@ class RentalDepositHoldIT {
     private com.rental.rental.dto.DepositApplyRequest
             applyRequest(UUID operationId, long version) {
         return new com.rental.rental.dto.DepositApplyRequest(
-                operationId, checkoutId, version);
+                operationId,
+                checkoutId,
+                version,
+                200000L,
+                100000L,
+                200000L,
+                List.of("ledger-1"),
+                List.of("refund-1")
+        );
     }
     private com.rental.rental.dto.DepositReleaseRequest
             releaseRequest(UUID operationId, long version) {
@@ -1143,7 +1151,16 @@ class RentalDepositHoldIT {
         var applied = settlementService.apply(
                 contractId,
                 settlementId,
-                applyRequest(UUID.randomUUID(), 1L)
+                new com.rental.rental.dto.DepositApplyRequest(
+                        UUID.randomUUID(),
+                        checkoutId,
+                        1L,
+                        400000L,
+                        100000L,
+                        500000L,
+                        List.of("ledger-1"),
+                        List.of("refund-1")
+                )
         );
         return applied.ackId();
     }
@@ -1885,4 +1902,165 @@ class RentalDepositHoldIT {
         assertEquals(1L, releaseIntentCount());
     }
     // CHECKPOINT_E2_RELEASE_TESTS_END
+
+    // CHECKPOINT_F_APPLY_CONTRACT_TESTS_BEGIN
+    private com.rental.rental.dto.DepositApplyRequest
+            detailedApplyRequest(
+                    UUID operationId,
+                    long debt,
+                    long deduction,
+                    long refund,
+                    List<String> billingRefs,
+                    List<String> paymentRefs) {
+        return new com.rental.rental.dto.DepositApplyRequest(
+                operationId,
+                checkoutId,
+                1L,
+                debt,
+                deduction,
+                refund,
+                billingRefs,
+                paymentRefs
+        );
+    }
+    @Test
+    void applyRejectsRequestAmountDifferentFromVerifiedFinance() {
+        createSettlementHold();
+        mockValidApply();
+        var request = detailedApplyRequest(
+                UUID.randomUUID(),
+                100000L,
+                200000L,
+                200000L,
+                List.of("ledger-1"),
+                List.of("refund-1")
+        );
+        assertThrows(
+                ContractConflictException.class,
+                () -> settlementService.apply(
+                        contractId, settlementId, request)
+        );
+        assertStillHeld();
+    }
+    @Test
+    void applyRejectsDifferentBillingLedgerReferences() {
+        createSettlementHold();
+        mockValidApply();
+        var request = detailedApplyRequest(
+                UUID.randomUUID(),
+                200000L,
+                100000L,
+                200000L,
+                List.of("incorrect-ledger"),
+                List.of("refund-1")
+        );
+        assertThrows(
+                ContractConflictException.class,
+                () -> settlementService.apply(
+                        contractId, settlementId, request)
+        );
+        assertStillHeld();
+    }
+    @Test
+    void applyRejectsDifferentPaymentEvidenceReferences() {
+        createSettlementHold();
+        mockValidApply();
+        var request = detailedApplyRequest(
+                UUID.randomUUID(),
+                200000L,
+                100000L,
+                200000L,
+                List.of("ledger-1"),
+                List.of("incorrect-refund")
+        );
+        assertThrows(
+                ContractConflictException.class,
+                () -> settlementService.apply(
+                        contractId, settlementId, request)
+        );
+        assertStillHeld();
+    }
+    @Test
+    void applyReplayRejectsChangedFinancialAmounts() {
+        createSettlementHold();
+        mockValidApply();
+        UUID operationId = UUID.randomUUID();
+        settlementService.apply(
+                contractId,
+                settlementId,
+                applyRequest(operationId, 1L)
+        );
+        var changed = detailedApplyRequest(
+                operationId,
+                100000L,
+                200000L,
+                200000L,
+                List.of("ledger-1"),
+                List.of("refund-1")
+        );
+        assertThrows(
+                ContractConflictException.class,
+                () -> settlementService.apply(
+                        contractId, settlementId, changed)
+        );
+        assertEquals(2L, ackCount());
+        assertEquals(
+                2L,
+                balances.getBalance(contractId).balanceVersion()
+        );
+        org.mockito.Mockito.verify(
+                financeEvidence,
+                org.mockito.Mockito.times(1)
+        ).verifyForApply(settlementId);
+    }
+    @Test
+    void applyReplayRejectsChangedEvidenceReferences() {
+        createSettlementHold();
+        mockValidApply();
+        UUID operationId = UUID.randomUUID();
+        settlementService.apply(
+                contractId,
+                settlementId,
+                applyRequest(operationId, 1L)
+        );
+        var changed = detailedApplyRequest(
+                operationId,
+                200000L,
+                100000L,
+                200000L,
+                List.of("different-ledger"),
+                List.of("refund-1")
+        );
+        assertThrows(
+                ContractConflictException.class,
+                () -> settlementService.apply(
+                        contractId, settlementId, changed)
+        );
+        assertEquals(2L, ackCount());
+        org.mockito.Mockito.verify(
+                financeEvidence,
+                org.mockito.Mockito.times(1)
+        ).verifyForApply(settlementId);
+    }
+    @Test
+    void applyRejectsDuplicateEvidenceBeforeCallingFinance() {
+        createSettlementHold();
+        var request = detailedApplyRequest(
+                UUID.randomUUID(),
+                200000L,
+                100000L,
+                200000L,
+                List.of("ledger-1", "ledger-1"),
+                List.of("refund-1")
+        );
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> settlementService.apply(
+                        contractId, settlementId, request)
+        );
+        org.mockito.Mockito.verifyNoInteractions(
+                financeEvidence);
+        assertStillHeld();
+    }
+    // CHECKPOINT_F_APPLY_CONTRACT_TESTS_END
 }
