@@ -29,6 +29,10 @@ Auth đọc registry từ `app.workload.clients`. Mỗi mục có `enabled`, `se
 | `property-introspection` | `auth-service` | `auth.tokens.introspect` |
 | `rental-introspection` | `auth-service` | `auth.tokens.introspect` |
 | `notification-introspection` | `auth-service` | `auth.tokens.introspect` |
+| `billing-settlement-rental` | `rental-service` | `rental.settlement.read`, `rental.settlement.complete`, `rental.settlement.allocate` |
+| `billing-settlement-payment` | `payment-service` | `payment.deposits.read`, `payment.refunds.read`, `payment.settlements.plan.write`, `payment.settlements.cancel` |
+| `rental-billing-settlement` | `billing-service` | `billing.settlements.read` |
+| `rental-payment-settlement` | `payment-service` | `payment.settlements.read` |
 
 Mỗi client dùng credential độc lập và mặc định tắt. Auth lưu BCrypt hash qua biến môi trường. Service gọi giữ secret gốc trong cấu hình riêng. [Biến môi trường STS](../setup/WORKLOAD_AUTHENTICATION_TESTING.md)
 
@@ -209,3 +213,42 @@ Gateway, Billing, Payment, Property, Rental và Notification hiện có lời g�
 
 - Property dùng `property-owner-lookup` cho OWNER Lookup, `property-rental-lookup` cho tenant recipients và `property-introspection` khi chuyển adapter xác thực User JWT.
 - Room lookup dự kiến `GET /internal/rooms/{roomId}` cho `rental-property-lookup`, audience `property-service`, scope `property.rooms.read`. Thiện xác nhận path, trường trả về và trạng thái lỗi với Sáng trước khi triển khai. Luồng kiểm tra điều kiện ký hợp đồng hiện có dùng `GET /api/rooms/{roomId}/contract-eligibility` theo contract User JWT.
+## 8. Workload Authentication cho Settlement
+
+Billing Service điều phối quyết toán, Rental Service quản lý
+hợp đồng và phân bổ tiền cọc, Payment Service quản lý
+minh chứng thu tiền và hoàn tiền.
+
+| Client ID | Scope | Mục đích |
+| --- | --- | --- |
+| `billing-settlement-rental` | `rental.settlement.read` | Đọc dữ liệu phục vụ quyết toán |
+| `billing-settlement-rental` | `rental.settlement.complete` | Hoàn tất quyết toán hợp đồng |
+| `billing-settlement-rental` | `rental.settlement.allocate` | Hold, Apply và Release phân bổ tiền cọc |
+| `billing-settlement-payment` | `payment.deposits.read` | Đọc thông tin tiền cọc |
+| `billing-settlement-payment` | `payment.refunds.read` | Đọc thông tin hoàn tiền |
+| `billing-settlement-payment` | `payment.settlements.plan.write` | Đăng ký kế hoạch quyết toán đã duyệt |
+| `billing-settlement-payment` | `payment.settlements.cancel` | Thiết lập cancellation fence |
+| `rental-billing-settlement` | `billing.settlements.read` | Xác minh kết quả quyết toán từ Billing |
+| `rental-payment-settlement` | `payment.settlements.read` | Xác minh kết quả thanh toán từ Payment |
+
+### Nguyên tắc bảo mật
+
+- Mỗi client sử dụng credential độc lập.
+- Token chỉ có một audience tương ứng với service nhận.
+- Service nhận kiểm tra chữ ký, issuer, thời hạn,
+  audience, client ID và scope trước khi xử lý.
+- Các API nội bộ không được public qua API Gateway.
+- Workload JWT không thay thế quyền nghiệp vụ của OWNER.
+- OWNER vẫn là người xác nhận thu hoặc hoàn tiền thực tế.
+- Không sử dụng scope đăng ký kế hoạch hoặc cancellation
+  fence để tự động chuyển tiền.
+
+### Trạng thái triển khai
+
+Auth Service đã đăng ký 4 client và 9 scope cho Settlement.
+
+Kiểm thử cấp token và giới hạn scope bằng Postman:
+10 request, 36/36 assertions PASS ngày 14/12/2026.
+
+Kiểm thử tích hợp tại Billing, Rental và Payment sẽ được
+thực hiện khi các API Settlement tương ứng hoàn thành.
