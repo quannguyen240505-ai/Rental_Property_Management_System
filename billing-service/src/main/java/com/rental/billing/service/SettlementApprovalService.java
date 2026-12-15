@@ -93,7 +93,7 @@ public class SettlementApprovalService {
             if (receipt.remainingAmount() == 0) continue;
             var evidence = payment.deposit(receipt.sourceReceiptId());
             if (!receipt.sourceReceiptId().equals(evidence.sourceReceiptId()) || !draft.roomId().equals(evidence.roomId())
-                    || !draft.propertyId().equals(evidence.propertyId()) || !receipt.appliedAmount().equals(evidence.amount())
+                    || !draft.propertyId().equals(evidence.propertyId()) || !checkout.tenantUserId().equals(evidence.customerId()) || !receipt.appliedAmount().equals(evidence.amount())
                     || (evidence.contractId() != null && !draft.contractId().equals(evidence.contractId())))
                 throw SettlementDraftService.conflict("DEPOSIT_EVIDENCE_MISMATCH");
             if (!Boolean.TRUE.equals(evidence.eligible())) {

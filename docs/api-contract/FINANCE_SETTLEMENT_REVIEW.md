@@ -43,3 +43,11 @@ Verification fields follow the agreed contract, including cancellationFenced, ca
 ## Blocked / next
 
 Keep financial writes disabled until Auth registry/credentials, Rental PR #44, Notification consumer, migration validation and integrated E2E are available. Test refund, additional collection, exact offset, zero deposit, rejection for unhanded STAFF cash, cancellation fence, repeat request and durable completion ACK. Do not merge dev or release against real funds on the basis of this review checkpoint.
+
+
+## Receipt identity follow-up (2026-12-15)
+
+- Payment receipt customerId must equal the verified Rental checkout tenantUserId at approval preview/approval and before a new Hold intent, for both original receipts and contract top-ups.
+- Mismatch fails closed before approval or Hold. Existing durable Hold intent replay retains the original operation ID and payload.
+- No scope/DTO change. Billing default regression rerun after this fix; see actual Maven output for counts. MySQL, live Auth and E2E remain NOT RUN until isolated QA evidence is produced.
+- Auth PR #45 includes the Payment plan/cancel scopes per team confirmation; #48 merged for Property Lifecycle. Actual QA credentials and cross-service authorization remain to be verified.

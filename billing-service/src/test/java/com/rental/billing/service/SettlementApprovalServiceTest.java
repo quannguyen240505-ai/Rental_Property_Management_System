@@ -25,6 +25,13 @@ class SettlementApprovalServiceTest {
                 SettlementApprovalService.allocate(800,300,1000));
     }
     @Test void pendingStaffCashBlocksApprovalWithoutDemandingNewCollection() {
+        checkReceipt(false, false, false);
+    }
+    @Test void wrongBaseReceiptCustomerCannotBeApproved() { checkReceipt(false, true, true); }
+    @Test void wrongTopupCustomerCannotBeApproved() { checkReceipt(true, true, true); }
+    @Test void matchingBaseReceiptCustomerCanBePreviewed() { checkReceipt(false, false, true); }
+    @Test void matchingTopupCustomerCanBePreviewed() { checkReceipt(true, false, true); }
+    private void checkReceipt(boolean topup, boolean wrongCustomer, boolean eligible) {
         var drafts = mock(SettlementDraftStore.class);
         var store = mock(SettlementApprovalStore.class);
         var rental = mock(RentalSettlementClient.class);
@@ -47,10 +54,27 @@ class SettlementApprovalServiceTest {
                 "ACTIVE",date.minusDays(13),date.plusMonths(1),1,date.minusDays(13),date.plusDays(17),date,800L,1,List.of(),"fingerprint"));
         when(rental.balance(contract)).thenReturn(new RentalSettlementClient.DepositBalance(contract,4L,"VND",3000L,0L,0L,0L,3000L,
                 List.of(new RentalSettlementClient.ReceiptBalance(receipt,3000L,3000L))));
-        when(payment.deposit(receipt)).thenReturn(new PaymentSettlementClient.Evidence(receipt,null,UUID.randomUUID(),room,property,
-                UUID.randomUUID(),3000L,"OWNER_VERIFIED",false,"WAITING_CASH_HANDOVER"));
+        when(payment.deposit(receipt)).thenReturn(new PaymentSettlementClient.Evidence(receipt,topup?contract:null,UUID.randomUUID(),room,property,
+                wrongCustomer?UUID.randomUUID():tenant,3000L,"OWNER_VERIFIED",eligible,eligible?null:"WAITING_CASH_HANDOVER"));
         var service = new SettlementApprovalService(drafts,store,rental,payment,contexts);
+        if (wrongCustomer) {
+            var rejected = assertThrows(ResponseStatusException.class, () -> service.preview(checkout,invoice,actor));
+            assertEquals(org.springframework.http.HttpStatus.CONFLICT, rejected.getStatusCode());
+            assertEquals("DEPOSIT_EVIDENCE_MISMATCH", rejected.getReason());
+            var approvalRejected = assertThrows(ResponseStatusException.class, () -> service.approve(
+                    new SettlementApprovalService.ApprovalRequest(checkout,invoice,1L,"ignored",true),actor));
+            assertEquals("DEPOSIT_EVIDENCE_MISMATCH", approvalRejected.getReason());
+            verify(store,never()).approve(any(),anyString());
+            return;
+        }
         var preview = service.preview(checkout,invoice,actor);
+        if (eligible) {
+            assertTrue(preview.approvalAllowed());
+            assertEquals(3000L, preview.plan().eligibleDepositAmount());
+            assertEquals(List.of(new RentalSettlementClient.ReceiptAllocation(receipt,3000)), preview.plan().receipts());
+            assertTrue(preview.plan().blockedReceipts().isEmpty());
+            return;
+        }
         assertFalse(preview.approvalAllowed());
         assertEquals(0,preview.plan().eligibleDepositAmount());
         assertEquals("WAITING_CASH_HANDOVER",preview.plan().blockedReceipts().getFirst().reason());

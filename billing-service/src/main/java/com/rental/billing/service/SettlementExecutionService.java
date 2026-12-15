@@ -76,7 +76,7 @@ public class SettlementExecutionService {
             if (!Boolean.TRUE.equals(evidence.eligible()) || !"OWNER_VERIFIED".equals(evidence.status())
                     || !receipt.sourceReceiptId().equals(evidence.sourceReceiptId())
                     || !receipt.appliedAmount().equals(evidence.amount()) || !checkout.roomId().equals(evidence.roomId())
-                    || !checkout.propertyId().equals(evidence.propertyId())
+                    || !checkout.propertyId().equals(evidence.propertyId()) || !checkout.tenantUserId().equals(evidence.customerId())
                     || (evidence.contractId() != null && !plan.contractId().equals(evidence.contractId())))
                 throw conflict("DEPOSIT_EVIDENCE_CHANGED");
         }

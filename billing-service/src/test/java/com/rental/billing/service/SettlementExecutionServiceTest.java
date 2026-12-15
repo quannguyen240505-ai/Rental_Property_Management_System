@@ -51,6 +51,48 @@ class SettlementExecutionServiceTest {
         assertThrows(ResponseStatusException.class, () -> new SettlementExecutionService(store,rental,payment,true).start(id,staff));
         verifyNoInteractions(store,rental,payment);
     }
+    @Test void wrongBaseReceiptCustomerCannotStartHold() { checkCustomerBeforeHold(false, true); }
+    @Test void wrongTopupCustomerCannotStartHold() { checkCustomerBeforeHold(true, true); }
+    @Test void matchingBaseReceiptCustomerCanStartHold() { checkCustomerBeforeHold(false, false); }
+    @Test void matchingTopupCustomerCanStartHold() { checkCustomerBeforeHold(true, false); }
+    private void checkCustomerBeforeHold(boolean topup, boolean wrongCustomer) {
+        var store = mock(SettlementExecutionStore.class);
+        var rental = mock(RentalSettlementClient.class);
+        var payment = mock(PaymentSettlementClient.class);
+        var room = UUID.randomUUID(); var property = UUID.randomUUID(); var tenant = UUID.randomUUID();
+        var boundPlan = new SettlementApprovalService.Plan(id,contract,checkout,invoice,
+                1,4,800,200,3000,800,200,2000,0,List.of(new RentalSettlementClient.ReceiptAllocation(receipt,3000)),
+                List.of(),List.of(new SettlementApprovalStore.InvoiceBalance(invoice,"ISSUED",property,room,tenant,1,800,0,"fingerprint")),List.of());
+        var approved = new SettlementExecutionStore.State(boundPlan,"APPROVED",null);
+        var intent = new SettlementExecutionStore.State(boundPlan,"PROCESSING",
+                new SettlementExecutionStore.Execution(id,"HOLD_PENDING",operation,4,3000,null));
+        var held = new SettlementExecutionStore.State(boundPlan,"PROCESSING",
+                new SettlementExecutionStore.Execution(id,"HELD",operation,4,3000,ack.ackId()));
+        when(store.read(id)).thenReturn(approved);
+        when(rental.checkout(contract)).thenReturn(new RentalSettlementClient.CheckoutContext(checkout,contract,room,property,
+                tenant,"2026-12-14",false,"ACTIVE","2026-12-14T09:00:00"));
+        when(rental.balance(contract)).thenReturn(new RentalSettlementClient.DepositBalance(contract,4L,"VND",3000L,0L,0L,0L,3000L,
+                List.of(new RentalSettlementClient.ReceiptBalance(receipt,3000L,3000L))));
+        when(payment.deposit(receipt)).thenReturn(new PaymentSettlementClient.Evidence(receipt,topup?contract:null,UUID.randomUUID(),room,property,
+                wrongCustomer?UUID.randomUUID():tenant,3000L,"OWNER_VERIFIED",true,null));
+        var service = new SettlementExecutionService(store,rental,payment,true);
+        if (wrongCustomer) {
+            var rejected = assertThrows(ResponseStatusException.class, () -> service.start(id,owner));
+            assertEquals(HttpStatus.CONFLICT, rejected.getStatusCode());
+            assertEquals("DEPOSIT_EVIDENCE_CHANGED", rejected.getReason());
+            verify(store,never()).begin(any());
+            verify(rental,never()).hold(any(),any(),any());
+            verify(store,never()).recordHold(any(),any());
+        } else {
+            var command = SettlementExecutionService.holdRequest(intent);
+            when(store.begin(boundPlan)).thenReturn(intent);
+            when(rental.hold(contract,id,command)).thenReturn(ack);
+            when(store.recordHold(id,ack)).thenReturn(held);
+            assertEquals(held,service.start(id,owner));
+            verify(store).begin(boundPlan);
+            verify(rental).hold(contract,id,command);
+        }
+    }
     @Test void alreadyHeldDoesNotRepeatOperation() {
         var store = mock(SettlementExecutionStore.class); var rental = mock(RentalSettlementClient.class);
         var payment = mock(PaymentSettlementClient.class);
