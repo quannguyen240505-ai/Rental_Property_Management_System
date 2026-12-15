@@ -151,6 +151,7 @@ public class InvoicePaymentCollectionVerificationService {
     }
 
     private String discrepancy(Invoice invoice, CollectionView receipt) {
+        if (SettlementInvoiceFence.active(jdbc, invoice.getContractId())) return "CONTRACT_SETTLEMENT_IN_PROGRESS";
         if (!invoice.hasOutstandingPayment()) return "INVOICE_ALREADY_SETTLED";
         long outstanding = invoice.getTotalAmount() - invoice.getPaidAmount();
         if (receipt.amount() > outstanding) return "PAYMENT_EXCEEDS_OUTSTANDING_AMOUNT";

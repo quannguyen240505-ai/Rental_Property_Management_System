@@ -92,6 +92,7 @@ public class InvoicePaymentCollectionService {
     }
 
     private String discrepancy(Invoice invoice, ManualInvoicePaymentService.Request request, String reference) {
+        if (SettlementInvoiceFence.active(jdbc, invoice.getContractId())) return "CONTRACT_SETTLEMENT_IN_PROGRESS";
         long outstanding = invoice.getTotalAmount() - invoice.getPaidAmount();
         if (invoice.getStatus() == InvoiceStatus.PAID
                 || (invoice.hasOutstandingPayment() && request.amount() > outstanding)) {

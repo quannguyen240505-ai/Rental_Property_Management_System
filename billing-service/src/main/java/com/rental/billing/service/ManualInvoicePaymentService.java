@@ -103,6 +103,9 @@ public class ManualInvoicePaymentService {
                 """, invoiceKey, reference).isEmpty()) {
             throw error(HttpStatus.CONFLICT, "MANUAL_PAYMENT_ALREADY_RECORDED");
         }
+        if (SettlementInvoiceFence.active(jdbc, invoice.getContractId())) {
+            recordReconciliation(invoiceId, request, owner, reference, null, "CONTRACT_SETTLEMENT_IN_PROGRESS");
+        }
         var reservation = InvoicePaymentReservationService.activeReservation(jdbc, invoiceKey);
         if (reservation.isPresent()) {
             recordReconciliation(invoiceId, request, owner, reference, reservation.get(), "ONLINE_RESERVATION_ACTIVE");

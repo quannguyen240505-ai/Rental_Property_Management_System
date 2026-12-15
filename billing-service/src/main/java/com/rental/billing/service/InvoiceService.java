@@ -127,6 +127,7 @@ public class InvoiceService {
     }
 
     InvoiceResponse persistDraft(Invoice invoice, List<InvoiceLine> lines) {
+        rentalSources.fenceNewInvoice(invoice.getContractId());
         try {
             invoiceRepository.saveAndFlush(invoice);
             lineRepository.saveAllAndFlush(lines);
@@ -203,6 +204,7 @@ public class InvoiceService {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "INVOICE_ALREADY_CANCELLED");
             }
         } else {
+            rentalSources.requireSettlementOpen(invoice.getContractId());
             requireDraft(invoice, "INVOICE_NOT_CANCELLABLE");
             if (invoiceRepository.countPaymentApplications(invoice.getId()) > 0) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "INVOICE_HAS_PAYMENTS");
@@ -236,6 +238,7 @@ public class InvoiceService {
         requireOwner(authentication);
 
         Invoice invoice = lockInvoice(id);
+        rentalSources.requireSettlementOpen(invoice.getContractId());
         requireDraft(invoice, "INVOICE_NOT_ISSUABLE");
 
 

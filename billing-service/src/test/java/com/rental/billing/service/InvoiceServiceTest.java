@@ -1,4 +1,4 @@
-package com.rental.billing;
+package com.rental.billing.service;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -30,6 +30,7 @@ class InvoiceServiceTest {
     private InvoiceRepository invoiceRepository;
     private InvoiceLineRepository lineRepository;
     private InvoiceService service;
+    private RentalInvoiceSources rentalSources;
     private com.rental.billing.service.InvoiceContractVerifier contractVerifier;
 
     @BeforeEach
@@ -38,9 +39,10 @@ class InvoiceServiceTest {
         lineRepository = mock(InvoiceLineRepository.class);
 
         contractVerifier = mock(com.rental.billing.service.InvoiceContractVerifier.class);
+        rentalSources = mock(RentalInvoiceSources.class);
         service = new InvoiceService(
                 invoiceRepository, lineRepository, contractVerifier, org.mockito.Mockito.mock(com.rental.billing.service.MeterPropertyVerifier.class),
-                mock(com.rental.billing.notification.FinanceNotifications.class), null);
+                mock(com.rental.billing.notification.FinanceNotifications.class), rentalSources);
     }
 
     private Authentication authentication(String role) {

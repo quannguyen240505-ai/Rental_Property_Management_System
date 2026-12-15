@@ -71,6 +71,13 @@ class WorkloadSecurityConfig {
 
         return http.addFilterBefore(bearer, AnonymousAuthenticationFilter.class)
                 .authorizeHttpRequests(auth -> auth
+                        .requestMatchers(HttpMethod.GET, "/internal/settlements/{settlementId}/verification").access((authentication, context) -> {
+                            var principal = authentication.get();
+                            return new AuthorizationDecision("billing-service".equals(audience)
+                                    && "rental-billing-settlement".equals(principal.getName())
+                                    && principal.getAuthorities().stream().anyMatch(grant ->
+                                            "SCOPE_billing.settlements.read".equals(grant.getAuthority())));
+                        })
                         .requestMatchers(HttpMethod.PUT, RESERVATION).hasAuthority("SCOPE_billing.reservations.reserve")
                         .requestMatchers(HttpMethod.GET, RESERVATION).hasAuthority("SCOPE_billing.reservations.read")
                         .requestMatchers(HttpMethod.POST, RESERVATION + "/prepare").hasAuthority("SCOPE_billing.reservations.prepare")

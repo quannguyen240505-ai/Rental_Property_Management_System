@@ -132,6 +132,7 @@ public class InvoicePaymentReservationService {
     }
 
     private String rejectionReason(Invoice invoice, long amount) {
+        if (SettlementInvoiceFence.active(jdbc, invoice.getContractId())) return "CONTRACT_SETTLEMENT_IN_PROGRESS";
         if (!invoice.hasOutstandingPayment()) return "INVOICE_NOT_PAYABLE";
         if (amount != invoice.getTotalAmount() - invoice.getPaidAmount()) {
             return "PAYMENT_AMOUNT_MUST_MATCH_OUTSTANDING";

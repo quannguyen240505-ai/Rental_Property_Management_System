@@ -143,6 +143,7 @@ public class OnlineInvoicePaymentService {
     private String rejection(PaymentSucceeded event, Invoice invoice) {
         if (!validEvidence(event)) return "INVALID_PAYMENT_SUCCEEDED_EVIDENCE";
         if (invoice == null) return "INVOICE_NOT_FOUND";
+        if (SettlementInvoiceFence.active(jdbc, invoice.getContractId())) return "CONTRACT_SETTLEMENT_IN_PROGRESS";
         if (!Objects.equals(invoice.getPropertyId(), event.propertyId().toString())) return "PROPERTY_MISMATCH";
         var reservation = reservations.find(event.paymentTransactionId()).orElse(null);
         if (reservation == null || !event.reservationId().equals(reservation.reservationId())

@@ -45,7 +45,8 @@ public class InvoiceAccountService {
         BillingAccess.requireInvoiceRead(invoice, auth, property);
         String referenceColumn = BillingAccess.role(auth, "OWNER") ? "manual_reference" : "NULL";
         return jdbc.query("""
-                SELECT id, amount, manual_method, %s AS permitted_reference, applied_at
+                SELECT id, amount, CASE WHEN source_type IN ('SETTLEMENT_DEPOSIT','SETTLEMENT_ADDITIONAL')
+                    THEN source_type ELSE manual_method END AS manual_method, %s AS permitted_reference, applied_at
                 FROM payment_applications
                 WHERE invoice_id = ?
                 ORDER BY applied_at DESC, id DESC

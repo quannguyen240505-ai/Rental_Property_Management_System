@@ -43,6 +43,15 @@ class RentalInvoiceSources {
                 .collect(java.util.stream.Collectors.joining(","));
     }
 
+    void fenceNewInvoice(String contractId) {
+        SettlementInvoiceFence.lockContract(jdbc, contractId);
+        SettlementInvoiceFence.requireOpen(jdbc, contractId);
+    }
+
+    void requireSettlementOpen(String contractId) {
+        SettlementInvoiceFence.requireOpen(jdbc, contractId);
+    }
+
     void validateForIssue(Invoice invoice, Authentication actor) {
         var snapshots = jdbc.queryForList("""
                 SELECT context_body FROM billing_rental_context_snapshots WHERE invoice_id = ?
