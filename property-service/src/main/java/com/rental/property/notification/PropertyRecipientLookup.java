@@ -1,0 +1,76 @@
+package com.rental.property.notification;
+
+import java.net.URI;
+import java.net.http.HttpRequest;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.TreeSet;
+import java.util.UUID;
+import tools.jackson.databind.json.JsonMapper;
+import com.rental.property.notification.PropertyWorkloadTokenClient.Client;
+
+/** Read-only adapters. An unavailable or invalid response is never an empty successful lookup. */
+final class PropertyRecipientLookup {
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+    private final URI auth, rental;
+    private final PropertyWorkloadTokenClient tokens;
+    private final PropertyRecipientHttp http;
+
+    PropertyRecipientLookup(String authBase, String rentalBase, PropertyWorkloadTokenClient tokens,
+                            PropertyRecipientHttp http) {
+        auth = PropertyRecipientHttp.baseUri(authBase);
+        rental = PropertyRecipientHttp.baseUri(rentalBase);
+        this.tokens = tokens; this.http = http;
+    }
+
+    UUID owner() {
+        var response = get(auth.resolve("/internal/auth/owner"), Client.OWNER, 65536);
+        if (response.status() == 404) throw new PropertyRecipientHttp.Failure("OWNER_NOT_FOUND");
+        if (response.status() == 409) throw new PropertyRecipientHttp.Failure("OWNER_DATA_CONFLICT");
+        requireSuccess(response);
+        try {
+            Map<?, ?> body = JSON.readValue(response.body(), Map.class);
+            return uuid(body.get("ownerUserId"));
+        } catch (RuntimeException ex) { throw new PropertyRecipientHttp.Failure("INVALID_RESPONSE"); }
+    }
+
+    List<UUID> tenants(UUID propertyId, LocalDate asOf) {
+        Objects.requireNonNull(propertyId); Objects.requireNonNull(asOf);
+        var response = get(rental.resolve("/internal/properties/" + propertyId + "/tenant-user-ids?asOf=" + asOf),
+                Client.RENTAL, 1048576);
+        requireSuccess(response);
+        try {
+            Map<?, ?> body = JSON.readValue(response.body(), Map.class);
+            if (!propertyId.equals(uuid(body.get("propertyId"))) || !asOf.toString().equals(body.get("asOf"))
+                    || !(body.get("tenantUserIds") instanceof List<?> ids)) throw new IllegalArgumentException();
+            var distinct = new TreeSet<UUID>();
+            for (Object id : ids) distinct.add(uuid(id));
+            return List.copyOf(distinct);
+        } catch (RuntimeException ex) { throw new PropertyRecipientHttp.Failure("INVALID_RESPONSE"); }
+    }
+
+    private PropertyRecipientHttp.Reply get(URI uri, Client client, int limit) {
+        for (int attempt = 0; attempt < 2; attempt++) {
+            String token = tokens.token(client);
+            var reply = http.send(HttpRequest.newBuilder(uri).timeout(PropertyRecipientHttp.TIMEOUT)
+                    .header("Authorization", "Bearer " + token).header("Accept", "application/json").GET().build(), limit);
+            if (reply.status() != 401) return reply;
+            tokens.invalidate(client, token);
+            if (attempt == 1) return reply;
+        }
+        throw new IllegalStateException("Unreachable");
+    }
+
+    private static void requireSuccess(PropertyRecipientHttp.Reply reply) {
+        if (reply.status() != 200) throw new PropertyRecipientHttp.Failure("LOOKUP_HTTP_" + reply.status());
+    }
+
+    private static UUID uuid(Object value) {
+        if (!(value instanceof String text)) throw new IllegalArgumentException();
+        UUID id = UUID.fromString(text);
+        if (!id.toString().equalsIgnoreCase(text)) throw new IllegalArgumentException();
+        return id;
+    }
+}
