@@ -14,6 +14,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationProvider;
 import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
+import org.springframework.security.oauth2.server.resource.web.BearerTokenAuthenticationEntryPoint;
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.AnonymousAuthenticationFilter;
@@ -38,7 +39,9 @@ class SettlementWorkloadSecurityConfig {
         var provider = new JwtAuthenticationProvider(WorkloadJwtDecoder.create(issuer, "payment-service", jwksUrl));
         provider.setJwtAuthenticationConverter(converter);
         var filter = new BearerTokenAuthenticationFilter(new ProviderManager(provider));
-        return http.addFilterBefore(filter, AnonymousAuthenticationFilter.class)
+        return http.exceptionHandling(errors -> errors
+                        .authenticationEntryPoint(new BearerTokenAuthenticationEntryPoint()))
+                .addFilterBefore(filter, AnonymousAuthenticationFilter.class)
                 .authorizeHttpRequests(a -> a
                         .requestMatchers(HttpMethod.PUT, "/internal/settlements/{settlementId}/payment-plan")
                         .access((auth, c) -> new AuthorizationDecision(allowed(auth.get(), "billing-settlement-payment", "payment.settlements.plan.write")))
