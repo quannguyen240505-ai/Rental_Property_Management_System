@@ -13,8 +13,9 @@ final class PricingNotificationEnvelope {
 
     static byte[] encode(UUID eventId, UUID recipient, UUID policyId, int version,
                          LocalDate effectiveFrom, String reason, Instant occurredAt) {
-        String message = "Bảng giá phiên bản " + version + " thay đổi từ ngày "
-                + effectiveFrom + ". Lý do: " + reason
+        String message = "Bảng giá phiên bản " + version
+                + (version == 1 ? " có hiệu lực từ ngày " : " thay đổi từ ngày ") + effectiveFrom
+                + (reason == null ? "" : ". Lý do: " + reason)
                 + ". Đơn giá áp dụng theo kỳ thanh toán của hợp đồng.";
         if (message.length() > 1000) throw new IllegalArgumentException("Pricing message too long");
         byte[] body = JSON.writeValueAsBytes(Map.of(

@@ -29,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class PropertyRecipientLookupTest {
     private final UUID property = UUID.randomUUID(), owner = UUID.randomUUID(), tenant = UUID.randomUUID();
     private final LocalDate date = LocalDate.of(2027, 1, 1);
+    private final Instant occurredAt = Instant.parse("2026-12-31T17:00:00.123456Z");
     private final String ownerSecret = "test:secret +/?\u00eb";
     private final AtomicInteger grants = new AtomicInteger(), lookups = new AtomicInteger(), redirected = new AtomicInteger();
     private final AtomicReference<String> basic = new AtomicReference<>(), form = new AtomicReference<>(), bearer = new AtomicReference<>(), path = new AtomicReference<>(), key = new AtomicReference<>();
@@ -83,10 +84,10 @@ class PropertyRecipientLookupTest {
         assertEquals("/internal/auth/owner", path.get());
         assertEquals("Bearer token-1", bearer.get()); assertNull(key.get());
     }
-    @Test void tenantUsesExactScopeAndEchoesPropertyAndDate() {
-        assertEquals(List.of(tenant), lookup.tenants(property, date));
+    @Test void tenantUsesExactScopeAndEchoesPropertyDateAndPublicationInstant() {
+        assertEquals(List.of(tenant), lookup.tenants(property, occurredAt));
         assertEquals("grant_type=client_credentials&scope=rental.tenants.read&audience=rental-service", form.get());
-        assertEquals("/internal/properties/" + property + "/tenant-user-ids?asOf=" + date, path.get());
+        assertEquals("/internal/properties/" + property + "/tenant-user-ids?asOf=" + date + "&occurredAt=" + occurredAt, path.get());
         assertEquals("Bearer token-1", bearer.get()); assertNull(key.get());
         assertEquals("Basic " + Base64.getEncoder().encodeToString("property-rental-lookup:rental-test-only".getBytes(StandardCharsets.UTF_8)), basic.get());
     }
@@ -130,18 +131,26 @@ class PropertyRecipientLookupTest {
         lookupStatus = 403; fails("LOOKUP_HTTP_403", () -> lookup.owner());
         lookupStatus = 404; fails("OWNER_NOT_FOUND", () -> lookup.owner());
         lookupStatus = 409; fails("OWNER_DATA_CONFLICT", () -> lookup.owner());
-        lookupStatus = 503; fails("LOOKUP_HTTP_503", () -> lookup.tenants(property, date));
+        lookupStatus = 503; fails("LOOKUP_HTTP_503", () -> lookup.tenants(property, occurredAt));
         assertEquals(4, lookups.get()); assertEquals(2, grants.get());
     }
     @Test void validEmptyTenantListIsSuccess() {
-        body = tenants("[]"); assertEquals(List.of(), lookup.tenants(property, date));
+        body = tenants("[]"); assertEquals(List.of(), lookup.tenants(property, occurredAt));
     }
     @Test void rejectsInvalidTenantResponseAndWrongContext() {
         for (String invalid : List.of("[]", "{}", "null", tenants("null"), tenants("[null]"), tenants("[\"bad\"]"),
                 tenants("[]").replace(property.toString(), UUID.randomUUID().toString()),
-                tenants("[]").replace(date.toString(), "2027-01-02"))) {
-            body = invalid; fails("INVALID_RESPONSE", () -> lookup.tenants(property, date));
+                tenants("[]").replace(date.toString(), "2027-01-02"),
+                tenants("[]").replace(occurredAt.toString(), "2026-12-31T17:00:01Z"),
+                tenants("[]").replace("\"occurredAt\":\"" + occurredAt + "\",", ""))) {
+            body = invalid; fails("INVALID_RESPONSE", () -> lookup.tenants(property, occurredAt));
         }
+    }
+    @Test void publicationImmediatelyBeforeVietnamMidnightUsesPreviousDate() {
+        var before = Instant.parse("2026-12-31T16:59:59.999999Z");
+        body = tenants("[]").replace(date.toString(), "2026-12-31").replace(occurredAt.toString(), before.toString());
+        assertEquals(List.of(), lookup.tenants(property, before));
+        assertEquals("/internal/properties/" + property + "/tenant-user-ids?asOf=2026-12-31&occurredAt=" + before, path.get());
     }
     @Test void rejectsInvalidOwnerUuid() {
         body = "{\"ownerUserId\":\"1-1-1-1-1\"}"; fails("INVALID_RESPONSE", () -> lookup.owner());
@@ -169,7 +178,8 @@ class PropertyRecipientLookupTest {
         body = "x".repeat(65537); fails("HTTP_UNAVAILABLE", () -> lookup.owner());
     }
     private String tenants(String ids) {
-        return "{\"propertyId\":\"" + property + "\",\"asOf\":\"" + date + "\",\"tenantUserIds\":" + ids + "}";
+        return "{\"propertyId\":\"" + property + "\",\"asOf\":\"" + date + "\",\"occurredAt\":\""
+                + occurredAt + "\",\"tenantUserIds\":" + ids + "}";
     }
     private static void fails(String code, Runnable call) {
         assertEquals(code, assertThrows(PropertyRecipientHttp.Failure.class, call::run).getMessage());

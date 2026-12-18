@@ -26,9 +26,9 @@ final class PricingRecipientWorker {
         var claim = candidate.get();
         List<UUID> recipients;
         try {
-            // Existing pricing contract targets distinct primary tenants, as of effectiveFrom.
+            // Resolve tenants for the original publication, even after a delayed retry.
             // OWNER lookup is intentionally not part of this recipient policy.
-            recipients = lookup.tenants(claim.propertyId(), claim.asOf());
+            recipients = lookup.tenants(claim.propertyId(), claim.occurredAt());
         } catch (PropertyRecipientHttp.Failure failure) {
             // On interruption, leave the claim recoverable by lease expiry; do not start more I/O.
             if (Thread.currentThread().isInterrupted()) throw failure;

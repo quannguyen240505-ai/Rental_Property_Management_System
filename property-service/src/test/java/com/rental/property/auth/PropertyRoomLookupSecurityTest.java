@@ -11,6 +11,12 @@ import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import com.rental.property.auth.dto.TokenIntrospectionResponse;
 import com.rental.property.controller.InternalPropertyRoomLookupController;
+import com.rental.property.controller.InternalRoomLifecycleController;
+import com.rental.property.service.RoomLifecycleService;
+import com.rental.property.dto.request.OccupyRoomRequest;
+import com.rental.property.dto.request.ReleaseRoomRequest;
+import com.rental.property.dto.response.RoomLifecycleAck;
+import com.rental.property.entity.RoomStatus;
 import com.rental.property.service.PropertyRoomLookupService;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
@@ -40,7 +46,7 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@WebMvcTest(controllers = {InternalPropertyRoomLookupController.class, PropertyRoomLookupSecurityTest.LegacyProbe.class})
+@WebMvcTest(controllers = {InternalPropertyRoomLookupController.class, InternalRoomLifecycleController.class, PropertyRoomLookupSecurityTest.LegacyProbe.class})
 @Import({PropertyWorkloadSecurityConfig.class, PropertyApiSecurityConfig.class, PropertyApiSecurityInterceptor.class, PropertyRoomLookupSecurityTest.LegacyProbe.class})
 class PropertyRoomLookupSecurityTest {
     static final String ISSUER = "http://127.0.0.1:8081";
@@ -52,11 +58,13 @@ class PropertyRoomLookupSecurityTest {
     final UUID propertyId = UUID.randomUUID();
     @Autowired MockMvc mvc;
     @MockitoBean PropertyRoomLookupService lookup;
+    @MockitoBean RoomLifecycleService lifecycle;
     @MockitoBean AuthIntrospectionClient introspection;
 
     @DynamicPropertySource
     static void settings(DynamicPropertyRegistry r) {
         r.add("WORKLOAD_PROPERTY_INTERNAL_ENABLED", () -> "true");
+        r.add("WORKLOAD_PROPERTY_LIFECYCLE_ENABLED", () -> "true");
         r.add("WORKLOAD_PROPERTY_ISSUER", () -> ISSUER);
         r.add("WORKLOAD_PROPERTY_JWKS_URL", () -> "http://127.0.0.1:" + JWKS.getAddress().getPort() + "/oauth2/jwks");
     }
@@ -186,6 +194,30 @@ class PropertyRoomLookupSecurityTest {
         verify(introspection).introspectBearerToken("Bearer user-qa");
         mvc.perform(get("/api/public/qa-probe")).andExpect(status().isOk());
         verifyNoMoreInteractions(introspection);
+    }
+    @Test void lifecycleSignedWriteClientCanOccupyAndRelease() throws Exception {
+        UUID room=UUID.randomUUID(), op=UUID.randomUUID(), contract=UUID.randomUUID(), occ=UUID.randomUUID(), tenant=UUID.randomUUID();
+        var request=new OccupyRoomRequest(op,contract,propertyId,occ,tenant,null);
+        var release=new ReleaseRoomRequest(UUID.randomUUID(),contract,propertyId,occ);
+        var mapper=tools.jackson.databind.json.JsonMapper.builder().build();
+        String bearer=token("rental-property-lifecycle","property.rooms.write",List.of(AUDIENCE));
+        String route="/internal/rooms/"+room;
+        when(lifecycle.occupy(room,request)).thenReturn(new RoomLifecycleAck(op,contract,propertyId,room,occ,RoomStatus.OCCUPIED,Instant.now()));
+        when(lifecycle.release(room,release)).thenReturn(new RoomLifecycleAck(release.operationId(),contract,propertyId,room,occ,RoomStatus.AVAILABLE,Instant.now()));
+        mvc.perform(post(route+"/occupy").header("Authorization",bearer).contentType("application/json").content(mapper.writeValueAsString(request)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.roomStatus").value("OCCUPIED"));
+        mvc.perform(post(route+"/release").header("Authorization",bearer).contentType("application/json").content(mapper.writeValueAsString(release)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.roomStatus").value("AVAILABLE"));
+        verify(lifecycle).occupy(room,request); verify(lifecycle).release(room,release); verifyNoInteractions(introspection);
+    }
+    @Test void lifecycleReadClientWrongScopeAndLegacyHeadersAreDenied() throws Exception {
+        String route="/internal/rooms/"+UUID.randomUUID()+"/occupy";
+        mvc.perform(post(route).header("Authorization",good())).andExpect(status().isForbidden());
+        mvc.perform(post(route).header("Authorization",token(CLIENT,"property.rooms.write",List.of(AUDIENCE)))).andExpect(status().isForbidden());
+        mvc.perform(post(route).header("Authorization",token("rental-property-lifecycle",SCOPE,List.of(AUDIENCE)))).andExpect(status().isForbidden());
+        mvc.perform(post(route).header("X-Service-Key","test-only")).andExpect(status().isUnauthorized());
+        mvc.perform(get(path()).header("Authorization",token("rental-property-lifecycle","property.rooms.write",List.of(AUDIENCE)))).andExpect(status().isForbidden());
+        verifyNoInteractions(lifecycle,lookup,introspection);
     }
     @RestController
     static class LegacyProbe {
