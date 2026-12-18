@@ -2,9 +2,9 @@ package com.rental.rental.config;
 
 import com.rental.rental.security.BearerTokenFilter;
 import jakarta.servlet.DispatcherType;
-import org.springframework.core.annotation.Order;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
+import org.springframework.core.annotation.Order;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;

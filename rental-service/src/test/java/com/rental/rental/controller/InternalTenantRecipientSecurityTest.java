@@ -1,6 +1,6 @@
 package com.rental.rental.controller;
 
-import com.rental.rental.config.InternalWorkloadSecurityConfig;
+import com.rental.rental.config.WorkloadSecurityConfig;
 import com.rental.rental.config.SecurityConfig;
 import com.rental.rental.security.AuthIntrospectionClient;
 import com.rental.rental.security.BearerTokenFilter;
@@ -20,7 +20,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(InternalTenantRecipientController.class)
-@Import({SecurityConfig.class, InternalWorkloadSecurityConfig.class, BearerTokenFilter.class})
+@Import({SecurityConfig.class, WorkloadSecurityConfig.class, BearerTokenFilter.class})
 class InternalTenantRecipientSecurityTest {
     @Autowired MockMvc mvc;
     @MockitoBean InternalTenantRecipientService service;

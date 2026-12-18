@@ -57,6 +57,7 @@ public class ApplyContractDepositService {
         var deposit = new ContractDeposit();
         deposit.setContract(contract); deposit.setSourceReceiptId(receiptId); deposit.setAppliedAmount(receipt.amount());
         deposits.saveAndFlush(deposit);
+        deposits.incrementBalanceVersion(RentalFinanceOperationStore.bytes(contractId));
         if (!topup) contract.setHoldId(receipt.holdId());
         contracts.saveAndFlush(contract);
         return summary(contract);

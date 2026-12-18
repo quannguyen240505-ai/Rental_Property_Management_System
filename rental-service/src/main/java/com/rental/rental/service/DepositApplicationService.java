@@ -114,6 +114,12 @@ public class DepositApplicationService {
         deposit.setSourceReceiptId(receiptId);
         deposit.setAppliedAmount(payment.amount());
 
-        return depositRepository.save(deposit);
+        ContractDeposit saved = depositRepository.save(deposit);
+        byte[] contractBytes = java.nio.ByteBuffer.allocate(16)
+                .putLong(contractId.getMostSignificantBits())
+                .putLong(contractId.getLeastSignificantBits())
+                .array();
+        depositRepository.incrementBalanceVersion(contractBytes);
+        return saved;
     }
 }

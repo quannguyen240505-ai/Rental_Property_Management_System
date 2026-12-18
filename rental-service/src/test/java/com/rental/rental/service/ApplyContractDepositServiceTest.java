@@ -40,6 +40,7 @@ class ApplyContractDepositServiceTest {
         var summary=service.apply(contractId,receiptId);
         assertEquals(1000000L,summary.depositApplied());assertEquals(0L,summary.depositRemaining());
         verify(deposits).saveAndFlush(argThat(d->d.getAppliedAmount()==1000000L&&d.getSourceReceiptId().equals(receiptId)));
+        verify(deposits).incrementBalanceVersion(RentalFinanceOperationStore.bytes(contractId));
         verify(locks).lockRoom(room);assertEquals(ContractStatus.DRAFT,contract.getStatus());
     }
     @ParameterizedTest @ValueSource(strings={"room","customer","hold","unverified","expired","excess","active","balance"})
@@ -54,6 +55,7 @@ class ApplyContractDepositServiceTest {
         if(failure.equals("active"))contract.setStatus(ContractStatus.ACTIVE);
         assertThrows(ResponseStatusException.class,()->service.apply(contractId,receiptId));
         verify(deposits,never()).saveAndFlush(any());
+        verify(deposits,never()).incrementBalanceVersion(any(byte[].class));
     }
     @Test void retryIsIdempotent(){
         var old=new ContractDeposit();old.setContract(contract);old.setSourceReceiptId(receiptId);old.setAppliedAmount(1000000L);
@@ -61,6 +63,7 @@ class ApplyContractDepositServiceTest {
         when(deposits.sumAppliedAmountByContractId(contractId)).thenReturn(1000000L);
         assertEquals(1000000L,service.apply(contractId,receiptId).depositApplied());
         verify(deposits,never()).saveAndFlush(any());
+        verify(deposits,never()).incrementBalanceVersion(any(byte[].class));
     }
     @Test void cannotReuseReceiptOnOtherContract(){
         var other=new RentalContract();ReflectionTestUtils.setField(other,"id",UUID.randomUUID());
@@ -68,6 +71,7 @@ class ApplyContractDepositServiceTest {
         when(deposits.findBySourceReceiptId(receiptId)).thenReturn(Optional.of(old));
         assertThrows(ResponseStatusException.class,()->service.apply(contractId,receiptId));
         verify(deposits,never()).saveAndFlush(any());
+        verify(deposits,never()).incrementBalanceVersion(any(byte[].class));
     }
     @Test void permissionFailureDoesNotCallPayment(){
         doThrow(new ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN)).when(access).requireContractAccess(contract);
@@ -87,10 +91,12 @@ class ApplyContractDepositServiceTest {
         when(deposits.sumAppliedAmountByContractId(contractId)).thenReturn(0L,1000000L);
         assertEquals(0L,service.applyTopup(contractId,receiptId).depositRemaining());
         assertNull(contract.getHoldId());
+        verify(deposits).incrementBalanceVersion(RentalFinanceOperationStore.bytes(contractId));
     }
     @Test void unverifiedTopupCannotIncreaseDeposit() {
         when(payment.verifyTopup(contractId,receiptId)).thenReturn(receipt(room,user,hold,1000000L,false,false));
         assertThrows(ResponseStatusException.class,()->service.applyTopup(contractId,receiptId));
         verify(deposits,never()).saveAndFlush(any());
+        verify(deposits,never()).incrementBalanceVersion(any(byte[].class));
     }
 }

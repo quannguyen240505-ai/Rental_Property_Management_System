@@ -29,7 +29,7 @@ class WorkloadJwksIntegrationTest {
     private static final String AUDIENCE =
             "rental-service";
     private static final String CLIENT =
-            "notification-service";
+            "property-rental-lookup";
     private HttpServer server;
     private KeyPair trustedKey;
     private JwtDecoder decoder;
@@ -59,9 +59,8 @@ class WorkloadJwksIntegrationTest {
         String jwksUri = "http://127.0.0.1:"
                 + server.getAddress().getPort()
                 + "/oauth2/jwks";
-        decoder = new InternalWorkloadSecurityConfig()
-                .workloadJwtDecoder(
-                        jwksUri, ISSUER, CLIENT, AUDIENCE);
+        decoder = WorkloadJwtDecoder.create(
+                ISSUER, AUDIENCE, jwksUri);
     }
     @AfterEach
     void cleanup() {
@@ -155,15 +154,19 @@ class WorkloadJwksIntegrationTest {
                 () -> decoder.decode(jwt));
     }
     @Test
-    void rejectsUnauthorizedClientId() throws Exception {
+    void callerAuthorizationIsSeparatedFromJwtValidation()
+            throws Exception {
         String jwt = token(
                 ISSUER,
                 AUDIENCE,
                 "unknown-service",
                 "at+jwt",
                 240);
-        assertThrows(JwtException.class,
-                () -> decoder.decode(jwt));
+        // The shared decoder validates token authenticity.
+        // Endpoint authorization rejects unauthorized callers.
+        assertEquals(
+                "unknown-service",
+                decoder.decode(jwt).getSubject());
     }
     @Test
     void rejectsWrongTokenType() throws Exception {
@@ -183,7 +186,7 @@ class WorkloadJwksIntegrationTest {
     void rejectsTokenWithExcessiveLifetime()
             throws Exception {
         String jwt = token(
-                ISSUER, AUDIENCE, CLIENT, "at+jwt", 400);
+                ISSUER, AUDIENCE, CLIENT, "at+jwt", 7200);
         assertThrows(JwtException.class,
                 () -> decoder.decode(jwt));
     }

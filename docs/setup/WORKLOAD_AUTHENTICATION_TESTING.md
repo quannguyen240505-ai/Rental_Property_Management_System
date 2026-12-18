@@ -40,6 +40,10 @@ Các cờ client dưới đây mặc định `false`. Với từng client cần 
 | `property-introspection` | `WORKLOAD_AUTH_PROPERTY_INTROSPECTION_ENABLED` | `WORKLOAD_AUTH_PROPERTY_INTROSPECTION_SECRET_HASH` |
 | `rental-introspection` | `WORKLOAD_AUTH_RENTAL_INTROSPECTION_ENABLED` | `WORKLOAD_AUTH_RENTAL_INTROSPECTION_SECRET_HASH` |
 | `notification-introspection` | `WORKLOAD_AUTH_NOTIFICATION_INTROSPECTION_ENABLED` | `WORKLOAD_AUTH_NOTIFICATION_INTROSPECTION_SECRET_HASH` |
+| `billing-settlement-rental` | `WORKLOAD_AUTH_BILLING_SETTLEMENT_RENTAL_ENABLED` | `WORKLOAD_AUTH_BILLING_SETTLEMENT_RENTAL_SECRET_HASH` |
+| `billing-settlement-payment` | `WORKLOAD_AUTH_BILLING_SETTLEMENT_PAYMENT_ENABLED` | `WORKLOAD_AUTH_BILLING_SETTLEMENT_PAYMENT_SECRET_HASH` |
+| `rental-billing-settlement` | `WORKLOAD_AUTH_RENTAL_BILLING_SETTLEMENT_ENABLED` | `WORKLOAD_AUTH_RENTAL_BILLING_SETTLEMENT_SECRET_HASH` |
+| `rental-payment-settlement` | `WORKLOAD_AUTH_RENTAL_PAYMENT_SETTLEMENT_ENABLED` | `WORKLOAD_AUTH_RENTAL_PAYMENT_SETTLEMENT_SECRET_HASH` |
 
 Điền `AUTH_DB_URL`, `AUTH_DB_USERNAME`, `AUTH_DB_PASSWORD` và `JWT_SECRET` của môi trường test. Trỏ `AUTH_DB_URL` tới schema test trên MySQL QA cổng `3307`. Cấu hình `AUTH_INTERNAL_SERVICE_KEY` theo chế độ introspection. Secret ký User JWT chỉ dùng ở Auth và dài ít nhất 32 byte UTF-8. Đặt `OWNER_BOOTSTRAP_PASSWORD` và `OWNER_BOOTSTRAP_EMAIL` test nếu cần tạo OWNER cho lần chạy mới.
 
@@ -109,10 +113,23 @@ class HashWorkloadSecret {
 $waSecrets = @{}
 $waHashes = @{}
 $waClientIds = @(
-    'payment-checkout', 'payment-reconciliation', 'payment-outbox',
-    'property-rental-lookup', 'rental-property-lookup', 'property-owner-lookup', 'billing-owner-lookup',
-    'gateway-introspection', 'billing-introspection', 'payment-introspection', 'property-introspection',
-    'rental-introspection', 'notification-introspection'
+    'payment-checkout',
+    'payment-reconciliation',
+    'payment-outbox',
+    'property-rental-lookup',
+    'rental-property-lookup',
+    'property-owner-lookup',
+    'billing-owner-lookup',
+    'gateway-introspection',
+    'billing-introspection',
+    'payment-introspection',
+    'property-introspection',
+    'rental-introspection',
+    'notification-introspection',
+    'billing-settlement-rental',
+    'billing-settlement-payment',
+    'rental-billing-settlement',
+    'rental-payment-settlement'
 )
 $waRng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
 try {
@@ -284,3 +301,67 @@ $env:SPRING_DATASOURCE_URL = "$waJdbc/rental_test"
 ```
 
 `SPRING_DATASOURCE_URL` ở hai lượt cuối ghi đè port 3306 trong profile test của Property và Rental. Surefire ghi XML trong `target/surefire-reports`. Failsafe ghi XML trong `target/failsafe-reports`.
+## 6. Settlement Workload Regression
+
+### Điều kiện kiểm thử
+
+- Auth Service đang chạy.
+- Workload Authentication được bật.
+- Bốn client Settlement được bật với BCrypt hash hợp lệ.
+- RSA signing key, issuer và TTL được cấu hình đúng.
+- TTL sử dụng trong bộ test là 300 giây.
+
+### Postman Environment
+
+Sử dụng environment Rental Workload - LOCAL.
+
+| Biến | Giá trị |
+| --- | --- |
+| `billingSettlementPaymentSecret` | Secret gốc của billing-settlement-payment |
+| `billingSettlementRentalSecret` | Secret gốc của billing-settlement-rental |
+| `rentalBillingSettlementSecret` | Secret gốc của rental-billing-settlement |
+| `rentalPaymentSettlementSecret` | Secret gốc của rental-payment-settlement |
+
+Không commit, export hoặc chia sẻ credential thực tế.
+
+### Thực hiện
+
+Trong collection Rental Property - Workload Authentication,
+chọn folder WA-ST - Settlement Workload regression và Run folder.
+
+Không cần đăng nhập người dùng hoặc khởi động Billing,
+Rental và Payment khi chỉ kiểm thử cấp Workload JWT.
+
+| Test case | Nội dung | Expected HTTP |
+| --- | --- | --- |
+| WA-ST01 | Billing gọi Payment | 200 |
+| WA-ST02 | Billing gọi Rental | 200 |
+| WA-ST03 | Rental gọi Billing | 200 |
+| WA-ST04 | Rental gọi Payment | 200 |
+| WA-ST05 | Client chỉ đọc yêu cầu ghi kế hoạch | 400 |
+| WA-ST06 | Sai client secret | 401 |
+| WA-ST07 | Client chỉ đọc yêu cầu cancel | 400 |
+| WA-ST08 | Kết hợp scope hợp lệ và không hợp lệ | 400 |
+| WA-ST09 | Scope rỗng | 400 |
+| WA-ST10 | Chỉ yêu cầu một scope hợp lệ | 200 |
+
+Các assertion kiểm tra HTTP status, OAuth response,
+JWT header, claims, audience, client ID, scope,
+TTL và cache headers.
+
+### Kết quả thực nghiệm
+
+- Ngày kiểm thử: 14/12/2026.
+- Tổng số request: 10.
+- Tổng số assertions: 36.
+- Passed: 36.
+- Failed: 0.
+- Errors: 0.
+- Thời gian thực thi: 7.476 giây.
+
+Kết quả: PASS.
+
+Bộ kiểm thử xác nhận khả năng cấp token và giới hạn
+scope tại Auth Service. Việc decode JWT không thay thế
+xác minh chữ ký RSA. Kiểm thử bảo mật tại service nhận
+và tích hợp nghiệp vụ Settlement thuộc giai đoạn tiếp theo.

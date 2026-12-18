@@ -1,5 +1,7 @@
 package com.rental.rental.property;
 import com.sun.net.httpserver.HttpExchange;
+import com.rental.rental.integration.RentalWorkloadHttpClient;
+import tools.jackson.databind.json.JsonMapper;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -41,16 +43,26 @@ class WorkloadHttpIntegrationTest {
             output.write(bytes);
         }
     }
+    private RentalWorkloadHttpClient transport() {
+        return new RentalWorkloadHttpClient(
+                JsonMapper.builder().build());
+    }
     private WorkloadTokenClient tokenClient() {
         return new WorkloadTokenClient(
+                transport(),
                 baseUrl + "/oauth2/token",
-                "rental-service",
+                "rental-property-lookup",
                 "test-secret");
     }
     private WorkloadTokenClient mockToken() {
         WorkloadTokenClient token =
                 mock(WorkloadTokenClient.class);
-        when(token.getAccessToken()).thenReturn("test-token");
+        when(token.withAccessToken(any()))
+                .thenAnswer(invocation -> {
+                    java.util.function.Function<String, Object>
+                            action = invocation.getArgument(0);
+                    return action.apply("test-token");
+                });
         return token;
     }
     @Test
@@ -66,11 +78,12 @@ class WorkloadHttpIntegrationTest {
             assertTrue(authorization.startsWith("Basic "));
             assertTrue(body.contains("grant_type=client_credentials"));
             assertTrue(body.contains("scope=property.rooms.read"));
+            assertTrue(body.contains("audience=property-service"));
             respond(exchange, 200, """
                     {
                       "access_token":"access-1",
                       "token_type":"Bearer",
-                      "expires_in":300
+                      "expires_in":300,"scope":"property.rooms.read"
                     }
                     """);
         });
@@ -86,7 +99,7 @@ class WorkloadHttpIntegrationTest {
                     {
                       "access_token":"cached-token",
                       "token_type":"Bearer",
-                      "expires_in":300
+                      "expires_in":300,"scope":"property.rooms.read"
                     }
                     """);
         });
@@ -102,7 +115,7 @@ class WorkloadHttpIntegrationTest {
                         {
                           "access_token":"",
                           "token_type":"Bearer",
-                          "expires_in":300
+                          "expires_in":300,"scope":"property.rooms.read"
                         }
                         """));
         ResponseStatusException exception = assertThrows(
@@ -135,7 +148,7 @@ class WorkloadHttpIntegrationTest {
                     "[\"" + roomId + "\",\"" + roomId + "\"]");
         });
         var lookup = new HttpInternalPropertyRoomLookup(
-                baseUrl, mockToken());
+                transport(), baseUrl, mockToken());
         assertEquals(
                 List.of(roomId), lookup.getRoomIds(propertyId));
     }
@@ -144,7 +157,7 @@ class WorkloadHttpIntegrationTest {
         server.createContext("/internal/properties/", exchange ->
                 respond(exchange, 200, "[]"));
         var lookup = new HttpInternalPropertyRoomLookup(
-                baseUrl, mockToken());
+                transport(), baseUrl, mockToken());
         assertEquals(List.of(),
                 lookup.getRoomIds(UUID.randomUUID()));
     }
@@ -153,7 +166,7 @@ class WorkloadHttpIntegrationTest {
         server.createContext("/internal/properties/", exchange ->
                 respond(exchange, 404, "{\"error\":\"not_found\"}"));
         var lookup = new HttpInternalPropertyRoomLookup(
-                baseUrl, mockToken());
+                transport(), baseUrl, mockToken());
         ResponseStatusException exception = assertThrows(
                 ResponseStatusException.class,
                 () -> lookup.getRoomIds(UUID.randomUUID()));
@@ -164,7 +177,7 @@ class WorkloadHttpIntegrationTest {
         server.createContext("/internal/properties/", exchange ->
                 respond(exchange, 401, "{\"error\":\"unauthorized\"}"));
         var lookup = new HttpInternalPropertyRoomLookup(
-                baseUrl, mockToken());
+                transport(), baseUrl, mockToken());
         ResponseStatusException exception = assertThrows(
                 ResponseStatusException.class,
                 () -> lookup.getRoomIds(UUID.randomUUID()));
@@ -175,7 +188,7 @@ class WorkloadHttpIntegrationTest {
         server.createContext("/internal/properties/", exchange ->
                 respond(exchange, 403, "{\"error\":\"forbidden\"}"));
         var lookup = new HttpInternalPropertyRoomLookup(
-                baseUrl, mockToken());
+                transport(), baseUrl, mockToken());
         ResponseStatusException exception = assertThrows(
                 ResponseStatusException.class,
                 () -> lookup.getRoomIds(UUID.randomUUID()));
@@ -186,7 +199,7 @@ class WorkloadHttpIntegrationTest {
         server.createContext("/internal/properties/", exchange ->
                 respond(exchange, 500, "{\"error\":\"server_error\"}"));
         var lookup = new HttpInternalPropertyRoomLookup(
-                baseUrl, mockToken());
+                transport(), baseUrl, mockToken());
         ResponseStatusException exception = assertThrows(
                 ResponseStatusException.class,
                 () -> lookup.getRoomIds(UUID.randomUUID()));
@@ -197,7 +210,7 @@ class WorkloadHttpIntegrationTest {
         server.createContext("/internal/properties/", exchange ->
                 respond(exchange, 200, "{\"roomIds\":[]}"));
         var lookup = new HttpInternalPropertyRoomLookup(
-                baseUrl, mockToken());
+                transport(), baseUrl, mockToken());
         ResponseStatusException exception = assertThrows(
                 ResponseStatusException.class,
                 () -> lookup.getRoomIds(UUID.randomUUID()));

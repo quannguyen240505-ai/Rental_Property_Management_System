@@ -1,6 +1,6 @@
 package com.rental.rental.controller;
 
-import com.rental.rental.config.InternalWorkloadSecurityConfig;
+import com.rental.rental.config.WorkloadSecurityConfig;
 import com.rental.rental.config.SecurityConfig;
 import com.rental.rental.security.AuthIntrospectionClient;
 import com.rental.rental.security.BearerTokenFilter;
@@ -27,13 +27,13 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @WebMvcTest(InternalTenantRecipientController.class)
-@Import({SecurityConfig.class, InternalWorkloadSecurityConfig.class, BearerTokenFilter.class})
+@Import({SecurityConfig.class, WorkloadSecurityConfig.class, BearerTokenFilter.class})
 @TestPropertySource(properties = {
-        "app.workload.enabled=true",
-        "app.workload.issuer=http://127.0.0.1:8081",
-        "app.workload.jwks-uri=http://127.0.0.1:8081/oauth2/jwks",
-        "app.workload.allowed-client-id=property-rental-lookup",
-        "app.workload.audience=rental-service"
+        "rental.workload.internal-enabled=true",
+        "rental.workload.issuer=http://127.0.0.1:8081",
+        "rental.workload.jwks-url=http://127.0.0.1:8081/oauth2/jwks",
+        "rental.workload.billing-client-id=billing-settlement-rental",
+        "app.workload.enabled=false"
 })
 class InternalTenantRecipientEnabledSecurityTest {
     @Autowired MockMvc mvc;
