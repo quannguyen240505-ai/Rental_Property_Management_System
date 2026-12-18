@@ -104,6 +104,7 @@
                         <configuration>
                             <includes>
                                 <include>**/*MySqlIT.java</include>
+                                <include>**/RoomLifecycleIT.java</include>
                             </includes>
                             <failIfNoTests>true</failIfNoTests>
                         </configuration>

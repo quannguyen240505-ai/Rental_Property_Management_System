@@ -1,6 +1,6 @@
 package com.rental.property.notification;
 
-import java.time.LocalDate;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
@@ -17,7 +17,7 @@ class PricingRecipientWorkerTest {
     private final PropertyRecipientLookup lookup = mock(PropertyRecipientLookup.class);
     private final PricingRecipientWorker worker = new PricingRecipientWorker(snapshots, lookup);
     private final PricingRecipientSnapshot.Claim claim = new PricingRecipientSnapshot.Claim(
-            UUID.randomUUID(), UUID.randomUUID(), LocalDate.of(2027, 1, 15), UUID.randomUUID().toString(), 1);
+            UUID.randomUUID(), UUID.randomUUID(), Instant.parse("2026-12-18T10:00:00Z"), UUID.randomUUID().toString(), 1);
 
     private void claimed() { when(snapshots.claim()).thenReturn(Optional.of(claim)); }
 
@@ -29,22 +29,22 @@ class PricingRecipientWorkerTest {
         verifyNoMoreInteractions(snapshots);
     }
 
-    @Test void completesTenantSnapshotUsingClaimDateAndNoOwnerLookup() {
+    @Test void completesTenantSnapshotUsingPublicationInstantAndNoOwnerLookup() {
         claimed();
         var ids = List.of(UUID.randomUUID(), UUID.randomUUID());
-        when(lookup.tenants(claim.propertyId(), claim.asOf())).thenReturn(ids);
+        when(lookup.tenants(claim.propertyId(), claim.occurredAt())).thenReturn(ids);
         when(snapshots.complete(claim, ids)).thenReturn(true);
         assertEquals(RESOLVED, worker.resolveOne());
         var order = inOrder(snapshots, lookup);
         order.verify(snapshots).claim();
-        order.verify(lookup).tenants(claim.propertyId(), claim.asOf());
+        order.verify(lookup).tenants(claim.propertyId(), claim.occurredAt());
         order.verify(snapshots).complete(claim, ids);
         verifyNoMoreInteractions(snapshots, lookup);
     }
 
     @Test void successfulEmptyTenantListIsResolved() {
         claimed();
-        when(lookup.tenants(claim.propertyId(), claim.asOf())).thenReturn(List.of());
+        when(lookup.tenants(claim.propertyId(), claim.occurredAt())).thenReturn(List.of());
         when(snapshots.complete(claim, List.of())).thenReturn(true);
         assertEquals(RESOLVED, worker.resolveOne());
         verify(snapshots).complete(claim, List.of());
@@ -66,7 +66,7 @@ class PricingRecipientWorkerTest {
     private void failure(String code, PricingRecipientSnapshot.Failure kind, boolean recorded,
                          PricingRecipientWorker.Result expected) {
         claimed();
-        when(lookup.tenants(claim.propertyId(), claim.asOf())).thenThrow(new PropertyRecipientHttp.Failure(code));
+        when(lookup.tenants(claim.propertyId(), claim.occurredAt())).thenThrow(new PropertyRecipientHttp.Failure(code));
         when(snapshots.retry(claim, kind)).thenReturn(recorded);
         assertEquals(expected, worker.resolveOne());
         verify(snapshots).retry(claim, kind);
@@ -75,7 +75,7 @@ class PricingRecipientWorkerTest {
 
     @Test void staleCompletionDoesNotRetryOrPublish() {
         claimed();
-        when(lookup.tenants(claim.propertyId(), claim.asOf())).thenReturn(List.of());
+        when(lookup.tenants(claim.propertyId(), claim.occurredAt())).thenReturn(List.of());
         when(snapshots.complete(claim, List.of())).thenReturn(false);
         assertEquals(LEASE_LOST, worker.resolveOne());
         verify(snapshots, never()).retry(any(), any());
@@ -83,7 +83,7 @@ class PricingRecipientWorkerTest {
 
     @Test void nullOrNullElementCannotComplete() {
         claimed();
-        when(lookup.tenants(claim.propertyId(), claim.asOf()))
+        when(lookup.tenants(claim.propertyId(), claim.occurredAt()))
                 .thenReturn(null).thenReturn(Arrays.asList(UUID.randomUUID(), null));
         when(snapshots.retry(claim, PricingRecipientSnapshot.Failure.INVALID_RESPONSE)).thenReturn(true);
         assertEquals(FAILURE_RECORDED, worker.resolveOne());
@@ -94,7 +94,7 @@ class PricingRecipientWorkerTest {
 
     @Test void persistenceFailurePropagatesForLeaseRecovery() {
         claimed();
-        when(lookup.tenants(claim.propertyId(), claim.asOf())).thenReturn(List.of());
+        when(lookup.tenants(claim.propertyId(), claim.occurredAt())).thenReturn(List.of());
         when(snapshots.complete(claim, List.of())).thenThrow(new IllegalStateException("QA rollback"));
         assertThrows(IllegalStateException.class, worker::resolveOne);
         verify(snapshots, never()).retry(any(), any());
@@ -112,7 +112,7 @@ class PricingRecipientWorkerTest {
 
     @Test void interruptedLookupLeavesLeaseForRecovery() {
         claimed();
-        when(lookup.tenants(claim.propertyId(), claim.asOf())).thenAnswer(call -> {
+        when(lookup.tenants(claim.propertyId(), claim.occurredAt())).thenAnswer(call -> {
             Thread.currentThread().interrupt();
             throw new PropertyRecipientHttp.Failure("INTERRUPTED");
         });

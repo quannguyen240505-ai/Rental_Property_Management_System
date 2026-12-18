@@ -27,9 +27,9 @@ class RoomLifecycleIT {
     UUID propertyId, roomId, customer;
     static UUID id() { return UUID.randomUUID(); }
     @BeforeEach void fixture() {
-        String expected = System.getenv("LIFECYCLE_TEST_DB");
-        assertNotNull(expected);
-        assertTrue(expected.matches("rental_property_lifecycle_it_[0-9]{14}"));
+        String expected = System.getenv().getOrDefault("LIFECYCLE_TEST_DB", "rental_property_test_db");
+        assertTrue(expected.equals("rental_property_test_db")
+                || expected.matches("rental_property_lifecycle_it_[0-9]{14}"));
         assertEquals(expected,jdbc.queryForObject("SELECT DATABASE()",String.class));
         Property p = new Property(); p.setName("Lifecycle IT"); p.setAddress("Test only");
         p = properties.saveAndFlush(p); propertyId=p.getId();

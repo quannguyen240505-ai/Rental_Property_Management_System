@@ -185,11 +185,12 @@ class PricingPolicyServiceTest {
         verify(outbox).enqueue(eq(id), argThat(p -> p.version() == 1 && p.effectiveTo() == null), eq(next));
         verifyNoMoreInteractions(outbox);
     }
-    @Test void firstSetupAndHistoricalReplayDoNotQueueIntent() {
-        service.publish(id, actor, update(first, "3500"));
+    @Test void firstSetupQueuesIntentButHistoricalReplayDoesNotQueueAgain() {
+        var initial = service.publish(id, actor, update(first, "3500"));
         when(policies.findFirstByProperty_IdOrderByEffectiveFromDesc(id)).thenReturn(Optional.of(old()));
         service.publish(id, actor, update(first, "3500"));
-        verifyNoInteractions(outbox);
+        verify(outbox).enqueue(eq(id), isNull(), eq(initial));
+        verifyNoMoreInteractions(outbox);
     }
     @Test void descriptionOnlyVersionDoesNotQueueIntent() {
         when(policies.findFirstByProperty_IdOrderByEffectiveFromDesc(id)).thenReturn(Optional.of(old()));

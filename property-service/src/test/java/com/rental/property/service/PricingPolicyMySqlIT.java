@@ -104,15 +104,38 @@ class PricingPolicyMySqlIT {
         return jdbc.queryForObject("SELECT COUNT(*) FROM pricing_change_outbox WHERE property_id=UNHEX(REPLACE(?, '-', ''))", Long.class, propertyId.toString());
     }
 
+    @Test void initialPublicationWithOptionalReasonPersistsIntentAtomicallyAndReplayDoesNotDuplicate() {
+        var request = new PricingContract.Update(first, payload(first, 3500).items());
+        var tx = new org.springframework.transaction.support.TransactionTemplate(transactions);
+        tx.executeWithoutResult(status -> {
+            pricing.publish(propertyId, actor, request);
+            assertEquals(1L, outboxCount());
+            status.setRollbackOnly();
+        });
+        assertEquals(0L, outboxCount());
+        assertTrue(pricing.read(propertyId, first, second).policies().isEmpty());
+        var policy = pricing.publish(propertyId, actor, request);
+        var row = jdbc.queryForMap("""
+                SELECT previous_policy_id, change_reason, policy_version, status
+                FROM pricing_change_outbox WHERE property_id=UNHEX(REPLACE(?, '-', ''))
+                """, propertyId.toString());
+        assertNull(row.get("previous_policy_id"));
+        assertNull(row.get("change_reason"));
+        assertEquals(1, ((Number) row.get("policy_version")).intValue());
+        assertEquals("PENDING_RECIPIENTS", row.get("status"));
+        assertEquals(policy.policyId(), pricing.publish(propertyId, actor, request).policyId());
+        assertEquals(1L, outboxCount());
+    }
+
     @Test void priceChangePersistsIntentAndReplayDoesNotDuplicate() {
         var previous = pricing.publish(propertyId, actor, payload(first, 3500));
-        assertEquals(0L, outboxCount());
-        var current = pricing.publish(propertyId, actor, payload(second, 4000));
         assertEquals(1L, outboxCount());
+        var current = pricing.publish(propertyId, actor, payload(second, 4000));
+        assertEquals(2L, outboxCount());
         var row = jdbc.queryForMap("""
                 SELECT LOWER(HEX(previous_policy_id)) AS previous_id, LOWER(HEX(policy_id)) AS current_id,
                        policy_version, effective_from, change_reason, status
-                FROM pricing_change_outbox WHERE property_id=UNHEX(REPLACE(?, '-', ''))
+                FROM pricing_change_outbox WHERE property_id=UNHEX(REPLACE(?, '-', '')) AND policy_version=2
                 """, propertyId.toString());
         assertEquals(previous.policyId().toString().replace("-", ""), row.get("previous_id"));
         assertEquals(current.policyId().toString().replace("-", ""), row.get("current_id"));
@@ -121,7 +144,7 @@ class PricingPolicyMySqlIT {
         assertEquals("Pricing QA", row.get("change_reason"));
         assertEquals("PENDING_RECIPIENTS", row.get("status"));
         assertEquals(current.policyId(), pricing.publish(propertyId, actor, payload(second, 4000)).policyId());
-        assertEquals(1L, outboxCount());
+        assertEquals(2L, outboxCount());
     }
 
     @Test void outerRollbackRemovesIntentAndRestoresPreviousValidity() {
@@ -130,10 +153,10 @@ class PricingPolicyMySqlIT {
         tx.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED);
         tx.executeWithoutResult(status -> {
             pricing.publish(propertyId, actor, payload(second, 4000));
-            assertEquals(1L, outboxCount());
+            assertEquals(2L, outboxCount());
             status.setRollbackOnly();
         });
-        assertEquals(0L, outboxCount());
+        assertEquals(1L, outboxCount());
         var history = pricing.read(propertyId, first, second.plusDays(1)).policies();
         assertEquals(1, history.size());
         assertEquals(previous.policyId(), history.getFirst().policyId());

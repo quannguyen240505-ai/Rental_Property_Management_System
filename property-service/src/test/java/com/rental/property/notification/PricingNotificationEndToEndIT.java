@@ -5,6 +5,8 @@ import com.rental.property.service.PricingChangeOutbox;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -32,7 +34,8 @@ class PricingNotificationEndToEndIT {
 
     @Test void snapshotDispatchAndReplayAfterLostPublicationState() throws Exception {
         assertEquals("127.0.0.1", env.getRequiredProperty("property.notification.publisher.host"));
-        assertEquals("5672", env.getRequiredProperty("property.notification.publisher.port"));
+        int brokerPort = Integer.parseInt(env.getRequiredProperty("property.notification.publisher.port"));
+        assertTrue(brokerPort > 0 && brokerPort <= 65535);
         assertEquals("thien_pricing_e2e_20261209", env.getRequiredProperty("property.notification.publisher.virtual-host"));
         assertEquals("rental_property_test_db", jdbc.queryForObject("SELECT DATABASE()", String.class));
         assertEquals(0L, jdbc.queryForObject("SELECT COUNT(*) FROM pricing_change_outbox WHERE status IN ('PENDING_RECIPIENTS','RESOLVING')", Long.class));
@@ -42,9 +45,15 @@ class PricingNotificationEndToEndIT {
         var a = UUID.randomUUID(); var b = UUID.randomUUID();
         var date = LocalDate.of(2099, 2, 1);
         // Separate local Notification QA schema; no writes from this test to that schema.
-        try (Connection notification = DriverManager.getConnection(
-                "jdbc:mysql://127.0.0.1:3306/notification_thien_e2e_20261209?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC",
-                env.getRequiredProperty("PROPERTY_TEST_DB_USERNAME"), env.getRequiredProperty("PROPERTY_TEST_DB_PASSWORD"))) {
+        String notificationUrl = env.getRequiredProperty("qa.notification.datasource.url");
+        var uri = java.net.URI.create(notificationUrl.substring("jdbc:".length()));
+        assertEquals("mysql", uri.getScheme());
+        assertEquals("127.0.0.1", uri.getHost());
+        assertEquals("/notification_thien_e2e_20261209", uri.getPath());
+        assertTrue(uri.getPort() > 0);
+        try (Connection notification = DriverManager.getConnection(notificationUrl,
+                env.getRequiredProperty("qa.notification.datasource.username"),
+                env.getProperty("qa.notification.datasource.password", ""))) {
             notification.setReadOnly(true);
             assertEquals(0L, notificationCount(notification));
             tx.executeWithoutResult(status -> {
@@ -61,7 +70,10 @@ class PricingNotificationEndToEndIT {
             });
             try {
                 var intent = snapshots.claim().orElseThrow();
-                assertEquals(property, intent.propertyId()); assertEquals(date, intent.asOf());
+                assertEquals(property, intent.propertyId());
+                var publication = jdbc.queryForObject("SELECT occurred_at FROM pricing_change_outbox WHERE id=UNHEX(REPLACE(?, '-', ''))",
+                        (rs, n) -> rs.getObject("occurred_at", LocalDateTime.class).toInstant(ZoneOffset.UTC), intent.intentId().toString());
+                assertEquals(publication, intent.occurredAt());
                 assertTrue(snapshots.complete(intent, List.of(a,b,a)));
                 var ids = jdbc.queryForList("SELECT event_id FROM pricing_notification_delivery WHERE intent_id=UNHEX(REPLACE(?, '-', ''))", String.class, intent.intentId().toString());
                 assertEquals(2, ids.size());

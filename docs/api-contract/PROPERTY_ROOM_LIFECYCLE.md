@@ -8,8 +8,7 @@ Property owns room state, hold state, occupancy history and durable operation AC
 Only RS256 workload `rental-property-lifecycle`, audience `property-service`, scope
 `property.rooms.write`, can POST the two routes below. Requires both
 `WORKLOAD_PROPERTY_INTERNAL_ENABLED=true` and `WORKLOAD_PROPERTY_LIFECYCLE_ENABLED=true`.
-The latter defaults to false. Existing read client/scope unchanged. Auth client registry
-and credentials are the responsibility of Auth; this branch does not modify Auth or Gateway.
+The latter defaults to false. Existing read client/scope unchanged. Auth BE #48 registered the new workload client and merged into dev; the combined candidate must include that change. Verify real tokens and isolation in integration QA. This branch does not modify Auth or Gateway.
 
 ## Requests and responses
 
