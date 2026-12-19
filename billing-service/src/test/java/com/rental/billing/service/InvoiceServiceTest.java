@@ -82,85 +82,17 @@ class InvoiceServiceTest {
     }
 
     @Test
-    void ownerCreatesDraftWithCorrectTotal() {
-        var response = service.create(
-                request(), authentication("ROLE_OWNER"));
-
-        assertEquals(InvoiceStatus.DRAFT, response.status());
-        assertNull(response.issueDate());
-        assertNull(response.dueDate());
-        assertEquals(2250000L, response.totalAmount().longValue());
-        assertEquals(0L, response.paidAmount().longValue());
-        assertEquals(
-                2250000L, response.outstandingAmount().longValue());
-        assertEquals(3, response.lines().size());
-        assertEquals(
-                "11111111-1111-4111-8111-111111111111",
-                response.createdBy());
-
-        verify(invoiceRepository)
-                .saveAndFlush(any(Invoice.class));
-        verify(lineRepository).saveAllAndFlush(argThat(lines -> {
-            int count = 0;
-            long total = 0;
-
-            for (var line : lines) {
-                count++;
-                total += line.getAmount();
-                assertEquals(response.id(), line.getInvoice().getId());
-            }
-
-            return count == 3 && total == 2250000L;
-        }));
-    }
-
-    @Test
-    void rejectsDuplicateContractAndPeriodBeforeSaving() {
-        when(invoiceRepository.existsByContractIdAndBillingPeriodAndStatusNot(
-                "66666666-6666-4666-8666-666666666666",
-                "2026-11", InvoiceStatus.CANCELLED))
-                .thenReturn(true);
-
-        var error = assertThrows(
-                ResponseStatusException.class,
-                () -> service.create(
-                        request(), authentication("ROLE_OWNER")));
-
+    void ownerCannotCreateLegacyInvoice() {
+        var error = assertThrows(ResponseStatusException.class,
+                () -> service.create(request(), authentication("ROLE_OWNER")));
         assertEquals(HttpStatus.CONFLICT, error.getStatusCode());
-
-        verify(invoiceRepository, never())
-                .saveAndFlush(any(Invoice.class));
-        verifyNoInteractions(lineRepository);
-    }
-
-    @Test
-    void ignoresCallerDueDateForLegacyApiClients() {
-        var mapper = tools.jackson.databind.json.JsonMapper.builder().build();
-        var json = mapper.valueToTree(request());
-        for (String suppliedDate : List.of("2099-12-31", "not-a-date")) {
-            ((tools.jackson.databind.node.ObjectNode) json).put("dueDate", suppliedDate);
-            var response = service.create(mapper.treeToValue(json, InvoiceRequest.class),
-                    authentication("ROLE_OWNER"));
-            assertNull(response.dueDate());
-        }
+        assertEquals("LEGACY_INVOICE_CREATION_DISABLED", error.getReason());
+        verifyNoInteractions(invoiceRepository, lineRepository, contractVerifier, rentalSources);
     }
 
     @Test
     void tenantCannotCreateInvoice() {
-        var error = assertThrows(
-                ResponseStatusException.class,
-                () -> service.create(
-                        request(), authentication("ROLE_TENANT")));
-
-        assertEquals(HttpStatus.FORBIDDEN, error.getStatusCode());
-
-        verifyNoInteractions(invoiceRepository, lineRepository);
-    }
-    @Test void rejectedContractCannotCreateInvoice() {
-        doThrow(new ResponseStatusException(HttpStatus.CONFLICT,"ACTIVE_CONTRACT_REQUIRED"))
-            .when(contractVerifier).verify(any(InvoiceRequest.class));
-        assertEquals(HttpStatus.CONFLICT,assertThrows(ResponseStatusException.class,
-            ()->service.create(request(),authentication("ROLE_OWNER"))).getStatusCode());
-        verify(invoiceRepository,never()).saveAndFlush(any());verifyNoInteractions(lineRepository);
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ResponseStatusException.class,
+                () -> service.create(request(), authentication("ROLE_TENANT"))).getStatusCode());
     }
 }

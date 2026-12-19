@@ -27,7 +27,7 @@ class ManualInvoicePaymentMySqlIT extends MySqlIntegrationTestSupport {
         tenantId=UUID.randomUUID();
         var request=new InvoiceRequest(UUID.fromString(propertyId),UUID.fromString(roomId),UUID.randomUUID(),tenantId,
                 "2026-12",List.of(new InvoiceLineRequest(InvoiceLineType.RENT,"IT rent",BigDecimal.ONE,1000000L)));
-        invoiceId=UUID.fromString(invoices.create(request,owner).id());invoices.issue(invoiceId,owner);
+        invoiceId=UUID.fromString(seedHistoricalDraft(request,owner).id());issueHistoricalFixture(invoiceId,owner);
     }
 
     @AfterEach void cleanupOtherPropertyFixture() {
@@ -44,9 +44,9 @@ class ManualInvoicePaymentMySqlIT extends MySqlIntegrationTestSupport {
         UUID secondProperty = UUID.randomUUID();
         var secondRequest = new InvoiceRequest(secondProperty, UUID.randomUUID(), UUID.randomUUID(), tenantId,
                 "2026-12", List.of(new InvoiceLineRequest(InvoiceLineType.RENT, "Other property", BigDecimal.ONE, 1000000L)));
-        UUID secondInvoice = UUID.fromString(invoices.create(secondRequest, owner).id());
+        UUID secondInvoice = UUID.fromString(seedHistoricalDraft(secondRequest, owner).id());
         otherPropertyInvoiceId = secondInvoice;
-        invoices.issue(secondInvoice, owner);
+        issueHistoricalFixture(secondInvoice, owner);
         assertNotEquals(propertyId, jdbc.queryForObject("SELECT property_id FROM invoices WHERE id=?", String.class,
                 secondInvoice.toString()));
 
@@ -154,10 +154,10 @@ class ManualInvoicePaymentMySqlIT extends MySqlIntegrationTestSupport {
 
     @Test void wrongInvoiceAmountOrStaleBalanceRetainsActualReceiptOnly() {
         UUID approval = approve(700000);
-        UUID other = UUID.fromString(invoices.create(new InvoiceRequest(UUID.fromString(propertyId), UUID.fromString(roomId),
+        UUID other = UUID.fromString(seedHistoricalDraft(new InvoiceRequest(UUID.fromString(propertyId), UUID.fromString(roomId),
                 UUID.randomUUID(), tenantId, "2026-12",
                 List.of(new InvoiceLineRequest(InvoiceLineType.RENT, "Other rent", BigDecimal.ONE, 1000000L))), owner).id());
-        invoices.issue(other, owner);
+        issueHistoricalFixture(other, owner);
         assertEquals("MANUAL_PAYMENT_RECONCILIATION_REQUIRED", outcome(other, approvedReceipt(700000, approval, "wrong-invoice")));
         assertEquals("MANUAL_PAYMENT_RECONCILIATION_REQUIRED", outcome(invoiceId, approvedReceipt(600000, approval, "wrong-amount")));
         manual.apply(invoiceId, approvedReceipt(400000, approve(400000), "valid-first"), owner);
@@ -213,8 +213,8 @@ class ManualInvoicePaymentMySqlIT extends MySqlIntegrationTestSupport {
         var otherRequest = new InvoiceRequest(UUID.fromString(propertyId), UUID.fromString(roomId),
                 UUID.randomUUID(), tenantId, "2026-12",
                 List.of(new InvoiceLineRequest(InvoiceLineType.RENT, "Other rent", BigDecimal.ONE, 2000000L)));
-        UUID other = UUID.fromString(invoices.create(otherRequest, owner).id());
-        invoices.issue(other, owner);
+        UUID other = UUID.fromString(seedHistoricalDraft(otherRequest, owner).id());
+        issueHistoricalFixture(other, owner);
         UUID key = UUID.randomUUID();
         var receipt = request(1000000, key, "shared-key");
         var outcomes = race(() -> outcome(invoiceId, receipt), () -> outcome(other, receipt));

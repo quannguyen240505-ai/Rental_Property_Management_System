@@ -63,6 +63,7 @@ class RentalInvoiceDraftMySqlIT extends MySqlIntegrationTestSupport {
                 .thenReturn(new PropertyPricingClient.Policy(UUID.randomUUID(), 3, LocalDate.of(2026, 2, 1), null,
                         List.of(new PropertyPricingClient.Item("INTERNET_WASTE", "SERVICE_FEE",
                                         "Internet and waste", "PERSON_MONTH", 50000L),
+                                new PropertyPricingClient.Item("PARKING", "SERVICE_FEE", "Parking", "ROOM_MONTH", 0L),
                                 new PropertyPricingClient.Item("ELECTRICITY", "ELECTRICITY", "Electricity", "KWH", 3500L),
                                 new PropertyPricingClient.Item("WATER", "WATER", "Water", "M3", 15000L))));
         var bytes = new ByteArrayOutputStream();
@@ -125,8 +126,9 @@ class RentalInvoiceDraftMySqlIT extends MySqlIntegrationTestSupport {
     @Test
     void snapshotsOnlyApplicableFeesAtThePeriodStartPriceAndProratesCertifiedPersonDays() {
         zeroUsage();
-        var draft = drafts.create(contractId, UUID.fromString(roomId), UUID.fromString(propertyId), 2, null,
-                java.util.Set.of("INTERNET_WASTE"), owner);
+        when(rental.fetch(contractId, UUID.fromString(roomId), UUID.fromString(propertyId), 2, owner))
+                .thenReturn(context(3100000, "a", List.of("ELECTRICITY", "INTERNET_WASTE", "PARKING", "WATER"), 1L));
+        var draft = create(null);
         assertEquals(1_524_194L, draft.totalAmount());
         var snapshot = snapshot(draft);
         assertEquals(3, snapshot.at("/pricingPolicy/version").asInt());
@@ -134,15 +136,18 @@ class RentalInvoiceDraftMySqlIT extends MySqlIntegrationTestSupport {
         assertEquals(15, snapshot.at("/fees/0/quantityNumerator").asLong());
         assertEquals(31, snapshot.at("/fees/0/quantityDenominator").asLong());
         assertEquals(24_194, snapshot.at("/fees/0/amount").asLong());
+        assertEquals("PARKING", snapshot.at("/fees/1/item/chargeCode").asString());
+        assertEquals(0, snapshot.at("/fees/1/amount").asLong());
+        assertEquals(5, draft.lines().size());
     }
 
     @Test
     void legacyIssuedMonthKeepsItsIdentityAndCannotActAsARentalReplacement() {
         zeroUsage();
-        var legacy = invoices.create(new InvoiceRequest(UUID.fromString(propertyId), UUID.fromString(roomId),
+        var legacy = seedHistoricalDraft(new InvoiceRequest(UUID.fromString(propertyId), UUID.fromString(roomId),
                 contractId, tenantId, "2026-02", List.of(new InvoiceLineRequest(InvoiceLineType.RENT,
                         "Legacy rent", BigDecimal.ONE, 1000L))), owner);
-        var issued = invoices.issue(UUID.fromString(legacy.id()), owner);
+        var issued = issueHistoricalFixture(UUID.fromString(legacy.id()), owner);
         assertEquals("REPLACEMENT_SOURCE_MISMATCH", assertThrows(ResponseStatusException.class,
                 () -> create(UUID.fromString(issued.id()))).getReason());
         create(null);
@@ -297,10 +302,98 @@ class RentalInvoiceDraftMySqlIT extends MySqlIntegrationTestSupport {
     }
 
     private ContractBillingContext context(long rent, String fingerprintCharacter) {
+        return context(rent, fingerprintCharacter, List.of(), 1L);
+    }
+
+    private ContractBillingContext context(long rent, String fingerprintCharacter, List<String> fees, Long version) {
         var start = LocalDate.of(2026, 2, 28);
         var end = LocalDate.of(2026, 3, 15);
         return new ContractBillingContext(contractId, UUID.fromString(propertyId), UUID.fromString(roomId), tenantId,
                 "ACTIVE", LocalDate.of(2026, 1, 31), end, 2, start, LocalDate.of(2026, 3, 31), end, rent, 1,
-                List.of(new OccupancyInterval(tenantId, start, end)), "sha256:" + fingerprintCharacter.repeat(64));
+                List.of(new OccupancyInterval(tenantId, start, end)), "sha256:" + fingerprintCharacter.repeat(64), fees,
+                fees == null ? "UNSPECIFIED" : "CONFIRMED", version, fees == null ? null : fingerprint(fees));
+    }
+
+    private String fingerprint(List<String> fees) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(JSON.writeValueAsBytes(fees.stream().distinct().sorted().toList())));
+        } catch (java.security.NoSuchAlgorithmException ex) {
+            throw new AssertionError(ex);
+        }
+    }
+
+    @Test
+    void rejectsUnspecifiedOverrideAndMissingPriceWithoutPersisting() {
+        var room = UUID.fromString(roomId);
+        var property = UUID.fromString(propertyId);
+        when(rental.fetch(contractId, room, property, 2, owner))
+                .thenReturn(context(3100000, "a", null, 0L));
+        assertEquals("APPLICABLE_FEES_UNSPECIFIED", assertThrows(ResponseStatusException.class,
+                () -> create(null)).getReason());
+        when(rental.fetch(contractId, room, property, 2, owner))
+                .thenReturn(context(3100000, "a", List.of("UNKNOWN_FEE"), 1L));
+        assertEquals("APPLICABLE_FEES_MISMATCH", assertThrows(ResponseStatusException.class,
+                () -> drafts.create(contractId, room, property, 2, null, java.util.Set.of(), owner)).getReason());
+        assertEquals("APPLICABLE_FEE_PRICE_MISSING", assertThrows(ResponseStatusException.class,
+                () -> create(null)).getReason());
+        assertEquals(0, count("SELECT COUNT(*) FROM invoices WHERE contract_id=?", contractId.toString()));
+    }
+
+    @Test
+    void revalidatesFeeVersionAndPolicySeparatelyBeforeIssue() {
+        zeroUsage();
+        var draft = create(null);
+        var id = UUID.fromString(draft.id());
+        var original = snapshot(draft);
+        var room = UUID.fromString(roomId);
+        var property = UUID.fromString(propertyId);
+        assertTrue(original.path("applicableFees").isArray());
+        assertEquals(0, original.path("applicableFees").size());
+        when(rental.fetch(contractId, room, property, 2, owner))
+                .thenReturn(context(3100000, "a", List.of("INTERNET_WASTE"), 2L));
+        assertEquals("RENTAL_DRAFT_SOURCE_CHANGED", assertThrows(ResponseStatusException.class,
+                () -> invoices.issue(id, owner)).getReason());
+        when(rental.fetch(contractId, room, property, 2, owner))
+                .thenReturn(context(3100000, "a"));
+        var policy = pricing.atPeriodStart(property, LocalDate.of(2026, 2, 28), owner);
+        when(pricing.atPeriodStart(property, LocalDate.of(2026, 2, 28), owner))
+                .thenReturn(new PropertyPricingClient.Policy(policy.policyId(), policy.version() + 1,
+                        policy.effectiveFrom(), policy.effectiveTo(), policy.items()));
+        assertEquals("RENTAL_DRAFT_SOURCE_CHANGED", assertThrows(ResponseStatusException.class,
+                () -> invoices.issue(id, owner)).getReason());
+        assertEquals(original, snapshot(draft));
+        assertEquals(InvoiceStatus.DRAFT, invoices.findById(id, owner).status());
+        when(pricing.atPeriodStart(property, LocalDate.of(2026, 2, 28), owner)).thenReturn(policy);
+        assertEquals(InvoiceStatus.ISSUED, invoices.issue(id, owner).status());
+        assertEquals(original, snapshot(draft));
+    }
+    @Test
+    void oldRentalDraftWithoutFeeEvidenceRequiresReplacement() {
+        zeroUsage();
+        var draft = create(null);
+        jdbc.update("UPDATE billing_rental_context_snapshots SET context_body = JSON_REMOVE(context_body, '$.applicableFees') WHERE invoice_id=?",
+                draft.id());
+        var old = snapshot(draft);
+        assertEquals("RENTAL_DRAFT_REPLACEMENT_REQUIRED", assertThrows(ResponseStatusException.class,
+                () -> invoices.issue(UUID.fromString(draft.id()), owner)).getReason());
+        assertEquals(old, snapshot(draft));
+    }
+
+    @Test
+    void rentalIssueAndNotificationRollBackTogether() {
+        zeroUsage();
+        var draft = create(null);
+        var id = UUID.fromString(draft.id());
+        var original = snapshot(draft);
+        newTransaction().executeWithoutResult(status -> {
+            assertEquals(InvoiceStatus.ISSUED, invoices.issue(id, owner).status());
+            assertEquals(1, count("SELECT COUNT(*) FROM billing_notification_outbox WHERE JSON_UNQUOTE(JSON_EXTRACT(CONVERT(body USING utf8mb4), '$.entityId'))=?", draft.id()));
+            status.setRollbackOnly();
+        });
+        assertEquals(InvoiceStatus.DRAFT, invoices.findById(id, owner).status());
+        assertEquals(0, count("SELECT COUNT(*) FROM billing_notification_outbox WHERE JSON_UNQUOTE(JSON_EXTRACT(CONVERT(body USING utf8mb4), '$.entityId'))=?", draft.id()));
+        assertEquals(original, snapshot(draft));
+        assertEquals(InvoiceStatus.ISSUED, invoices.issue(id, owner).status());
     }
 }

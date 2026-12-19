@@ -52,8 +52,8 @@ class InvoicePaymentCashHandoverMySqlIT extends MySqlIntegrationTestSupport {
         when(meterPropertyVerifier.assignedProperties()).thenReturn(List.of(propertyId));
         var request = new InvoiceRequest(UUID.fromString(propertyId), UUID.fromString(roomId), UUID.randomUUID(), tenantId,
                 "2026-12", List.of(new InvoiceLineRequest(InvoiceLineType.RENT, "Rent", BigDecimal.ONE, 1000L)));
-        invoiceId = UUID.fromString(invoices.create(request, owner).id());
-        invoices.issue(invoiceId, owner);
+        invoiceId = UUID.fromString(seedHistoricalDraft(request, owner).id());
+        issueHistoricalFixture(invoiceId, owner);
     }
 
     @AfterEach

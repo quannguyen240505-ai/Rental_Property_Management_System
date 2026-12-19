@@ -273,8 +273,8 @@ class OnlineInvoicePaymentMySqlIT extends MySqlIntegrationTestSupport {
     private UUID createIssuedInvoice() {
         var input = new InvoiceRequest(UUID.fromString(propertyId), UUID.fromString(roomId), UUID.randomUUID(),
                 tenant, "2026-12", List.of(new InvoiceLineRequest(InvoiceLineType.RENT, "IT rent", BigDecimal.ONE, 1000L)));
-        UUID id = UUID.fromString(invoices.create(input, owner).id());
-        invoices.issue(id, owner);
+        UUID id = UUID.fromString(seedHistoricalDraft(input, owner).id());
+        issueHistoricalFixture(id, owner);
         return id;
     }
 

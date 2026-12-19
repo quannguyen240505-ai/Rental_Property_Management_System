@@ -53,6 +53,7 @@ public class RentalInvoiceDraftService {
     public RentalInvoicePeriod period(UUID contractId, UUID roomId, UUID propertyId, int periodNumber,
             Authentication authentication) {
         var context = rental.fetch(contractId, roomId, propertyId, periodNumber, authentication);
+        context = context.withApplicableFees(ApplicableFeeSet.validate(context));
         var history = invoices.findByContractIdAndRoomIdAndPropertyIdAndRentalPeriodNumberOrderByCreatedAtDesc(
                 contractId.toString(), roomId.toString(), propertyId.toString(), periodNumber);
         return new RentalInvoicePeriod(context, invoiceService.responses(history));
@@ -60,17 +61,21 @@ public class RentalInvoiceDraftService {
 
     public InvoiceResponse create(UUID contractId, UUID roomId, UUID propertyId, int periodNumber,
             UUID replacesInvoiceId, Authentication authentication) {
-        return create(contractId, roomId, propertyId, periodNumber, replacesInvoiceId, Set.of(), authentication);
+        return create(contractId, roomId, propertyId, periodNumber, replacesInvoiceId, null, authentication);
     }
 
-    // Callers must obtain applicable codes from rental terms or business configuration.
+    // A supplied request set is only an assertion against Rental-owned terms.
     public InvoiceResponse create(UUID contractId, UUID roomId, UUID propertyId, int periodNumber,
             UUID replacesInvoiceId, Set<String> applicableFees, Authentication authentication) {
         String actor = BillingAccess.owner(authentication);
         var context = rental.fetch(contractId, roomId, propertyId, periodNumber, authentication);
+        var canonicalFees = ApplicableFeeSet.requireConfirmed(context);
+        if (applicableFees != null && !applicableFees.equals(Set.copyOf(canonicalFees))) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "APPLICABLE_FEES_MISMATCH");
+        }
         var rent = RentCalculator.calculate(context);
         var policy = pricing.atPeriodStart(context.propertyId(), context.periodStart(), authentication);
-        var fees = prepareFees(context, rent, policy, applicableFees);
+        var fees = prepareFees(context, rent, policy, canonicalFees);
 
         String contract = context.contractId().toString();
 
@@ -90,6 +95,7 @@ public class RentalInvoiceDraftService {
             var utilities = sources.charges(context, policy);
             long invoiceAmount = total(rent, fees, utilities);
             var snapshot = (tools.jackson.databind.node.ObjectNode) JSON.valueToTree(context);
+            snapshot.set("applicableFees", JSON.valueToTree(canonicalFees));
             snapshot.set("pricingPolicy", JSON.valueToTree(policy));
             snapshot.set("fees", JSON.valueToTree(fees));
             snapshot.set("utilities", JSON.valueToTree(utilities));
@@ -134,12 +140,14 @@ public class RentalInvoiceDraftService {
     }
 
     private static List<FeeCharge> prepareFees(ContractBillingContext context,
-            RentCalculator.RentCharge rent, PropertyPricingClient.Policy policy, Set<String> applicableFees) {
+            RentCalculator.RentCharge rent, PropertyPricingClient.Policy policy, List<String> applicableFees) {
         long personDays = context.occupants().stream().mapToLong(occupant ->
                 ChronoUnit.DAYS.between(occupant.occupiedFrom(), occupant.occupiedToExclusive())).sum();
 
         var fees = new ArrayList<FeeCharge>();
-        for (String code : applicableFees.stream().sorted().toList()) {
+        for (String code : applicableFees) {
+            // Utility applicability remains isolated in the existing meter calculation.
+            if (ApplicableFeeSet.isMeterUtility(code)) continue;
             var item = policy.items().stream().filter(price -> code.equals(price.chargeCode())).findFirst()
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "APPLICABLE_FEE_PRICE_MISSING"));
             if (!("SERVICE_FEE".equals(item.lineType()) || "OTHER".equals(item.lineType()))) {

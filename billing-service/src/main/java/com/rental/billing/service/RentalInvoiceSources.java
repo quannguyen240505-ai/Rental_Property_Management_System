@@ -60,14 +60,21 @@ class RentalInvoiceSources {
             throw conflict("RENTAL_DRAFT_REPLACEMENT_REQUIRED");
         }
         var snapshot = JSON.readTree(snapshots.getFirst());
-        if (!snapshot.hasNonNull("utilityRevision")) {
+        if (!snapshot.hasNonNull("utilityRevision") || !snapshot.hasNonNull("applicableFees")
+                || !snapshot.hasNonNull("applicableFeesStatus") || !snapshot.hasNonNull("applicableFeesVersion")
+                || !snapshot.hasNonNull("applicableFeesFingerprint")) {
             throw conflict("RENTAL_DRAFT_REPLACEMENT_REQUIRED");
         }
         UUID roomId = UUID.fromString(invoice.getRoomId());
         meters.lockRoom(roomId);
         var context = rental.fetch(UUID.fromString(invoice.getContractId()), roomId,
                 UUID.fromString(invoice.getPropertyId()), invoice.getRentalPeriodNumber(), actor);
-        if (!context.contextFingerprint().equals(snapshot.path("contextFingerprint").asString())) {
+        var canonicalFees = ApplicableFeeSet.requireConfirmed(context);
+        if (!context.contextFingerprint().equals(snapshot.path("contextFingerprint").asString())
+                || !JSON.valueToTree(canonicalFees).equals(snapshot.path("applicableFees"))
+                || !context.applicableFeesStatus().equals(snapshot.path("applicableFeesStatus").asString())
+                || context.applicableFeesVersion() != snapshot.path("applicableFeesVersion").asLong()
+                || !context.applicableFeesFingerprint().equals(snapshot.path("applicableFeesFingerprint").asString())) {
             throw conflict("RENTAL_DRAFT_SOURCE_CHANGED");
         }
         var policy = pricing.atPeriodStart(context.propertyId(), context.periodStart(), actor);

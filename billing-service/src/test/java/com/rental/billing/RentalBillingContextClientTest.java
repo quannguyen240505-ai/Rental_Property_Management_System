@@ -35,7 +35,9 @@ class RentalBillingContextClientTest {
              "rentAmount":3100000,"termsVersion":1,"occupants":[
               {"occupantId":"66666666-6666-4666-8666-666666666666","occupiedFrom":"2026-03-01","occupiedToExclusive":"2026-03-15"},
               {"occupantId":"55555555-5555-4555-8555-555555555555","occupiedFrom":"2026-02-28","occupiedToExclusive":"2026-03-15"}],
-             "contextFingerprint":"%s"}
+             "contextFingerprint":"%s","applicableFees":["PARKING","INTERNET_WASTE"],
+             "applicableFeesStatus":"CONFIRMED","applicableFeesVersion":1,
+             "applicableFeesFingerprint":"e4df12f89de21f63957d987fc0613465eb772345168824bedf43f0c14c04aefc"}
             """.formatted(CONTRACT, PROPERTY, ROOM, USER, FINGERPRINT);
 
     private final AtomicInteger status = new AtomicInteger(200);
@@ -75,6 +77,10 @@ class RentalBillingContextClientTest {
         for (String role : List.of("OWNER", "STAFF")) {
             var context = client.fetch(CONTRACT, ROOM, PROPERTY, 2, actor(role));
             assertEquals(FINGERPRINT, context.contextFingerprint());
+            assertEquals(List.of("PARKING", "INTERNET_WASTE"), context.applicableFees());
+            assertEquals("CONFIRMED", context.applicableFeesStatus());
+            assertEquals(1L, context.applicableFeesVersion());
+            assertEquals("e4df12f89de21f63957d987fc0613465eb772345168824bedf43f0c14c04aefc", context.applicableFeesFingerprint());
             assertEquals("GET /api/contracts/" + CONTRACT + "/billing-context?periodNumber=2", request.get());
             assertEquals("Bearer user-" + role, authorization.get());
         }

@@ -81,6 +81,39 @@ abstract class MySqlIntegrationTestSupport {
         workers = Executors.newFixedThreadPool(2);
     }
 
+    @Autowired private com.rental.billing.repository.InvoiceRepository historicalInvoices;
+    @Autowired private com.rental.billing.repository.InvoiceLineRepository historicalLines;
+    @Autowired private com.rental.billing.notification.FinanceNotifications historicalNotifications;
+
+    // Seed pre-existing monthly records directly in the isolated test database.
+    protected com.rental.billing.dto.InvoiceResponse seedHistoricalDraft(
+            com.rental.billing.dto.InvoiceRequest request, Authentication actor) {
+        return newTransaction().execute(status -> {
+            long total = request.lines().stream().mapToLong(line ->
+                    line.quantity().multiply(java.math.BigDecimal.valueOf(line.unitPrice())).longValueExact()).sum();
+            var invoice = new com.rental.billing.entity.Invoice(request.propertyId().toString(),
+                    request.roomId().toString(), request.contractId().toString(), request.tenantUserId().toString(),
+                    request.billingPeriod(), total, actor.getName(),
+                    request.replacesInvoiceId() == null ? null : request.replacesInvoiceId().toString());
+            historicalInvoices.saveAndFlush(invoice);
+            var lines = request.lines().stream().map(line -> new com.rental.billing.entity.InvoiceLine(
+                    invoice, line.lineType(), line.description(), line.quantity(), line.unitPrice())).toList();
+            historicalLines.saveAllAndFlush(lines);
+            return com.rental.billing.dto.InvoiceResponse.fromEntity(invoice, lines);
+        });
+    }
+
+    protected com.rental.billing.dto.InvoiceResponse issueHistoricalFixture(UUID id, Authentication actor) {
+        return newTransaction().execute(status -> {
+            var invoice = historicalInvoices.findById(id.toString()).orElseThrow();
+            invoice.issue(com.rental.billing.entity.Invoice.businessDate());
+            historicalInvoices.flush();
+            historicalNotifications.invoiceIssued(invoice);
+            return com.rental.billing.dto.InvoiceResponse.fromEntity(invoice,
+                    historicalLines.findByInvoice_IdOrderByIdAsc(invoice.getId()));
+        });
+    }
+
     protected void seedHistoricalManualPayment(UUID invoiceId, long amount, String method, String reference) {
         String id = invoiceId.toString();
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> {

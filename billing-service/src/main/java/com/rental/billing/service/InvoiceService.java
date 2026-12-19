@@ -27,7 +27,7 @@ public class InvoiceService {
 
     private final InvoiceRepository invoiceRepository;
     private final InvoiceLineRepository lineRepository;
-    private final InvoiceContractVerifier contractVerifier;
+
 
     private final MeterPropertyVerifier property;
     private final FinanceNotifications notifications;
@@ -40,7 +40,7 @@ public class InvoiceService {
 
         this.invoiceRepository = invoiceRepository;
         this.lineRepository = lineRepository;
-        this.contractVerifier = contractVerifier;
+
         this.property = property;
         this.notifications = notifications;
         this.rentalSources = rentalSources;
@@ -53,77 +53,7 @@ public class InvoiceService {
 
         requireOwner(authentication);
 
-        String createdBy = authentication.getName();
-
-        try {
-            UUID.fromString(createdBy);
-        } catch (IllegalArgumentException ex) {
-            throw new ResponseStatusException(
-                    HttpStatus.UNAUTHORIZED,
-                    "Token phải có sub là UUID người dùng");
-        }
-
-        String contractId = request.contractId().toString();
-
-        UUID replacementSource = request.replacesInvoiceId();
-        if (replacementSource != null) {
-            verifyReplacementSource(replacementSource, contractId,
-                    source -> request.billingPeriod().equals(source.getBillingPeriod()));
-        }
-        if (invoiceRepository.existsByContractIdAndBillingPeriodAndStatusNot(
-                contractId, request.billingPeriod(), InvoiceStatus.CANCELLED)) {
-            throw duplicateInvoice();
-        }
-        if (replacementSource == null
-                && invoiceRepository.existsByContractIdAndBillingPeriod(contractId, request.billingPeriod())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "REPLACEMENT_SOURCE_REQUIRED");
-        }
-
-        contractVerifier.verify(request);
-
-        Invoice invoice;
-        List<InvoiceLine> lines;
-
-        try {
-            long totalAmount = 0;
-
-            for (var line : request.lines()) {
-                long amount = line.quantity()
-                        .multiply(java.math.BigDecimal.valueOf(
-                                line.unitPrice()))
-                        .longValueExact();
-
-                totalAmount = Math.addExact(totalAmount, amount);
-            }
-
-            invoice = new Invoice(
-                    request.propertyId().toString(),
-                    request.roomId().toString(),
-                    contractId,
-                    request.tenantUserId().toString(),
-                    request.billingPeriod(),
-                    totalAmount,
-                    createdBy,
-                    replacementSource == null ? null : replacementSource.toString());
-
-            lines = request.lines().stream()
-                    .map(line -> new InvoiceLine(
-                            invoice,
-                            line.lineType(),
-                            line.description(),
-                            line.quantity(),
-                            line.unitPrice()))
-                    .toList();
-
-        } catch (ArithmeticException | IllegalArgumentException ex) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Khoản thu không hợp lệ: thành tiền phải là "
-                    + "số nguyên VND và không vượt giới hạn lưu trữ",
-                    ex);
-        }
-
-        return persistDraft(invoice, lines);
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "LEGACY_INVOICE_CREATION_DISABLED");
     }
 
     InvoiceResponse persistDraft(Invoice invoice, List<InvoiceLine> lines) {
@@ -253,7 +183,7 @@ public class InvoiceService {
         }
 
         if (invoice.getRentalPeriodNumber() == null) {
-            contractVerifier.verify(invoice);
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "LEGACY_INVOICE_CREATION_DISABLED");
         } else {
             rentalSources.validateForIssue(invoice, authentication);
         }
