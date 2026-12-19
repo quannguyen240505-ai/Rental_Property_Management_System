@@ -20,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class InvoiceMySqlIT extends MySqlIntegrationTestSupport {
 
     @Test
-    void concurrentDuplicateInvoiceCreatesOnlyOneInvoiceAndLine() throws Exception {
+    void concurrentLegacyRequestsCannotCreateInvoicesOrLines() throws Exception {
         InvoiceRequest request = invoiceRequest("Integration test rent");
         CountDownLatch ready = new CountDownLatch(2);
         CountDownLatch start = new CountDownLatch(1);
@@ -39,10 +39,10 @@ class InvoiceMySqlIT extends MySqlIntegrationTestSupport {
                 second.get(15, TimeUnit.SECONDS)));
         results.sort(Integer::compareTo);
 
-        assertEquals(List.of(201, 409), results);
-        assertEquals(1L, count(
+        assertEquals(List.of(409, 409), results);
+        assertEquals(0L, count(
                 "SELECT COUNT(*) FROM invoices WHERE property_id = ?", propertyId));
-        assertEquals(1L, count("""
+        assertEquals(0L, count("""
                 SELECT COUNT(*) FROM invoice_lines l
                 JOIN invoices i ON i.id = l.invoice_id
                 WHERE i.property_id = ?
@@ -62,7 +62,7 @@ class InvoiceMySqlIT extends MySqlIntegrationTestSupport {
         try {
             DataIntegrityViolationException exception = assertThrows(
                     DataIntegrityViolationException.class,
-                    () -> invoices.create(invoiceRequest(rejectedDescription), owner));
+                    () -> seedHistoricalDraft(invoiceRequest(rejectedDescription), owner));
 
             StringBuilder causes = new StringBuilder();
             for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
@@ -88,7 +88,7 @@ class InvoiceMySqlIT extends MySqlIntegrationTestSupport {
     @Test
     void cancellationIsImmutableAndBlocksReplacementIssueAndPayment() {
         var request = invoiceRequest("Retained line");
-        var draft = invoices.create(request, owner);
+        var draft = seedHistoricalDraft(request, owner);
         UUID id = UUID.fromString(draft.id());
         var cancelled = invoices.cancel(id, "  Incorrect draft  ", owner);
         assertEquals(com.rental.billing.entity.InvoiceStatus.CANCELLED, cancelled.status());
@@ -106,8 +106,8 @@ class InvoiceMySqlIT extends MySqlIntegrationTestSupport {
     }
 
     @Test
-    void concurrentIssueAndCancelPermitExactlyOneTransition() throws Exception {
-        UUID id = UUID.fromString(invoices.create(invoiceRequest("Race"), owner).id());
+    void concurrentLegacyIssueIsRejectedAndCancelRemainsAvailable() throws Exception {
+        UUID id = UUID.fromString(seedHistoricalDraft(invoiceRequest("Race"), owner).id());
         var start = new java.util.concurrent.CyclicBarrier(2);
         var issue = workers.submit(() -> {
             start.await(10, TimeUnit.SECONDS);
@@ -119,7 +119,8 @@ class InvoiceMySqlIT extends MySqlIntegrationTestSupport {
         });
         int issued = issue.get(15, TimeUnit.SECONDS);
         int cancelled = cancel.get(15, TimeUnit.SECONDS);
-        assertTrue((issued == 200 && cancelled == 409) || (issued == 409 && cancelled == 200));
+        assertEquals(409, issued);
+        assertEquals(200, cancelled);
         var saved = invoices.findById(id, owner);
         assertEquals(issued == 200 ? "ISSUED" : "CANCELLED", saved.status().name());
         assertEquals(1, saved.lines().size());
@@ -131,8 +132,8 @@ class InvoiceMySqlIT extends MySqlIntegrationTestSupport {
     }
 
     @Test
-    void issuesAnExistingDraftUsingTheActualIssueDateAndKeepsItOnRetry() {
-        var draft = invoices.create(invoiceRequest("Existing draft"), owner);
+    void historicalUnissuedDraftCannotBypassRentalValidation() {
+        var draft = seedHistoricalDraft(invoiceRequest("Existing draft"), owner);
         assertNull(draft.issueDate());
         assertNull(draft.dueDate());
         assertNull(jdbc.queryForObject("SELECT due_date FROM invoices WHERE id = ?", LocalDate.class, draft.id()));
@@ -141,16 +142,15 @@ class InvoiceMySqlIT extends MySqlIntegrationTestSupport {
 
         UUID id = UUID.fromString(draft.id());
         assertNull(invoices.findById(id, owner).dueDate());
-        var issued = invoices.issue(id, owner);
-        assertEquals(issued.issueDate().plusDays(5), issued.dueDate());
-        assertEquals(409, status(() -> invoices.issue(id, owner)));
-        assertEquals(issued.dueDate(), invoices.findById(id, owner).dueDate());
+        assertEquals("LEGACY_INVOICE_CREATION_DISABLED", assertThrows(ResponseStatusException.class,
+                () -> invoices.issue(id, owner)).getReason());
+        assertNull(invoices.findById(id, owner).issueDate());
     }
 
     @Test
     void historicalInvoiceKeepsItsStoredDueDateAndLedger() {
-        UUID id = UUID.fromString(invoices.create(invoiceRequest("Historical invoice"), owner).id());
-        var issued = invoices.issue(id, owner);
+        UUID id = UUID.fromString(seedHistoricalDraft(invoiceRequest("Historical invoice"), owner).id());
+        var issued = issueHistoricalFixture(id, owner);
         seedHistoricalManualPayment(id, 40L, "CASH", "historical-receipt");
         LocalDate historicalDue = issued.issueDate().minusDays(1);
         jdbc.update("UPDATE invoices SET due_date = ? WHERE id = ?", historicalDue, id.toString());

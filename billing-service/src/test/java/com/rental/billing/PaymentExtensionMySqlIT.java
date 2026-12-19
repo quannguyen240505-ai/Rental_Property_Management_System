@@ -57,7 +57,7 @@ class PaymentExtensionMySqlIT extends MySqlIntegrationTestSupport {
         assertStatus(403, () -> extensions.request(id, "Reason", future, foreign));
         assertStatus(403, () -> extensions.history(id, foreign));
         assertStatus(409, () -> request(id));
-        var issued = invoices.issue(id, owner);
+        var issued = issueHistoricalFixture(id, owner);
         assertStatus(400, () -> extensions.request(id, " ", future, tenant));
         assertStatus(400, () -> extensions.request(id, "x".repeat(501), future, tenant));
         assertStatus(400, () -> extensions.request(id, "Reason", null, tenant));
@@ -246,10 +246,10 @@ class PaymentExtensionMySqlIT extends MySqlIntegrationTestSupport {
 
     @Test
     void businessOwnerCanReviewExtensionsAcrossProperties() {
-        var otherPropertyInvoice = invoices.create(new InvoiceRequest(UUID.randomUUID(), UUID.randomUUID(),
+        var otherPropertyInvoice = seedHistoricalDraft(new InvoiceRequest(UUID.randomUUID(), UUID.randomUUID(),
                 UUID.randomUUID(), UUID.fromString(tenant.getName()), "2026-12",
                 List.of(new InvoiceLineRequest(InvoiceLineType.RENT, "Other property", BigDecimal.ONE, 100L))), owner);
-        UUID id = id(invoices.issue(id(otherPropertyInvoice), owner));
+        UUID id = id(issueHistoricalFixture(id(otherPropertyInvoice), owner));
         otherPropertyInvoiceId = id;
         var pending = request(id);
         assertEquals(Status.APPROVED, extensions.review(id, pending.id(), Decision.APPROVED, "Agreed", owner).status());
@@ -362,12 +362,12 @@ class PaymentExtensionMySqlIT extends MySqlIntegrationTestSupport {
     }
 
     private InvoiceResponse draft() {
-        return invoices.create(new InvoiceRequest(UUID.fromString(propertyId), UUID.fromString(roomId),
+        return seedHistoricalDraft(new InvoiceRequest(UUID.fromString(propertyId), UUID.fromString(roomId),
                 UUID.randomUUID(), UUID.fromString(tenant.getName()), "2026-11",
                 List.of(new InvoiceLineRequest(InvoiceLineType.RENT, "Rent", BigDecimal.ONE, 100L))), owner);
     }
 
-    private InvoiceResponse issue() { return invoices.issue(id(draft()), owner); }
+    private InvoiceResponse issue() { return issueHistoricalFixture(id(draft()), owner); }
     private UUID id(InvoiceResponse invoice) { return UUID.fromString(invoice.id()); }
     private tools.jackson.databind.JsonNode extensionEvent(UUID invoiceId, String type) {
         return tools.jackson.databind.json.JsonMapper.builder().build().readTree(jdbc.queryForObject("""

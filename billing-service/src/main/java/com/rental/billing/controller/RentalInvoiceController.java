@@ -46,6 +46,6 @@ class RentalInvoiceController {
     @ResponseStatus(HttpStatus.CREATED)
     InvoiceResponse create(@Valid @RequestBody DraftRequest request, Authentication actor) {
         return service.create(request.contractId(), request.roomId(), request.propertyId(), request.periodNumber(),
-                request.replacesInvoiceId(), request.applicableFees() == null ? Set.of() : request.applicableFees(), actor);
+                request.replacesInvoiceId(), request.applicableFees(), actor);
     }
 }

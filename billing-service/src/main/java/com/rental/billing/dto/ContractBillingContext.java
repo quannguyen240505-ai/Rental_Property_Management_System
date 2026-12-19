@@ -22,7 +22,28 @@ public record ContractBillingContext(
         Long rentAmount,
         Integer termsVersion,
         List<OccupancyInterval> occupants,
-        String contextFingerprint) {
+        String contextFingerprint,
+        List<String> applicableFees,
+        String applicableFeesStatus,
+        Long applicableFeesVersion,
+        String applicableFeesFingerprint) {
+
+    // Existing non-billing consumers can still read historical Rental context.
+    public ContractBillingContext(UUID contractId, UUID propertyId, UUID roomId, UUID tenantUserId,
+            String contractStatus, LocalDate startDate, LocalDate endDate, Integer periodNumber,
+            LocalDate periodStart, LocalDate periodEndExclusive, LocalDate billableUntilExclusive,
+            Long rentAmount, Integer termsVersion, List<OccupancyInterval> occupants, String contextFingerprint) {
+        this(contractId, propertyId, roomId, tenantUserId, contractStatus, startDate, endDate, periodNumber,
+                periodStart, periodEndExclusive, billableUntilExclusive, rentAmount, termsVersion, occupants,
+                contextFingerprint, null, null, null, null);
+    }
+
+    public ContractBillingContext withApplicableFees(List<String> canonicalFees) {
+        return new ContractBillingContext(contractId, propertyId, roomId, tenantUserId, contractStatus, startDate,
+                endDate, periodNumber, periodStart, periodEndExclusive, billableUntilExclusive, rentAmount,
+                termsVersion, occupants, contextFingerprint, canonicalFees, applicableFeesStatus,
+                applicableFeesVersion, applicableFeesFingerprint);
+    }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record OccupancyInterval(UUID occupantId, LocalDate occupiedFrom, LocalDate occupiedToExclusive) {}

@@ -466,8 +466,8 @@ class InvoicePaymentCollectionMySqlIT extends MySqlIntegrationTestSupport {
     private UUID createInvoice() {
         var request = new InvoiceRequest(UUID.fromString(propertyId), UUID.fromString(roomId), UUID.randomUUID(),
                 tenantId, "2026-12", List.of(new InvoiceLineRequest(InvoiceLineType.RENT, "Rent", BigDecimal.ONE, 100L)));
-        UUID id = UUID.fromString(invoices.create(request, owner).id());
-        invoices.issue(id, owner);
+        UUID id = UUID.fromString(seedHistoricalDraft(request, owner).id());
+        issueHistoricalFixture(id, owner);
         return id;
     }
 

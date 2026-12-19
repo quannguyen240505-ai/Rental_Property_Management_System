@@ -50,8 +50,8 @@ class PaymentInternalApiMySqlIT extends MySqlIntegrationTestSupport {
     private UUID createIssuedInvoice(UUID tenantUserId) {
         var request = new InvoiceRequest(UUID.fromString(propertyId), UUID.fromString(roomId), UUID.randomUUID(),
                 tenantUserId, "2026-12", List.of(new InvoiceLineRequest(InvoiceLineType.RENT, "Internal API IT", BigDecimal.ONE, 1000L)));
-        UUID created = UUID.fromString(invoices.create(request, owner).id());
-        invoices.issue(created, owner);
+        UUID created = UUID.fromString(seedHistoricalDraft(request, owner).id());
+        issueHistoricalFixture(created, owner);
         return created;
     }
 
@@ -213,11 +213,11 @@ class PaymentInternalApiMySqlIT extends MySqlIntegrationTestSupport {
 
     @Test
     void issuingAnInvoiceAndEnqueuingNotificationRollBackTogether() {
-        UUID draft = UUID.fromString(invoices.create(new InvoiceRequest(UUID.fromString(propertyId),
+        UUID draft = UUID.fromString(seedHistoricalDraft(new InvoiceRequest(UUID.fromString(propertyId),
                 UUID.randomUUID(), UUID.randomUUID(), tenant, "2026-12",
                 List.of(new InvoiceLineRequest(InvoiceLineType.RENT, "Rollback", BigDecimal.ONE, 1000L))), owner).id());
         String eventId = newTransaction().execute(status -> {
-            invoices.issue(draft, owner);
+            issueHistoricalFixture(draft, owner);
             var pending = notificationBodies(draft, "INVOICE_ISSUED");
             assertEquals(1, pending.size());
             status.setRollbackOnly();
@@ -225,7 +225,7 @@ class PaymentInternalApiMySqlIT extends MySqlIntegrationTestSupport {
         });
         assertEquals("DRAFT", invoices.findById(draft, owner).status().name());
         assertTrue(notificationBodies(draft, "INVOICE_ISSUED").isEmpty());
-        invoices.issue(draft, owner);
+        issueHistoricalFixture(draft, owner);
         var committed = notificationBodies(draft, "INVOICE_ISSUED");
         assertEquals(1, committed.size());
         assertEquals(eventId, JSON.readTree(committed.getFirst()).path("eventId").asText());

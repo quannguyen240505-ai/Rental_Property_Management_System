@@ -36,7 +36,7 @@ class InvoicePaymentReservationMySqlIT extends MySqlIntegrationTestSupport {
     @BeforeEach
     void fixture() {
         tenant = UUID.randomUUID();
-        invoice = UUID.fromString(invoices.create(new InvoiceRequest(UUID.fromString(propertyId),
+        invoice = UUID.fromString(seedHistoricalDraft(new InvoiceRequest(UUID.fromString(propertyId),
                 UUID.fromString(roomId), UUID.randomUUID(), tenant, "2026-12",
                 List.of(new InvoiceLineRequest(InvoiceLineType.RENT, "IT rent", BigDecimal.ONE, 1000L))), owner).id());
     }
@@ -46,7 +46,7 @@ class InvoicePaymentReservationMySqlIT extends MySqlIntegrationTestSupport {
         var draft = reservations.reserve(request(1000));
         assertEquals(REJECTED, draft.status());
         assertEquals("INVOICE_NOT_PAYABLE", draft.resolutionReason());
-        invoices.issue(invoice, owner);
+        issueHistoricalFixture(invoice, owner);
         assertEquals(draft, reservations.reserve(draft.request()));
         var wrongTenant = new Request(invoice, UUID.randomUUID(), UUID.randomUUID(), 1000, "VND");
         assertEquals(403, assertThrows(ResponseStatusException.class,
@@ -76,16 +76,16 @@ class InvoicePaymentReservationMySqlIT extends MySqlIntegrationTestSupport {
 
     @Test
     void concurrentCheckoutsAndDirectInsertsCannotCreateTwoActiveReservations() throws Exception {
-        invoices.issue(invoice, owner);
+        issueHistoricalFixture(invoice, owner);
         var results = race(() -> reservations.reserve(request(1000)), () -> reservations.reserve(request(1000)));
         assertEquals(1, results.stream().filter(row -> row.status() == RESERVED).count());
         assertEquals(1, results.stream().filter(row -> row.status() == REJECTED && row.reservedAmount() == 0).count());
         var winner = results.stream().filter(row -> row.status() == RESERVED).findFirst().orElseThrow();
         assertThrows(DuplicateKeyException.class, () -> insertDirect(invoice, UUID.randomUUID()));
-        UUID otherInvoice = UUID.fromString(invoices.create(new InvoiceRequest(UUID.fromString(propertyId),
+        UUID otherInvoice = UUID.fromString(seedHistoricalDraft(new InvoiceRequest(UUID.fromString(propertyId),
                 UUID.fromString(roomId), UUID.randomUUID(), tenant, "2026-12",
                 List.of(new InvoiceLineRequest(InvoiceLineType.RENT, "other", BigDecimal.ONE, 1000L))), owner).id());
-        invoices.issue(otherInvoice, owner);
+        issueHistoricalFixture(otherInvoice, owner);
         assertThrows(DuplicateKeyException.class, () -> insertDirect(otherInvoice, winner.request().paymentTransactionId()));
         assertEquals(1, count("SELECT COUNT(*) FROM invoice_payment_reservations WHERE active_invoice_id=?", invoice.toString()));
         assertEquals(0, ledgerCount());
@@ -93,7 +93,7 @@ class InvoicePaymentReservationMySqlIT extends MySqlIntegrationTestSupport {
 
     @Test
     void manualAndReservationRaceNeverPostBothAndKeepsDeferredEvidence() throws Exception {
-        invoices.issue(invoice, owner);
+        issueHistoricalFixture(invoice, owner);
         var approval = approvals.approve(invoice, UUID.randomUUID(),
                 new com.rental.billing.service.PartialPaymentApprovalService.Request(300L, "Test agreement"), owner);
         var manualRequest = new ManualInvoicePaymentService.Request(300L, ManualInvoicePaymentService.Method.BANK_TRANSFER,
@@ -122,7 +122,7 @@ class InvoicePaymentReservationMySqlIT extends MySqlIntegrationTestSupport {
 
     @Test
     void existingReservationBlocksLedgerAndRetainsEvidenceExactlyOnce() {
-        invoices.issue(invoice, owner);
+        issueHistoricalFixture(invoice, owner);
         reservations.reserve(request(1000));
         var manualRequest = manualRequest(200);
         for (int i = 0; i < 2; i++) {
@@ -141,7 +141,7 @@ class InvoicePaymentReservationMySqlIT extends MySqlIntegrationTestSupport {
 
     @Test
     void manualFirstRechecksRemainingAmountAndPaidCannotReserve() {
-        invoices.issue(invoice, owner);
+        issueHistoricalFixture(invoice, owner);
         seedHistoricalManualPayment(invoice, 300, "BANK_TRANSFER", "historical-partial");
         assertEquals(REJECTED, reservations.reserve(request(1000)).status());
         var remaining = reservations.reserve(request(700));
@@ -159,7 +159,7 @@ class InvoicePaymentReservationMySqlIT extends MySqlIntegrationTestSupport {
 
     @Test
     void releasesOnlyBeforePrepareOrWithMatchingTerminalZeroFundsEvidence() {
-        invoices.issue(invoice, owner);
+        issueHistoricalFixture(invoice, owner);
         var initial = reservations.reserve(request(1000));
         var released = reservations.releaseBeforeCheckout(initial.request().paymentTransactionId(), initial.reservationId());
         assertEquals(RELEASED, released.status());
@@ -192,7 +192,7 @@ class InvoicePaymentReservationMySqlIT extends MySqlIntegrationTestSupport {
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void prepareAndReleaseAreSerializedOnTheSameInvoice(boolean prepareFirst) throws Exception {
-        invoices.issue(invoice, owner);
+        issueHistoricalFixture(invoice, owner);
         var initial = reservations.reserve(request(1000));
         UUID tx = initial.request().paymentTransactionId();
         UUID id = initial.reservationId();

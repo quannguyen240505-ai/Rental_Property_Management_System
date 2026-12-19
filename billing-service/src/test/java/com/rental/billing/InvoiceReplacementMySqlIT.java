@@ -35,10 +35,10 @@ class InvoiceReplacementMySqlIT extends MySqlIntegrationTestSupport {
     @Autowired ManualInvoicePaymentService payments;
 
     @Test
-    void cancelledHistorySurvivesSuccessiveReplacementsAndOnlyIssuedInvoiceCounts() throws Exception {
+    void legacyApiRejectsReplacementAndHistoricalReplacementChainRemainsReadable() throws Exception {
         UUID tenantId = UUID.randomUUID();
         var tenant = auth(tenantId, "TENANT");
-        var initial = invoices.create(request(UUID.randomUUID(), tenantId, "2026-11", null, "Original rent"), owner);
+        var initial = seedHistoricalDraft(request(UUID.randomUUID(), tenantId, "2026-11", null, "Original rent"), owner);
         assertEquals(InvoiceStatus.DRAFT, initial.status());
         assertNull(initial.replacesInvoiceId());
         var cancelled = invoices.cancel(id(initial), "Incorrect lines", owner);
@@ -49,9 +49,11 @@ class InvoiceReplacementMySqlIT extends MySqlIntegrationTestSupport {
                  "billingPeriod":"2026-11","replacesInvoiceId":"%s",
                  "lines":[{"lineType":"RENT","description":"Corrected rent","quantity":1,"unitPrice":150}]}
                 """.formatted(propertyId, roomId, initial.contractId(), tenantId, initial.id())))
-                .andExpect(status().isCreated());
-        var first = invoices.list(UUID.fromString(initial.contractId()), "2026-11", owner).stream()
-                .filter(invoice -> invoice.status() == InvoiceStatus.DRAFT).findFirst().orElseThrow();
+                .andExpect(status().isConflict());
+        assertEquals(1, invoices.list(UUID.fromString(initial.contractId()), "2026-11", owner).size());
+        var first = seedHistoricalDraft(new InvoiceRequest(UUID.fromString(propertyId), UUID.fromString(roomId),
+                UUID.fromString(initial.contractId()), tenantId, "2026-11", id(initial),
+                List.of(new InvoiceLineRequest(InvoiceLineType.RENT, "Corrected rent", BigDecimal.ONE, 150L))), owner);
         assertNotEquals(initial.id(), first.id());
         assertEquals(initial.id(), first.replacesInvoiceId());
         assertEquals(150L, first.totalAmount());
@@ -66,14 +68,14 @@ class InvoiceReplacementMySqlIT extends MySqlIntegrationTestSupport {
 
         var cancelledFirst = invoices.cancel(id(first), "Second correction", owner);
         expectStatus(409, () -> invoices.create(replace(initial, "Used predecessor"), owner));
-        var second = invoices.create(replace(first, "Final rent"), owner);
+        var second = seedHistoricalDraft(replace(first, "Final rent"), owner);
         assertEquals(first.id(), second.replacesInvoiceId());
         assertEquals(cancelledFirst, invoices.findById(id(first), owner));
         assertEquals(3, invoices.list(UUID.fromString(initial.contractId()), "2026-11", owner).size());
         assertEquals(List.of(), accounts.mine(0, 20, tenant).content());
         assertEquals(0L, accounts.debts(tenant, true).outstandingAmount());
         expectStatus(403, () -> invoices.findById(id(initial), tenant));
-        var issued = invoices.issue(id(second), owner);
+        var issued = issueHistoricalFixture(id(second), owner);
         assertEquals(issued.issueDate().plusDays(5), issued.dueDate());
         assertEquals(issued.dueDate(), issued.originalDueDate());
         assertEquals(List.of(issued), accounts.mine(0, 20, tenant).content());
@@ -82,15 +84,16 @@ class InvoiceReplacementMySqlIT extends MySqlIntegrationTestSupport {
     }
 
     @Test
-    void concurrentReplacementPermitsOneWinnerAndDbRejectsAnotherActiveStatus() throws Exception {
+    void concurrentLegacyReplacementRequestsAreRejectedAndHistoricalDbConstraintRemains() throws Exception {
         var source = cancelledDraft();
         var request = replace(source, "Concurrent replacement");
         var start = new CyclicBarrier(2);
         var first = workers.submit(() -> { start.await(10, TimeUnit.SECONDS); return createStatus(request); });
         var second = workers.submit(() -> { start.await(10, TimeUnit.SECONDS); return createStatus(request); });
         var results = List.of(first.get(18, TimeUnit.SECONDS), second.get(18, TimeUnit.SECONDS)).stream().sorted().toList();
-        assertEquals(List.of(201, 409), results);
-        assertEquals(1L, count("SELECT COUNT(*) FROM invoices WHERE replaces_invoice_id = ?", source.id()));
+        assertEquals(List.of(409, 409), results);
+        assertEquals(0L, count("SELECT COUNT(*) FROM invoices WHERE replaces_invoice_id = ?", source.id()));
+        seedHistoricalDraft(request, owner);
         var duplicate = assertThrows(DuplicateKeyException.class, () -> jdbc.update("""
                 INSERT INTO invoices (id, property_id, room_id, contract_id, tenant_user_id, billing_period,
                     status, total_amount, paid_amount, created_by)
@@ -103,8 +106,8 @@ class InvoiceReplacementMySqlIT extends MySqlIntegrationTestSupport {
     @Test
     void rejectsAllPublishedStatesAndKeepsActivePeriodOccupied() {
         var source = cancelledDraft();
-        var draft = invoices.create(replace(source, "Replacement to issue"), owner);
-        var issued = invoices.issue(id(draft), owner);
+        var draft = seedHistoricalDraft(replace(source, "Replacement to issue"), owner);
+        var issued = issueHistoricalFixture(id(draft), owner);
         assertBlocked(issued, source, InvoiceStatus.ISSUED);
         seedHistoricalManualPayment(id(draft), 50, "CASH", "historical-partial");
         assertBlocked(issued, source, InvoiceStatus.PARTIALLY_PAID);
@@ -119,16 +122,16 @@ class InvoiceReplacementMySqlIT extends MySqlIntegrationTestSupport {
         var source = cancelledDraft();
         var tenantId = UUID.fromString(source.tenantUserId());
         var contractId = UUID.fromString(source.contractId());
-        expectStatus(400, () -> invoices.create(request(UUID.randomUUID(), tenantId, source.billingPeriod(),
+        expectStatus(409, () -> invoices.create(request(UUID.randomUUID(), tenantId, source.billingPeriod(),
                 id(source), "Foreign contract"), owner));
-        expectStatus(400, () -> invoices.create(request(contractId, tenantId, "2026-12",
+        expectStatus(409, () -> invoices.create(request(contractId, tenantId, "2026-12",
                 id(source), "Foreign period"), owner));
         expectStatus(409, () -> invoices.create(request(contractId, tenantId, source.billingPeriod(),
                 null, "Missing source"), owner));
         var replacement = replace(source, "Valid replacement");
         expectStatus(403, () -> invoices.create(replacement, auth(tenantId, "TENANT")));
         expectStatus(403, () -> invoices.create(replacement, auth(UUID.randomUUID(), "STAFF")));
-        var saved = invoices.create(replacement, owner);
+        var saved = seedHistoricalDraft(replacement, owner);
         expectStatus(403, () -> invoices.issue(id(saved), auth(UUID.randomUUID(), "STAFF")));
         expectStatus(409, () -> invoices.create(replacement, owner));
     }
@@ -140,10 +143,10 @@ class InvoiceReplacementMySqlIT extends MySqlIntegrationTestSupport {
         jdbc.execute("ALTER TABLE invoice_lines ADD CONSTRAINT replacement_test_rollback CHECK (description <> '" + rejected + "')");
         try {
             assertThrows(DataIntegrityViolationException.class,
-                    () -> invoices.create(replace(source, rejected), owner));
+                    () -> seedHistoricalDraft(replace(source, rejected), owner));
             assertEquals(0L, count("SELECT COUNT(*) FROM invoices WHERE replaces_invoice_id = ?", source.id()));
             assertEquals(source, invoices.findById(id(source), owner));
-            assertEquals(source.id(), invoices.create(replace(source, "Retried"), owner).replacesInvoiceId());
+            assertEquals(source.id(), seedHistoricalDraft(replace(source, "Retried"), owner).replacesInvoiceId());
         } finally {
             jdbc.execute("ALTER TABLE invoice_lines DROP CHECK replacement_test_rollback");
         }
@@ -157,7 +160,7 @@ class InvoiceReplacementMySqlIT extends MySqlIntegrationTestSupport {
     }
 
     private InvoiceResponse cancelledDraft() {
-        var invoice = invoices.create(request(UUID.randomUUID(), UUID.randomUUID(), "2026-11", null, "Original"), owner);
+        var invoice = seedHistoricalDraft(request(UUID.randomUUID(), UUID.randomUUID(), "2026-11", null, "Original"), owner);
         return invoices.cancel(id(invoice), "Incorrect draft", owner);
     }
 
