@@ -37,6 +37,7 @@ import tools.jackson.databind.json.JsonMapper;
 @EnableWebSecurity
 public class PropertyWorkloadSecurityConfig {
     private static final String ROOM_IDS = "/internal/properties/{propertyId}/room-ids";
+    private static final String PRICING = "/internal/properties/{propertyId}/pricing";
     private static final String CLIENT = "rental-property-lookup";
     private static final String SCOPE = "SCOPE_property.rooms.read";
     private final JsonMapper json = JsonMapper.builder().build();
@@ -79,6 +80,12 @@ public class PropertyWorkloadSecurityConfig {
                             return new AuthorizationDecision(CLIENT.equals(principal.getName())
                                     && principal.getAuthorities().stream()
                                             .anyMatch(grant -> SCOPE.equals(grant.getAuthority())));
+                        })
+                        .requestMatchers(HttpMethod.GET, PRICING).access((authentication, context) -> {
+                            var principal = authentication.get();
+                            return new AuthorizationDecision("rental-property-pricing".equals(principal.getName())
+                                    && principal.getAuthorities().stream().anyMatch(grant ->
+                                            "SCOPE_property.pricing.read".equals(grant.getAuthority())));
                         })
                         .requestMatchers(HttpMethod.POST, "/internal/rooms/{roomId}/occupy", "/internal/rooms/{roomId}/release")
                         .access((authentication, context) -> {

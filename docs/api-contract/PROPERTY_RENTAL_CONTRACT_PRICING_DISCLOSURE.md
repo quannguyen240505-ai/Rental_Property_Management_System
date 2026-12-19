@@ -7,6 +7,8 @@ Status: BLOCKED pending Rental BE/FE integration (Sáng). Existing OWNER/assigne
 The Property read endpoint `GET /api/properties/{propertyId}/pricing?from=...&to=...` requires OWNER/assigned STAFF. Rental #44 draft/activation DTO has start date and contract rent, with no pricing disclosure or confirmation version check. Public Room DTO only has monthly rent. FE #25/30 contract screens do not present the policy to the tenant before confirmation. A tenant cannot use the management pricing route directly.
 
 ## Minimal API contract for coordination
+Property now offers `GET /internal/properties/{propertyId}/pricing?from=YYYY-MM-DD&to=YYYY-MM-DD` to the `rental-property-pricing` workload (audience `property-service`, scope `property.pricing.read`). Rental selects the policy covering contract `startDate` for preview and owns `applicableFees`; the management route remains OWNER/assigned STAFF only. Auth Registry runtime and cross-service E2E are BLOCKED pending checkpoints.
+
 
 Extend the existing scoped Rental contract detail/draft response with a read-only, applicable pricing preview (or use an existing preview endpoint if Sáng has one). Rental determines `propertyId`, tenant and `startDate` from the authorized contract. Do not accept an arbitrary property or arbitrary tenant identity from the browser. Rental reads exactly `from=startDate`, `to=startDate.plusDays(1)` via an authorized Property call. Existing OWNER/assigned STAFF access can be reused for their workflows; for tenant access, agree the minimum trusted Rental-to-Property read scope with Quân and Thiện. Do not expand management GET authorization to all tenants.
 

@@ -1,6 +1,8 @@
 # Property / Billing pricing contract (FR-06)
 
 ## Read
+Internal workload read: `GET /internal/properties/{propertyId}/pricing?from=YYYY-MM-DD&to=YYYY-MM-DD`. Requires a signed workload JWT for client `rental-property-pricing`, audience `property-service`, and scope `property.pricing.read`. Only this GET route is granted. It returns the same `PricingContract.Response` and uses the same half-open date range and errors as the management read. Property returns policy data; Rental owns `applicableFees`. Billing selects coverage at `periodStart`. Auth Registry registration and cross-service E2E remain BLOCKED pending their checkpoints.
+
 `GET /api/properties/{propertyId}/pricing?from=2026-12-01&to=2027-01-01`
 Forward the original Bearer JWT; OWNER or assigned STAFF only. Dates are ISO LocalDate, half-open `[from,to)`; return every overlapping policy with original validity dates, sorted by effectiveFrom then version. Empty range coverage is represented by `policies: []` or a partial history (never synthesize a zero price). `effectiveTo: null` means open ended.
 
