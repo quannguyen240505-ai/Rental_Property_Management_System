@@ -34,6 +34,7 @@ Auth đọc registry từ `app.workload.clients`. Mỗi mục có `enabled`, `se
 | `rental-billing-settlement` | `billing-service` | `billing.settlements.read` |
 | `rental-payment-settlement` | `payment-service` | `payment.settlements.read` |
 | `rental-property-lifecycle` | `property-service` | `property.rooms.write` |
+| `rental-property-pricing` | `property-service` | `property.pricing.read` |
 
 Mỗi client dùng credential độc lập và mặc định tắt. Auth lưu BCrypt hash qua biến môi trường. Service gọi giữ secret gốc trong cấu hình riêng. [Biến môi trường STS](../setup/WORKLOAD_AUTHENTICATION_TESTING.md)
 
@@ -281,3 +282,34 @@ Property Service chịu trách nhiệm xác minh chữ ký JWT, issuer, audience
 - Failures, Errors, Skipped: 0.
 
 Kiểm thử cấp token và cô lập scope đã hoàn thành. Nghiệm thu Occupy/Release, durable ACK, stale protection và restart recovery được thực hiện tại môi trường tích hợp Rental–Property.
+## 10. Workload Authentication cho Property Pricing
+
+Client `rental-property-pricing` được sử dụng để Rental Service đọc chính sách giá tại Property Service, phục vụ luồng xác nhận các khoản phí áp dụng cho hợp đồng thuê.
+
+| Thuộc tính | Giá trị |
+|---|---|
+| Client ID | `rental-property-pricing` |
+| Audience | `property-service` |
+| Scope | `property.pricing.read` |
+| Trạng thái mặc định | Disabled |
+
+API thuộc phạm vi tích hợp:
+
+`GET /internal/properties/{propertyId}/pricing?from=YYYY-MM-DD&to=YYYY-MM-DD`
+
+### Nguyên tắc phân quyền
+
+- Pricing client sử dụng credential độc lập.
+- Pricing client không được cấp quyền `property.rooms.read` hoặc `property.rooms.write`.
+- Lookup và Lifecycle client không được cấp quyền `property.pricing.read`.
+- Property Service chịu trách nhiệm xác minh Workload JWT và quyền truy cập endpoint.
+- Workload JWT không thay thế quyền nghiệp vụ của OWNER và STAFF.
+- API nội bộ không được công khai qua API Gateway.
+
+### Kết quả kiểm thử ngày 20/12/2026
+
+- Auth Java Regression: 160/160 PASS.
+- Property Pricing Postman Regression: 6 requests, 26/26 assertions PASS.
+- Failures, Errors, Skipped: 0.
+
+Kiểm thử cấp token và cô lập scope tại Auth Service đã hoàn thành. Kiểm thử xác thực tại Property Service và luồng Rental–Property–Billing được thực hiện trong giai đoạn tích hợp.
