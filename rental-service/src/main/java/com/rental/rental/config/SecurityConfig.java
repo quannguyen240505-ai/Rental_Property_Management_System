@@ -82,6 +82,12 @@ public class SecurityConfig {
                                 "/api/contracts/**"
                         ).hasAnyRole("OWNER", "STAFF")
 
+                                                // Applicable fees pricing
+                        .requestMatchers(
+                                HttpMethod.POST,
+                                "/api/contracts/*/applicable-fees/preview",
+                                "/api/contracts/*/applicable-fees/confirm"
+                        ).hasAnyRole("OWNER", "STAFF")
                         // Activate contract: OWNER only
                         .requestMatchers(
                                 HttpMethod.POST,

@@ -81,6 +81,16 @@ public class RentalPropertyActivationService {
                 tenantUserId != null,
                 "Tenant must be linked to an Auth user"
         );
+        require(
+                contract.getApplicableFeesStatus()
+                        == com.rental.rental.entity.ApplicableFeesStatus.CONFIRMED
+                        && contract.getApplicableFees() != null
+                        && contract.getApplicableFeesVersion() != null
+                        && contract.getApplicableFeesVersion() >= 1L
+                        && contract.getApplicableFeesFingerprint() != null
+                        && !contract.getApplicableFeesFingerprint().isBlank(),
+                "APPLICABLE_FEES_NOT_CONFIRMED"
+        );
         validateTermsAndDeposit(contract);
         verifyNoOtherActiveContract(contract);
         Long pending = jdbc.queryForObject("""

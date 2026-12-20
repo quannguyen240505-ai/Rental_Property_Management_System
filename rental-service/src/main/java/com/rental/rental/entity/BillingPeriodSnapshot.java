@@ -98,4 +98,72 @@ public class BillingPeriodSnapshot {
     public Boolean getOccupancyCertified() { return occupancyCertified; }
     public void setOccupancyCertified(Boolean occupancyCertified) { this.occupancyCertified = occupancyCertified; }
 
-}
+    @org.hibernate.annotations.JdbcTypeCode(
+            org.hibernate.type.SqlTypes.JSON)
+    @Column(name = "applicable_fees",
+            columnDefinition = "json")
+    private java.util.List<String> applicableFees;
+    @Enumerated(EnumType.STRING)
+    @Column(name = "applicable_fees_status",
+            nullable = false, length = 16)
+    private ApplicableFeesStatus applicableFeesStatus =
+            ApplicableFeesStatus.UNSPECIFIED;
+    @Column(name = "applicable_fees_version",
+            nullable = false)
+    private Long applicableFeesVersion = 0L;
+    @Column(name = "applicable_fees_fingerprint",
+            columnDefinition = "char(64)")
+    private String applicableFeesFingerprint;
+    public java.util.List<String> getApplicableFees() {
+        return applicableFees == null
+                ? null : java.util.List.copyOf(applicableFees);
+    }
+    public ApplicableFeesStatus getApplicableFeesStatus() {
+        return applicableFeesStatus;
+    }
+    public Long getApplicableFeesVersion() {
+        return applicableFeesVersion;
+    }
+    public String getApplicableFeesFingerprint() {
+        return applicableFeesFingerprint;
+    }    public void captureApplicableFees(RentalContract source) {
+        if (source == null || source != contract) {
+            throw new IllegalArgumentException(
+                    "Snapshot contract mismatch");
+        }
+        if (id != null) {
+            throw new IllegalStateException(
+                    "Persisted snapshot cannot be changed");
+        }
+        if (applicableFeesStatus == ApplicableFeesStatus.CONFIRMED) {
+            throw new IllegalStateException(
+                    "Snapshot fees already captured");
+        }
+        if (source.getApplicableFeesStatus()
+                == ApplicableFeesStatus.UNSPECIFIED) {
+            return;
+        }
+        if (source.getApplicableFeesStatus()
+                != ApplicableFeesStatus.CONFIRMED
+                || source.getApplicableFeesVersion() == null
+                || source.getApplicableFeesVersion() < 1
+                || source.getApplicableFees() == null) {
+            throw new IllegalStateException(
+                    "Invalid contract fee state");
+        }
+        java.util.List<String> canonical =
+                com.rental.rental.service.ApplicableFeesCanonicalizer
+                        .canonicalize(source.getApplicableFees());
+        String fingerprint =
+                com.rental.rental.service.ApplicableFeesCanonicalizer
+                        .fingerprint(canonical);
+        if (!fingerprint.equals(
+                source.getApplicableFeesFingerprint())) {
+            throw new IllegalStateException(
+                    "Contract fee fingerprint mismatch");
+        }
+        this.applicableFees = java.util.List.copyOf(canonical);
+        this.applicableFeesStatus = ApplicableFeesStatus.CONFIRMED;
+        this.applicableFeesVersion = source.getApplicableFeesVersion();
+        this.applicableFeesFingerprint = fingerprint;
+    }}

@@ -51,6 +51,7 @@ public class BillingContextInitializationService {
 
         // Occupancy must be confirmed separately.
         snapshot.setOccupancyCertified(false);
+        snapshot.captureApplicableFees(contract);
 
         snapshots.save(snapshot);
     }

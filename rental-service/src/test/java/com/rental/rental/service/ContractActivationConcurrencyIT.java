@@ -91,6 +91,22 @@ class ContractActivationConcurrencyIT {
                 1_000_000L
         );
 
+        // Existing activation scenarios require an explicitly confirmed fee set.
+        // Empty confirmed fees are distinct from UNSPECIFIED.
+        jdbcTemplate.update(
+                """
+                UPDATE rental_contracts
+                SET applicable_fees = JSON_ARRAY(),
+                    applicable_fees_status = 'CONFIRMED',
+                    applicable_fees_version = 1,
+                    applicable_fees_fingerprint = '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
+                    applicable_fees_confirmed_at = CURRENT_TIMESTAMP(6),
+                    applicable_fees_confirmed_by = ?
+                WHERE id = ?
+                """,
+                bytes(UUID.randomUUID()),
+                bytes(contractId)
+        );
         jdbcTemplate.update(
                 """
                 INSERT INTO contract_deposits

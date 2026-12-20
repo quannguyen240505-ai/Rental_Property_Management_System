@@ -174,7 +174,11 @@ public class ContractBillingContextService {
                         snapshot.getRentAmount(),
                         snapshot.getTermsVersion(),
                         List.copyOf(relevant),
-                        null
+                        null,
+                        snapshot.getApplicableFees(),
+                        snapshot.getApplicableFeesStatus().name(),
+                        snapshot.getApplicableFeesVersion(),
+                        snapshot.getApplicableFeesFingerprint()
                 );
 
         return response.withFingerprint(
