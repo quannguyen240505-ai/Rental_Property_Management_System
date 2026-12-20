@@ -130,7 +130,9 @@ $waClientIds = @(
     'billing-settlement-rental',
     'billing-settlement-payment',
     'rental-billing-settlement',
-    'rental-payment-settlement'
+    'rental-payment-settlement',
+    'rental-property-lifecycle',
+    'rental-property-pricing'
 )
 $waRng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
 try {
@@ -410,3 +412,52 @@ Chạy hai folder:
 - MySQL QA: auth_test_db, port 3307.
 
 Bộ Postman này kiểm tra cấp token, JWT header và claims thông qua decode, OAuth error response và cô lập scope. Không thay thế kiểm thử xác minh chữ ký và thực thi nghiệp vụ tại Property Service.
+## 8. Property Pricing Workload Regression
+
+### 8.1. Điều kiện kiểm thử
+
+- Auth Service đang chạy.
+- Workload Authentication được bật.
+- Client `rental-property-pricing` và `rental-property-lookup` được bật với BCrypt hash cost 12 hợp lệ.
+- RSA signing key và issuer được cấu hình đúng.
+- TTL của token là 300 giây.
+
+### 8.2. Postman Environment
+
+Sử dụng environment Rental Workload - LOCAL.
+
+| Variable | Nội dung |
+|---|---|
+| `rentalPropertyPricingSecret` | Secret gốc của Pricing client |
+| `rentalPropertyPricingToken` | Access token được cấp cho Pricing client |
+| `rentalPropertyLookupSecret` | Secret gốc của Lookup client |
+
+Secret gốc được sử dụng trong Postman Basic Auth. BCrypt hash được cấu hình tại Auth Service. Không commit credential hoặc access token thực tế.
+
+### 8.3. Test cases
+
+Chạy folder WA-PP - Property Pricing Workload regression bằng Collection Runner.
+
+| ID | Nội dung | HTTP | OAuth error |
+|---|---|---|---|
+| WA-PP-01 | Cấp Pricing token hợp lệ | 200 | — |
+| WA-PP-02 | Pricing yêu cầu quyền đọc phòng | 400 | invalid_scope |
+| WA-PP-03 | Pricing yêu cầu quyền ghi phòng | 400 | invalid_scope |
+| WA-PP-04 | Sai audience | 400 | invalid_request |
+| WA-PP-05 | Sai client secret | 401 | invalid_client |
+| WA-PP-06 | Lookup yêu cầu Pricing scope | 400 | invalid_scope |
+
+### 8.4. Kết quả kiểm thử ngày 20/12/2026
+
+- Tổng số request: 6.
+- Tổng số assertions: 26.
+- Passed: 26.
+- Failed: 0.
+- Skipped: 0.
+- Errors: 0.
+- Thời gian thực thi: 4.998 giây.
+- Maven Auth Regression: 160/160 PASS.
+
+Kết quả: PASS.
+
+Bộ kiểm thử xác nhận khả năng cấp token và giới hạn scope tại Auth Service. Kiểm thử xác minh token tại Property Service và tích hợp nghiệp vụ Pricing thuộc giai đoạn tiếp theo.

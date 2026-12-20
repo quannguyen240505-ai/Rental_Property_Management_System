@@ -202,6 +202,12 @@ app:
         audience: property-service
         scopes:
           - property.rooms.write
+      rental-property-pricing:
+        enabled: ${WORKLOAD_AUTH_RENTAL_PROPERTY_PRICING_ENABLED:false}
+        secret-hash: ${WORKLOAD_AUTH_RENTAL_PROPERTY_PRICING_SECRET_HASH:}
+        audience: property-service
+        scopes:
+          - property.pricing.read
 
   bootstrap:
     owner:
