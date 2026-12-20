@@ -6,12 +6,15 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.Locale;
+import java.util.regex.Pattern;
 import java.util.TreeSet;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 final class ApplicableFeeSet {
+    private static final Pattern CHARGE_CODE = Pattern.compile("[A-Z][A-Z0-9_]{0,63}");
+    private static final int MAX_FEES = 100;
+
     private ApplicableFeeSet() {}
 
     static List<String> validate(ContractBillingContext context) {
@@ -42,14 +45,13 @@ final class ApplicableFeeSet {
     }
 
     static List<String> canonicalize(List<String> fees) {
+        if (fees.size() > MAX_FEES) throw invalid();
         var codes = new TreeSet<String>();
         for (String fee : fees) {
-            if (fee == null) throw invalid();
-            String code = fee.trim().toUpperCase(Locale.ROOT);
-            if (!code.matches("[A-Z0-9_]{1,80}")) throw invalid();
-            codes.add(code);
+            if (fee == null || !CHARGE_CODE.matcher(fee).matches() || !codes.add(fee)) {
+                throw invalid();
+            }
         }
-        if (codes.size() > 100) throw invalid();
         return List.copyOf(codes);
     }
 

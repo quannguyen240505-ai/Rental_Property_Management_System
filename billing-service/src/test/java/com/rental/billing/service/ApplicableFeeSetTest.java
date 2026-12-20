@@ -14,9 +14,28 @@ class ApplicableFeeSetTest {
     void canonicalizesAndVerifiesCompactJsonFingerprint() {
         assertEquals(List.of(), ApplicableFeeSet.requireConfirmed(context(List.of(), "CONFIRMED", 1L, EMPTY)));
         assertEquals(List.of("INTERNET_WASTE", "PARKING"), ApplicableFeeSet.requireConfirmed(
-                context(List.of(" parking ", "INTERNET_WASTE", "PARKING"), "CONFIRMED", 1L, TWO)));
+                context(List.of("PARKING", "INTERNET_WASTE"), "CONFIRMED", 1L, TWO)));
         assertEquals(List.of("INTERNET_WASTE", "PARKING"), ApplicableFeeSet.requireConfirmed(
                 context(List.of("PARKING", "INTERNET_WASTE"), "CONFIRMED", 2L, TWO)));
+    }
+
+    @Test
+    void enforcesRentalChargeCodeContract() {
+        var valid = List.of("A", "A0_", "A" + "Z".repeat(63), "ELECTRICITY", "WATER");
+        assertEquals(valid.stream().sorted().toList(), ApplicableFeeSet.canonicalize(valid));
+        for (String invalid : List.of("", "1FEE", "_FEE", "parking", " PARKING", "PARKING ",
+                "FEE-DAY", "FEE DAY", "A" + "Z".repeat(64))) {
+            assertEquals("INVALID_APPLICABLE_FEES_CONTEXT", assertThrows(ResponseStatusException.class,
+                    () -> ApplicableFeeSet.canonicalize(List.of(invalid))).getReason());
+        }
+        assertThrows(ResponseStatusException.class,
+                () -> ApplicableFeeSet.canonicalize(java.util.Arrays.asList((String) null)));
+        assertThrows(ResponseStatusException.class,
+                () -> ApplicableFeeSet.canonicalize(List.of("PARKING", "PARKING")));
+        var hundred = java.util.stream.IntStream.range(0, 100).mapToObj(i -> "FEE_" + i).toList();
+        assertEquals(100, ApplicableFeeSet.canonicalize(hundred).size());
+        assertThrows(ResponseStatusException.class, () -> ApplicableFeeSet.canonicalize(
+                java.util.stream.IntStream.range(0, 101).mapToObj(i -> "FEE_" + i).toList()));
     }
 
     @Test

@@ -125,11 +125,12 @@ class RentalInvoiceDraftMySqlIT extends MySqlIntegrationTestSupport {
 
     @Test
     void snapshotsOnlyApplicableFeesAtThePeriodStartPriceAndProratesCertifiedPersonDays() {
-        zeroUsage();
+        verify(record(electricMeter, CLOSE, "102", null, null, null));
+        verify(record(waterMeter, CLOSE, "13", null, null, null));
         when(rental.fetch(contractId, UUID.fromString(roomId), UUID.fromString(propertyId), 2, owner))
                 .thenReturn(context(3100000, "a", List.of("ELECTRICITY", "INTERNET_WASTE", "PARKING", "WATER"), 1L));
         var draft = create(null);
-        assertEquals(1_524_194L, draft.totalAmount());
+        assertEquals(1_546_194L, draft.totalAmount());
         var snapshot = snapshot(draft);
         assertEquals(3, snapshot.at("/pricingPolicy/version").asInt());
         assertEquals("INTERNET_WASTE", snapshot.at("/fees/0/item/chargeCode").asString());
@@ -139,6 +140,8 @@ class RentalInvoiceDraftMySqlIT extends MySqlIntegrationTestSupport {
         assertEquals("PARKING", snapshot.at("/fees/1/item/chargeCode").asString());
         assertEquals(0, snapshot.at("/fees/1/amount").asLong());
         assertEquals(5, draft.lines().size());
+        assertEquals(1, draft.lines().stream().filter(line -> line.lineType() == InvoiceLineType.ELECTRICITY).count());
+        assertEquals(1, draft.lines().stream().filter(line -> line.lineType() == InvoiceLineType.WATER).count());
     }
 
     @Test
@@ -351,7 +354,15 @@ class RentalInvoiceDraftMySqlIT extends MySqlIntegrationTestSupport {
         assertTrue(original.path("applicableFees").isArray());
         assertEquals(0, original.path("applicableFees").size());
         when(rental.fetch(contractId, room, property, 2, owner))
-                .thenReturn(context(3100000, "a", List.of("INTERNET_WASTE"), 2L));
+                .thenReturn(context(3100000, "a", null, 0L));
+        assertEquals("APPLICABLE_FEES_UNSPECIFIED", assertThrows(ResponseStatusException.class,
+                () -> invoices.issue(id, owner)).getReason());
+        when(rental.fetch(contractId, room, property, 2, owner))
+                .thenReturn(context(3100000, "a", List.of(), 2L));
+        assertEquals("RENTAL_DRAFT_SOURCE_CHANGED", assertThrows(ResponseStatusException.class,
+                () -> invoices.issue(id, owner)).getReason());
+        when(rental.fetch(contractId, room, property, 2, owner))
+                .thenReturn(context(3100000, "a", List.of("INTERNET_WASTE"), 1L));
         assertEquals("RENTAL_DRAFT_SOURCE_CHANGED", assertThrows(ResponseStatusException.class,
                 () -> invoices.issue(id, owner)).getReason());
         when(rental.fetch(contractId, room, property, 2, owner))
