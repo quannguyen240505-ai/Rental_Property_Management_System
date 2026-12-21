@@ -39,9 +39,17 @@ public final class PayOSPaymentProvider implements PaymentProvider {
     private final String returnUrl;
     private final String cancelUrl;
     private final Duration timeout;
+    private final boolean tenantCheckoutEnabled;
 
     PayOSPaymentProvider(PayOSCheckoutStore store, HttpClient http, URI baseUri, String clientId, String apiKey,
                          String checksumKey, String returnUrl, String cancelUrl, Duration timeout) {
+        this(store, http, baseUri, clientId, apiKey, checksumKey,
+                returnUrl, cancelUrl, timeout, false);
+    }
+
+    PayOSPaymentProvider(PayOSCheckoutStore store, HttpClient http, URI baseUri, String clientId, String apiKey,
+                         String checksumKey, String returnUrl, String cancelUrl, Duration timeout,
+                         boolean tenantCheckoutEnabled) {
         this.store = store;
         this.http = http;
         this.baseUri = baseUri;
@@ -51,6 +59,7 @@ public final class PayOSPaymentProvider implements PaymentProvider {
         this.returnUrl = returnUrl;
         this.cancelUrl = cancelUrl;
         this.timeout = timeout;
+        this.tenantCheckoutEnabled = tenantCheckoutEnabled;
     }
 
     @Override
@@ -60,7 +69,7 @@ public final class PayOSPaymentProvider implements PaymentProvider {
 
     @Override
     public boolean supportsTenantCheckout() {
-        return false;
+        return tenantCheckoutEnabled;
     }
 
     @Override

@@ -21,7 +21,40 @@ class PayOSConfiguration {
         return new PayOSPaymentProvider(store, http, providerBaseUri(env),
                 env.getRequiredProperty("PAYOS_CLIENT_ID"), env.getRequiredProperty("PAYOS_API_KEY"),
                 env.getRequiredProperty("PAYOS_CHECKSUM_KEY"), env.getRequiredProperty("PAYOS_RETURN_URL"),
-                env.getRequiredProperty("PAYOS_CANCEL_URL"), Duration.ofSeconds(8));
+                env.getRequiredProperty("PAYOS_CANCEL_URL"), Duration.ofSeconds(8),
+                tenantCheckoutEnabled(env));
+    }
+
+    static boolean tenantCheckoutEnabled(Environment env) {
+        if (!"true".equalsIgnoreCase(
+                env.getProperty("PAYOS_TENANT_CHECKOUT_ENABLED", "false"))) {
+            return false;
+        }
+
+        for (String key : new String[]{
+                "PAYOS_ENABLED",
+                "PAYOS_WEBHOOK_ENABLED",
+                "PAYOS_RECONCILIATION_ENABLED",
+                "PAYMENT_BILLING_OUTBOX_ENABLED"}) {
+            if (!"true".equalsIgnoreCase(env.getProperty(key))) {
+                throw new IllegalStateException(
+                        "Tenant checkout requires " + key);
+            }
+        }
+
+        for (String key : new String[]{
+                "WORKLOAD_PAYMENT_TOKEN_URL",
+                "WORKLOAD_PAYMENT_CHECKOUT_CLIENT_SECRET",
+                "WORKLOAD_PAYMENT_RECONCILIATION_CLIENT_SECRET",
+                "WORKLOAD_PAYMENT_OUTBOX_CLIENT_SECRET"}) {
+            String value = env.getProperty(key);
+            if (value == null || value.isBlank()) {
+                throw new IllegalStateException(
+                        "Tenant checkout requires " + key);
+            }
+        }
+
+        return true;
     }
 
     static URI providerBaseUri(Environment env) {

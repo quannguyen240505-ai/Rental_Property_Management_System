@@ -109,8 +109,8 @@ class PayOSWebhookMySqlIT {
                 "deposit_receipt_audit_logs", "cash_handovers", "cash_handover_items");
         var before = history.stream().map(table -> db.queryForList("SELECT * FROM " + table)).toList();
         var flyway = Flyway.configure().dataSource(source).cleanDisabled(true).load();
-        assertEquals(1, flyway.migrate().migrationsExecuted);
-        assertEquals("8", flyway.info().current().getVersion().getVersion());
+        assertEquals(2, flyway.migrate().migrationsExecuted);
+        assertEquals("9", flyway.info().current().getVersion().getVersion());
         assertEquals(before, history.stream().map(table -> db.queryForList("SELECT * FROM " + table)).toList());
     }
 
