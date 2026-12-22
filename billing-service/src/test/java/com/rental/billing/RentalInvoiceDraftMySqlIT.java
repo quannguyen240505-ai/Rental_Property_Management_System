@@ -32,6 +32,9 @@ import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.Arguments;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -142,6 +145,73 @@ class RentalInvoiceDraftMySqlIT extends MySqlIntegrationTestSupport {
         assertEquals(5, draft.lines().size());
         assertEquals(1, draft.lines().stream().filter(line -> line.lineType() == InvoiceLineType.ELECTRICITY).count());
         assertEquals(1, draft.lines().stream().filter(line -> line.lineType() == InvoiceLineType.WATER).count());
+    }
+
+    static java.util.stream.Stream<Arguments> applicableUtilityCases() {
+        return java.util.stream.Stream.of(
+                Arguments.of(List.of("CLEANING"), 1_530_000L, 0, 0),
+                Arguments.of(List.of("ELECTRICITY"), 1_517_500L, 1, 0),
+                Arguments.of(List.of("WATER"), 1_600_000L, 0, 1),
+                Arguments.of(List.of("ELECTRICITY", "WATER"), 1_617_500L, 1, 1),
+                Arguments.of(List.of(), 1_500_000L, 0, 0));
+    }
+
+    @ParameterizedTest
+    @MethodSource("applicableUtilityCases")
+    void onlyConfirmedUtilitiesAffectLinesTotalsAndHistoricalSnapshots(
+            List<String> fees, long total, int electricityLines, int waterLines) {
+        // AF10: both meters have chargeable usage even when Rental confirms only CLEANING.
+        var electricClosing = record(electricMeter, CLOSE, "105", null, null, null);
+        var waterClosing = record(waterMeter, CLOSE, "17", null, null, null);
+        verify(electricClosing);
+        verify(waterClosing);
+        var property = UUID.fromString(propertyId);
+        var room = UUID.fromString(roomId);
+        when(rental.fetch(contractId, room, property, 2, owner))
+                .thenReturn(context(3100000, "a", fees, 1L));
+        when(pricing.atPeriodStart(property, LocalDate.of(2026, 2, 28), owner))
+                .thenReturn(new PropertyPricingClient.Policy(UUID.randomUUID(), 3, LocalDate.of(2026, 2, 1), null,
+                        List.of(new PropertyPricingClient.Item("CLEANING", "SERVICE_FEE", "Cleaning", "ROOM_MONTH", 62000L),
+                                new PropertyPricingClient.Item("ELECTRICITY", "ELECTRICITY", "Electricity", "KWH", 3500L),
+                                new PropertyPricingClient.Item("WATER", "WATER", "Water", "M3", 20000L))));
+        var draft = create(null);
+        assertEquals(total, draft.totalAmount());
+        assertEquals(total, draft.lines().stream().mapToLong(line -> line.amount()).sum());
+        assertEquals(electricityLines, draft.lines().stream().filter(line -> line.lineType() == InvoiceLineType.ELECTRICITY).count());
+        assertEquals(waterLines, draft.lines().stream().filter(line -> line.lineType() == InvoiceLineType.WATER).count());
+        assertEquals(1 + (fees.contains("CLEANING") ? 1 : 0) + electricityLines + waterLines, draft.lines().size());
+        var original = snapshot(draft);
+        assertEquals(electricityLines + waterLines, original.path("utilities").size());
+        assertEquals(JSON.valueToTree(fees), original.path("applicableFees"));
+        var issued = invoices.issue(UUID.fromString(draft.id()), owner);
+        assertEquals(InvoiceStatus.ISSUED, issued.status());
+        // Later Rental terms and meter corrections cannot rewrite an issued invoice or its evidence.
+        when(rental.fetch(contractId, room, property, 2, owner))
+                .thenReturn(context(6200000, "b", List.of("ELECTRICITY", "WATER"), 2L));
+        verify(record(electricMeter, CLOSE, "106", null, null, electricClosing.id()));
+        verify(record(waterMeter, CLOSE, "18", null, null, waterClosing.id()));
+        assertEquals(issued, invoices.findById(UUID.fromString(draft.id()), owner));
+        assertEquals(original, snapshot(draft));
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(UtilityType.class)
+    void uncontractedUtilityNeedsNeitherClosingReadingNorPrice(UtilityType selected) {
+        var selectedMeter = selected == UtilityType.ELECTRICITY ? electricMeter : waterMeter;
+        verify(record(selectedMeter, CLOSE, selected == UtilityType.ELECTRICITY ? "105" : "17", null, null, null));
+        var property = UUID.fromString(propertyId);
+        when(rental.fetch(contractId, UUID.fromString(roomId), property, 2, owner))
+                .thenReturn(context(3100000, "a", List.of(selected.name()), 1L));
+        var unit = selected == UtilityType.ELECTRICITY ? "KWH" : "M3";
+        long rate = selected == UtilityType.ELECTRICITY ? 3500L : 20000L;
+        when(pricing.atPeriodStart(property, LocalDate.of(2026, 2, 28), owner))
+                .thenReturn(new PropertyPricingClient.Policy(UUID.randomUUID(), 3, LocalDate.of(2026, 2, 1), null,
+                        List.of(new PropertyPricingClient.Item(selected.name(), selected.name(), selected.name(), unit, rate))));
+        var draft = create(null);
+        assertEquals(1_500_000L + 5 * rate, draft.totalAmount());
+        assertEquals(2, draft.lines().size());
+        assertEquals(1, snapshot(draft).path("utilities").size());
+        assertEquals(InvoiceStatus.ISSUED, invoices.issue(UUID.fromString(draft.id()), owner).status());
     }
 
     @Test
@@ -305,7 +375,8 @@ class RentalInvoiceDraftMySqlIT extends MySqlIntegrationTestSupport {
     }
 
     private ContractBillingContext context(long rent, String fingerprintCharacter) {
-        return context(rent, fingerprintCharacter, List.of(), 1L);
+        // These existing meter/replacement tests exercise both explicitly contracted utilities.
+        return context(rent, fingerprintCharacter, List.of("ELECTRICITY", "WATER"), 1L);
     }
 
     private ContractBillingContext context(long rent, String fingerprintCharacter, List<String> fees, Long version) {
@@ -346,6 +417,8 @@ class RentalInvoiceDraftMySqlIT extends MySqlIntegrationTestSupport {
     @Test
     void revalidatesFeeVersionAndPolicySeparatelyBeforeIssue() {
         zeroUsage();
+        when(rental.fetch(contractId, UUID.fromString(roomId), UUID.fromString(propertyId), 2, owner))
+                .thenReturn(context(3100000, "a", List.of(), 1L));
         var draft = create(null);
         var id = UUID.fromString(draft.id());
         var original = snapshot(draft);
@@ -366,7 +439,7 @@ class RentalInvoiceDraftMySqlIT extends MySqlIntegrationTestSupport {
         assertEquals("RENTAL_DRAFT_SOURCE_CHANGED", assertThrows(ResponseStatusException.class,
                 () -> invoices.issue(id, owner)).getReason());
         when(rental.fetch(contractId, room, property, 2, owner))
-                .thenReturn(context(3100000, "a"));
+                .thenReturn(context(3100000, "a", List.of(), 1L));
         var policy = pricing.atPeriodStart(property, LocalDate.of(2026, 2, 28), owner);
         when(pricing.atPeriodStart(property, LocalDate.of(2026, 2, 28), owner))
                 .thenReturn(new PropertyPricingClient.Policy(policy.policyId(), policy.version() + 1,

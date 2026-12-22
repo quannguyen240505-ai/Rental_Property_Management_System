@@ -33,6 +33,10 @@ class RentalUtilityCharges {
     }
 
     List<Charge> calculate(ContractBillingContext context, PropertyPricingClient.Policy policy) {
+        var applicableFees = ApplicableFeeSet.requireConfirmed(context);
+        if (applicableFees.stream().noneMatch(ApplicableFeeSet::isMeterUtility)) {
+            return List.of();
+        }
         Instant start = boundary(context.periodStart());
         Instant end = boundary(context.billableUntilExclusive());
         if (!start.isBefore(end) || end.isAfter(Instant.now())) {
@@ -42,6 +46,9 @@ class RentalUtilityCharges {
         var readings = meters.currentBetween(context.roomId(), context.propertyId(), start, end);
         var charges = new ArrayList<Charge>();
         for (var type : UtilityType.values()) {
+            if (!applicableFees.contains(type.name())) {
+                continue;
+            }
             String unit = type == UtilityType.ELECTRICITY ? "KWH" : "M3";
             var price = policy.items().stream().filter(item -> type.name().equals(item.chargeCode())
                     && type.name().equals(item.lineType()) && unit.equals(item.unit())).findFirst()
