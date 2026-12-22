@@ -276,7 +276,8 @@ class PaymentExtensionMigrationMySqlIT {
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM invoice_payment_cash_handovers", Integer.class));
 
         var invoicesBeforeRentalPeriods = jdbc.queryForList("SELECT * FROM invoices ORDER BY id");
-        var v15 = Flyway.configure().dataSource(dataSource).load();
+        // Check the historical V15 transition separately from the later settlement migrations.
+        var v15 = Flyway.configure().dataSource(dataSource).target("15").load();
         assertEquals(1, v15.migrate().migrationsExecuted);
         assertEquals("15", v15.info().current().getVersion().getVersion());
         var invoicesAfterRentalPeriods = jdbc.queryForList("SELECT * FROM invoices ORDER BY id");
@@ -286,6 +287,26 @@ class PaymentExtensionMigrationMySqlIT {
         });
         assertEquals(invoicesBeforeRentalPeriods, invoicesAfterRentalPeriods);
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM billing_rental_context_snapshots", Integer.class));
+
+        var invoicesAtV15 = jdbc.queryForList("SELECT * FROM invoices ORDER BY id");
+        var ledgerAtV15 = jdbc.queryForList("SELECT * FROM payment_applications ORDER BY id");
+        String foreignKeys = """
+                SELECT CONSTRAINT_NAME FROM information_schema.REFERENTIAL_CONSTRAINTS
+                WHERE CONSTRAINT_SCHEMA = DATABASE() ORDER BY CONSTRAINT_NAME
+                """;
+        var keysAtV15 = jdbc.queryForList(foreignKeys, String.class);
+
+        var latest = Flyway.configure().dataSource(dataSource).load();
+        assertEquals(6, latest.migrate().migrationsExecuted);
+        assertEquals("21", latest.info().current().getVersion().getVersion());
+        assertEquals(java.util.List.of("16", "17", "18", "19", "20", "21"), jdbc.queryForList("""
+                SELECT version FROM flyway_schema_history
+                WHERE success AND CAST(version AS UNSIGNED) > 15 ORDER BY installed_rank
+                """, String.class));
+        assertEquals(invoicesAtV15, jdbc.queryForList("SELECT * FROM invoices ORDER BY id"));
+        assertEquals(ledgerAtV15, jdbc.queryForList("SELECT * FROM payment_applications ORDER BY id"));
+        assertTrue(jdbc.queryForList(foreignKeys, String.class).containsAll(keysAtV15));
+        latest.validate();
     }
 
     @Test
