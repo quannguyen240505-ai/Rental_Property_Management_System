@@ -14,6 +14,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -27,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @SpringBootTest
 @ActiveProfiles("integration")
+@ContextConfiguration(initializers = RentalMySqlTestDataSource.class)
 class CheckoutHandoverIT {
     @Autowired JdbcTemplate jdbc;
     @Autowired CheckoutSettlementService checkout;
@@ -42,8 +44,6 @@ class CheckoutHandoverIT {
 
     @BeforeEach
     void insertContract() {
-        assertEquals("rental_test", jdbc.queryForObject("SELECT DATABASE()", String.class));
-        assertEquals(3307, jdbc.queryForObject("SELECT @@port", Integer.class));
         fixtureStarted = true;
         jdbc.update("""
                 INSERT INTO tenant_profiles (id, user_id, full_name)

@@ -9,6 +9,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.sql.Timestamp;
@@ -22,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.*;
 // Only Rental's MySQL is real. History is a fixture representing a verified Property response.
 @SpringBootTest
 @ActiveProfiles("integration")
+@ContextConfiguration(initializers = RentalMySqlTestDataSource.class)
 class HistoricalRecipientEvidenceIT {
     private static final Instant OCCUPIED = Instant.parse("2026-12-14T17:00:00.123456Z");
     private static final Instant HANDOVER = Instant.parse("2026-12-14T17:00:10.654321Z");
@@ -39,8 +41,6 @@ class HistoricalRecipientEvidenceIT {
 
     @BeforeEach
     void seedContract() {
-        assertEquals(3307, jdbc.queryForObject("SELECT @@port", Integer.class));
-        assertEquals("rental_test", jdbc.queryForObject("SELECT DATABASE()", String.class));
         fixtureStarted = true;
         jdbc.update("""
                 INSERT INTO tenant_profiles (id, user_id, full_name)
