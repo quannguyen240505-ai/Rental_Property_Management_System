@@ -7,11 +7,13 @@ import org.springframework.data.repository.query.Param;
 
 import java.util.UUID;
 import java.util.List;
+import java.util.Optional;
 
 public interface ContractDepositRepository
         extends JpaRepository<ContractDeposit, UUID> {
 
     boolean existsBySourceReceiptId(UUID sourceReceiptId);
+    Optional<ContractDeposit> findBySourceReceiptId(UUID sourceReceiptId);
     List<ContractDeposit> findByContract_IdOrderByCreatedAtAsc(UUID contractId);
 
     @Query("""

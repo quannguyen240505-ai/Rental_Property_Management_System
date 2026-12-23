@@ -14,6 +14,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.http.HttpStatus;
 
@@ -23,6 +24,7 @@ import java.util.UUID;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 
@@ -41,6 +43,7 @@ class ContractOccupancyControllerSecurityTest {
 
     private final UUID contractId = UUID.randomUUID();
     private final UUID occupantId = UUID.randomUUID();
+    private final UUID savedIntervalId = UUID.randomUUID();
 
     private void mockRole(String token, String role) {
         when(authClient.introspect(token))
@@ -68,6 +71,7 @@ class ContractOccupancyControllerSecurityTest {
         ContractOccupancyInterval saved =
                 new ContractOccupancyInterval();
 
+        ReflectionTestUtils.setField(saved, "id", savedIntervalId);
         saved.setOccupantId(occupantId);
         saved.setPrimary(true);
         saved.setOccupiedFrom(LocalDate.of(2026, 12, 10));
@@ -120,6 +124,7 @@ class ContractOccupancyControllerSecurityTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(validJson()))
                 .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.intervalId").value(savedIntervalId.toString()))
                 .andExpect(jsonPath("$.occupantId")
                         .value(occupantId.toString()))
                 .andExpect(jsonPath("$.primary").value(true))
@@ -250,6 +255,7 @@ class ContractOccupancyControllerSecurityTest {
         ContractOccupancyInterval saved =
                 new ContractOccupancyInterval();
 
+        ReflectionTestUtils.setField(saved, "id", savedIntervalId);
         saved.setOccupantId(occupantId);
         saved.setPrimary(true);
         saved.setOccupiedFrom(LocalDate.of(2026, 12, 10));
@@ -270,6 +276,7 @@ class ContractOccupancyControllerSecurityTest {
                             }
                             """))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.intervalId").value(savedIntervalId.toString()))
                 .andExpect(jsonPath("$.occupantId")
                         .value(occupantId.toString()))
                 .andExpect(jsonPath("$.occupiedToExclusive")
@@ -277,6 +284,27 @@ class ContractOccupancyControllerSecurityTest {
 
         verify(occupancyService)
                 .close(contractId, intervalId, end);
+    }
+
+    @Test
+    void read_ownerGetsSameIntervalResponse() throws Exception {
+        mockRole("owner-token", "OWNER");
+        ContractOccupancyInterval saved = new ContractOccupancyInterval();
+        ReflectionTestUtils.setField(saved, "id", savedIntervalId);
+        saved.setOccupantId(occupantId);
+        saved.setPrimary(true);
+        saved.setOccupiedFrom(LocalDate.of(2026, 12, 10));
+        saved.setOccupiedToExclusive(LocalDate.of(2027, 2, 15));
+        when(occupancyService.read(contractId, savedIntervalId)).thenReturn(saved);
+
+        mvc.perform(get("/api/contracts/{contractId}/occupancy/{intervalId}", contractId, savedIntervalId)
+                        .header("Authorization", "Bearer owner-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.intervalId").value(savedIntervalId.toString()))
+                .andExpect(jsonPath("$.occupantId").value(occupantId.toString()))
+                .andExpect(jsonPath("$.primary").value(true))
+                .andExpect(jsonPath("$.occupiedFrom").value("2026-12-10"))
+                .andExpect(jsonPath("$.occupiedToExclusive").value("2027-02-15"));
     }
 
     @Test

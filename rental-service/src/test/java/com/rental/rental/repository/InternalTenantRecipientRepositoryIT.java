@@ -17,6 +17,7 @@ import java.sql.Date;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -70,7 +71,7 @@ class InternalTenantRecipientRepositoryIT {
         return profileId;
     }
 
-    private void createContract(
+    private UUID createContract(
             UUID roomId,
             UUID profileId,
             String status,
@@ -96,6 +97,7 @@ class InternalTenantRecipientRepositoryIT {
                 2_000_000L,
                 500_000L
         );
+        return contractId;
     }
 
     @Test
@@ -157,8 +159,8 @@ class InternalTenantRecipientRepositoryIT {
         List<UUID> result =
                 repository.findDistinctTenantUserIds(
                         List.of(roomA, roomB),
-                        ContractStatus.ACTIVE,
-                        asOf);
+                        Set.of(ContractStatus.ACTIVE),
+                        asOf, false);
 
         assertEquals(2, result.size());
         assertEquals(
@@ -166,10 +168,55 @@ class InternalTenantRecipientRepositoryIT {
                 java.util.Set.copyOf(result));
     }
 
+    @Test
+    void retriesFindPreviousEndedTenantAndSuppressAmbiguousHandoverDay() {
+        UUID room = UUID.randomUUID();
+        UUID previous = UUID.randomUUID();
+        UUID current = UUID.randomUUID();
+        createContract(room, createProfile(previous), "ENDED", asOf.minusDays(5), asOf);
+        createContract(room, createProfile(current), "ACTIVE", asOf, asOf.plusDays(5));
+        var statuses = Set.of(ContractStatus.ACTIVE, ContractStatus.ENDED);
+
+        assertEquals(List.of(previous), repository.findDistinctTenantUserIds(
+                List.of(room), statuses, asOf.minusDays(1), true));
+        assertEquals(List.of(), repository.findDistinctTenantUserIds(
+                List.of(room), statuses, asOf, true));
+        assertEquals(List.of(current), repository.findDistinctTenantUserIds(
+                List.of(room), statuses, asOf.plusDays(1), true));
+        assertEquals(List.of(current), repository.findDistinctTenantUserIds(
+                List.of(room), statuses, asOf, false));
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void primaryOccupancyUsesInclusiveStartExclusiveEndAndLeavesHistoricalGapsEmpty() {
+        UUID room = UUID.randomUUID();
+        UUID tenant = UUID.randomUUID();
+        UUID contract = createContract(room, createProfile(tenant), "ENDED", asOf.minusDays(10), asOf.plusDays(10));
+        jdbc.update("""
+                INSERT INTO contract_occupancy_intervals
+                    (id, contract_id, occupant_id, is_primary, occupied_from, occupied_to_exclusive)
+                VALUES (?, ?, ?, true, ?, ?)
+                """,
+                bytes(UUID.randomUUID()), bytes(contract), bytes(tenant),
+                Date.valueOf(asOf), Date.valueOf(asOf.plusDays(3)));
+        var statuses = Set.of(ContractStatus.ACTIVE, ContractStatus.ENDED);
+
+        assertEquals(List.of(), repository.findDistinctTenantUserIds(
+                List.of(room), statuses, asOf.minusDays(1), false));
+        assertEquals(List.of(tenant), repository.findDistinctTenantUserIds(
+                List.of(room), statuses, asOf, false));
+        assertEquals(List.of(tenant), repository.findDistinctTenantUserIds(
+                List.of(room), statuses, asOf.plusDays(2), true));
+        assertEquals(List.of(), repository.findDistinctTenantUserIds(
+                List.of(room), statuses, asOf.plusDays(3), false));
+    }
+
     @AfterEach
     void cleanUp() {
         // Delete children before parent profiles.
         for (UUID contractId : contractIds) {
+            jdbc.update("DELETE FROM contract_occupancy_intervals WHERE contract_id = ?", bytes(contractId));
             jdbc.update(
                     "DELETE FROM rental_contracts WHERE id = ?",
                     bytes(contractId));

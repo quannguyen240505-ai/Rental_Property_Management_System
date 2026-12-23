@@ -18,6 +18,7 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.BadJwtException;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
@@ -83,6 +84,24 @@ class InternalTenantRecipientEnabledSecurityTest {
                 .thenReturn(jwt("property.rooms.read"));
         mvc.perform(get(path()).header("Authorization", "Bearer wrong-scope"))
                 .andExpect(status().isForbidden());
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void eventUsesVietnamDateAcrossUtcMidnightAndFailsClosedWithoutVerifiedHistory() throws Exception {
+        when(workloadJwtDecoder.decode("good")).thenReturn(jwt("rental.tenants.read"));
+        mvc.perform(get(path() + "&occurredAt=2026-12-14T17:00:00Z")
+                        .header("Authorization", "Bearer good"))
+                .andExpect(status().isConflict());
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void inconsistentEventDateReturns400() throws Exception {
+        when(workloadJwtDecoder.decode("good")).thenReturn(jwt("rental.tenants.read"));
+        mvc.perform(get(path() + "&occurredAt=2026-12-14T16:59:59Z")
+                        .header("Authorization", "Bearer good"))
+                .andExpect(status().isBadRequest());
         verifyNoInteractions(service);
     }
 

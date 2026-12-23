@@ -21,6 +21,7 @@ public class WorkloadTokenClient {
             "property-service";
     private static final String SCOPE =
             "property.rooms.read";
+    private static final String OCCUPANCY_HISTORY_SCOPE = "property.occupancy-history.read";
     private final RentalWorkloadTokenClient tokens;
     private final String clientId;
     private final String secret;
@@ -81,6 +82,9 @@ public class WorkloadTokenClient {
                 AUDIENCE,
                 SCOPE,
                 action);
+    }
+    public <T> T withOccupancyHistoryToken(Function<String, T> action) {
+        return tokens.withToken(clientId, secret, AUDIENCE, OCCUPANCY_HISTORY_SCOPE, action);
     }
     private static ResponseStatusException unavailable() {
         return new ResponseStatusException(

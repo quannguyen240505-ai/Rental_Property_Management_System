@@ -2,8 +2,11 @@ package com.rental.rental.entity;
 
 import jakarta.persistence.*;
 import org.hibernate.annotations.CreationTimestamp;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 
 @Entity
@@ -39,6 +42,21 @@ public class CheckoutSettlement {
     @CreationTimestamp
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
+
+    // DATETIME stores the UTC calendar value independently of the session time zone.
+    @Column(name = "handed_over_at", updatable = false)
+    private LocalDateTime handedOverAtUtc;
+
+    public Instant getHandedOverAt() {
+        return handedOverAtUtc == null ? null : handedOverAtUtc.toInstant(ZoneOffset.UTC);
+    }
+
+    public void confirmHandover(Instant confirmedAt) {
+        if (handedOverAtUtc != null) {
+            throw new IllegalStateException("Checkout handover already confirmed");
+        }
+        handedOverAtUtc = LocalDateTime.ofInstant(confirmedAt.truncatedTo(ChronoUnit.MICROS), ZoneOffset.UTC);
+    }
 
     public Boolean getUsedRoomOnCheckoutDate() {
         return usedRoomOnCheckoutDate;

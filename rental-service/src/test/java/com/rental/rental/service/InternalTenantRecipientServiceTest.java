@@ -12,6 +12,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -61,8 +62,8 @@ class InternalTenantRecipientServiceTest {
 
         when(contracts.findDistinctTenantUserIds(
                 List.of(roomId),
-                ContractStatus.ACTIVE,
-                asOf))
+                Set.of(ContractStatus.ACTIVE, ContractStatus.ENDED),
+                asOf, false))
                 .thenReturn(List.of(userB, userA, userB));
 
         List<UUID> result =

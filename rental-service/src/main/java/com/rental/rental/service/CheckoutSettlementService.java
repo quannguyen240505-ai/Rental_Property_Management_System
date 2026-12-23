@@ -16,6 +16,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.util.UUID;
 
 @Service
@@ -70,6 +71,7 @@ public class CheckoutSettlementService {
         settlement.setCheckoutDate(request.checkoutDate());
         settlement.setUsedRoomOnCheckoutDate(request.usedRoomOnCheckoutDate());
         settlement.setNotes(request.notes());
+        settlement.confirmHandover(Instant.now());
         // Financial columns deliberately remain NULL until owned by Finance.
         CheckoutSettlement saved = settlementRepository.saveAndFlush(settlement);
         return toResponse(saved);

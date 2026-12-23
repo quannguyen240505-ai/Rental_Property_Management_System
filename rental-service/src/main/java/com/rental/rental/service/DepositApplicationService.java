@@ -109,17 +109,20 @@ public class DepositApplicationService {
             );
         }
 
+        return recordReceipt(depositRepository, contract, contractId, receiptId, payment.amount());
+    }
+
+    static ContractDeposit recordReceipt(
+            ContractDepositRepository deposits, RentalContract contract, UUID contractId,
+            UUID receiptId, long amount
+    ) {
         ContractDeposit deposit = new ContractDeposit();
         deposit.setContract(contract);
         deposit.setSourceReceiptId(receiptId);
-        deposit.setAppliedAmount(payment.amount());
+        deposit.setAppliedAmount(amount);
 
-        ContractDeposit saved = depositRepository.save(deposit);
-        byte[] contractBytes = java.nio.ByteBuffer.allocate(16)
-                .putLong(contractId.getMostSignificantBits())
-                .putLong(contractId.getLeastSignificantBits())
-                .array();
-        depositRepository.incrementBalanceVersion(contractBytes);
+        ContractDeposit saved = deposits.save(deposit);
+        deposits.incrementBalanceVersion(RentalFinanceOperationStore.bytes(contractId));
         return saved;
     }
 }

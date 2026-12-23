@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import java.nio.ByteBuffer;
 import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -47,8 +48,13 @@ public class RentalPropertyActivationService {
             UUID roomId,
             PropertyOccupyRequest request,
             long contractVersion,
-            String status
-    ) {}
+            String status,
+            Instant acknowledgedAt
+    ) {
+        public ActivationIntent(UUID roomId, PropertyOccupyRequest request, long contractVersion, String status) {
+            this(roomId, request, contractVersion, status, null);
+        }
+    }
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public ActivationIntent prepare(UUID contractId) {
         RentalContract contract = lockContract(contractId);
@@ -258,27 +264,31 @@ public class RentalPropertyActivationService {
                 "Room has an unresolved release intent");
         return intent;
     }
-    private Optional<ActivationIntent> findIntent(UUID contractId) {
+    Optional<ActivationIntent> findIntent(UUID contractId) {
         return jdbc.query("""
                 SELECT operation_id, contract_id, property_id,
                        room_id, occupancy_id, tenant_user_id,
-                       hold_id, contract_version, status
+                       hold_id, contract_version, status, acknowledged_at
                 FROM rental_property_activation_intents
                 WHERE contract_id = ?
                 """,
-                (rs, rowNum) -> new ActivationIntent(
-                        uuid(rs.getBytes("room_id")),
-                        new PropertyOccupyRequest(
-                                uuid(rs.getBytes("operation_id")),
-                                uuid(rs.getBytes("contract_id")),
-                                uuid(rs.getBytes("property_id")),
-                                uuid(rs.getBytes("occupancy_id")),
-                                uuid(rs.getBytes("tenant_user_id")),
-                                uuid(rs.getBytes("hold_id"))
-                        ),
-                        rs.getLong("contract_version"),
-                        rs.getString("status")
-                ),
+                (rs, rowNum) -> {
+                    Timestamp acknowledgedAt = rs.getTimestamp("acknowledged_at");
+                    return new ActivationIntent(
+                            uuid(rs.getBytes("room_id")),
+                            new PropertyOccupyRequest(
+                                    uuid(rs.getBytes("operation_id")),
+                                    uuid(rs.getBytes("contract_id")),
+                                    uuid(rs.getBytes("property_id")),
+                                    uuid(rs.getBytes("occupancy_id")),
+                                    uuid(rs.getBytes("tenant_user_id")),
+                                    uuid(rs.getBytes("hold_id"))
+                            ),
+                            rs.getLong("contract_version"),
+                            rs.getString("status"),
+                            acknowledgedAt == null ? null : acknowledgedAt.toInstant()
+                    );
+                },
                 bytes(contractId)
         ).stream().findFirst();
     }

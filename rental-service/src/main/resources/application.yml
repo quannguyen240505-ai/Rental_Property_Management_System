@@ -29,6 +29,10 @@ app:
     service-key: ${AUTH_INTERNAL_SERVICE_KEY}
   property:
     base-url: ${PROPERTY_SERVICE_URL:http://localhost:8082}
+    occupancy-history:
+      contract-confirmed: ${RENTAL_PROPERTY_OCCUPANCY_HISTORY_CONTRACT_CONFIRMED:false}
+  payment:
+    base-url: ${PAYMENT_SERVICE_URL:http://localhost:8089}
 
   workload:
     enabled: ${RENTAL_WORKLOAD_ENABLED:false}

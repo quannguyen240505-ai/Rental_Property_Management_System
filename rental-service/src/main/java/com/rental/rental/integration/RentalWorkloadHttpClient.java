@@ -1,6 +1,9 @@
 package com.rental.rental.integration;
 import com.rental.rental.exception.FinanceEvidenceUnavailableException;
 import org.springframework.stereotype.Component;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import java.nio.ByteBuffer;
 import java.util.List;
@@ -13,6 +16,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.function.Function;
 @Component
 public class RentalWorkloadHttpClient {
     private static final int MAX_RESPONSE_BYTES = 1024 * 1024;
@@ -57,6 +61,10 @@ public class RentalWorkloadHttpClient {
     public <T> T exchange(
             HttpRequest request,
             Class<T> responseType) {
+        return exchange(request, content -> json.readValue(content, responseType));
+    }
+
+    private <T> T exchange(HttpRequest request, Function<byte[], T> decode) {
         CompletableFuture<HttpResponse<byte[]>> pending = null;
         try {
             pending = client.sendAsync(
@@ -71,6 +79,9 @@ public class RentalWorkloadHttpClient {
             if (response.statusCode() == 404) {
                 throw new NotFoundUpstreamException();
             }
+            if (response.statusCode() == 409) {
+                throw new ConflictUpstreamException();
+            }
             if (response.statusCode() != 200) {
                 throw new FinanceEvidenceUnavailableException(
                         "Upstream workload request failed: HTTP "
@@ -78,12 +89,12 @@ public class RentalWorkloadHttpClient {
             }
             byte[] content = response.body();
             if (content == null || content.length == 0) {
-                throw new FinanceEvidenceUnavailableException(
+                throw new InvalidUpstreamResponseException(
                         "Empty upstream response");
             }
-            T result = json.readValue(content, responseType);
+            T result = decode.apply(content);
             if (result == null) {
-                throw new FinanceEvidenceUnavailableException(
+                throw new InvalidUpstreamResponseException(
                         "Empty upstream response");
             }
             return result;
@@ -93,6 +104,8 @@ public class RentalWorkloadHttpClient {
                     "Workload request interrupted");
         } catch (FinanceEvidenceUnavailableException ex) {
             throw ex;
+        } catch (JacksonException ex) {
+            throw new InvalidUpstreamResponseException("Malformed upstream response");
         } catch (Exception ex) {
             throw new FinanceEvidenceUnavailableException(
                     "Workload service unavailable");
@@ -112,6 +125,18 @@ public class RentalWorkloadHttpClient {
             extends FinanceEvidenceUnavailableException {
         public NotFoundUpstreamException() {
             super("Upstream resource not found");
+        }
+    }
+    public static final class ConflictUpstreamException
+            extends FinanceEvidenceUnavailableException {
+        public ConflictUpstreamException() {
+            super("Upstream workload request failed: HTTP 409");
+        }
+    }
+    public static final class InvalidUpstreamResponseException
+            extends FinanceEvidenceUnavailableException {
+        public InvalidUpstreamResponseException(String message) {
+            super(message);
         }
     }
     private static final class BoundedBodySubscriber
@@ -167,13 +192,21 @@ public class RentalWorkloadHttpClient {
             URI uri,
             String token,
             Class<T> responseType) {
-        var request = HttpRequest.newBuilder(uri)
+        return exchange(getRequest(uri, token), responseType);
+    }
+    public JsonNode getStrictJson(URI uri, String token) {
+        return exchange(getRequest(uri, token), content -> json.readerFor(JsonNode.class)
+                .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS,
+                        DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
+                .readValue(content));
+    }
+    private static HttpRequest getRequest(URI uri, String token) {
+        return HttpRequest.newBuilder(uri)
                 .timeout(Duration.ofSeconds(5))
                 .header("Accept", "application/json")
                 .header("Authorization", "Bearer " + token)
                 .GET()
                 .build();
-        return exchange(request, responseType);
     }
     public <T> T post(
             URI uri,
