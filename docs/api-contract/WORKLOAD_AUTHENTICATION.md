@@ -20,7 +20,7 @@ Auth đọc registry từ `app.workload.clients`. Mỗi mục có `enabled`, `se
 | `payment-reconciliation` | `billing-service` | `billing.reservations.read`, `billing.reservations.release` |
 | `payment-outbox` | `billing-service` | `billing.ledger.apply`, `billing.ledger.ack.read` |
 | `property-rental-lookup` | `rental-service` | `rental.tenants.read` |
-| `rental-property-lookup` | `property-service` | `property.rooms.read`, `property.occupancy-history.read` |
+| `rental-property-lookup` | `property-service` | `property.rooms.read` |
 | `property-owner-lookup` | `auth-service` | `auth.owner.read` |
 | `billing-owner-lookup` | `auth-service` | `auth.owner.read` |
 | `gateway-introspection` | `auth-service` | `auth.tokens.introspect` |
@@ -270,7 +270,7 @@ Các API thuộc phạm vi tích hợp:
 - `POST /internal/rooms/{roomId}/occupy`
 - `POST /internal/rooms/{roomId}/release`
 
-Client sử dụng credential độc lập và không được cấp quyền `property.rooms.read`. Client `rental-property-lookup` chi co hai quyen doc: `property.rooms.read` va `property.occupancy-history.read` (quyen moi chua duoc kich hoat trong QA).
+Client sử dụng credential độc lập và không được cấp quyền `property.rooms.read`. Client `rental-property-lookup` hiện chỉ có quyền `property.rooms.read`. Scope lịch sử được đề xuất tại mục 11, chưa đăng ký trong cấu hình mặc định.
 
 Property Service chịu trách nhiệm xác minh chữ ký JWT, issuer, audience, thời hạn, caller identity, scope và điều kiện nghiệp vụ trước khi thực hiện thay đổi trạng thái phòng.
 
@@ -317,10 +317,10 @@ Kiểm thử cấp token và cô lập scope tại Auth Service đã hoàn thàn
 ## 11. Rental -> Property Occupancy History (pending integration acceptance)
 
 - Workload client: `rental-property-lookup`; audience: `property-service`.
-- Allowed read-only scopes: `property.rooms.read` and `property.occupancy-history.read`.
+- Current shipped scope: `property.rooms.read`. Proposed additional read-only scope: `property.occupancy-history.read` (not registered in the shipped configuration). An already-enabled lookup client must not gain the new scope by deploying this preparation PR.
 - Keep `enabled: false` by default and the secret hash empty unless explicitly configured for an isolated test environment. No `property.rooms.write`, `property.pricing.read`, or wildcard scopes.
 - Rental #44 at `393186464077e24da692080127ed5b02e45bb0c8` includes a provisional client requesting `property.occupancy-history.read` for `GET /internal/properties/{propertyId}/occupancy-history?occurredAt=<UTC instant>`.
 - The proposed Property response includes `propertyId`, exact UTC `occurredAt` echo, `coverageFrom`, and `candidateOccupancies` with authoritative occupancy/contract/room/tenant identity and interval timestamps. This API is **not yet accepted as a final Property contract**.
 - Before enabling on QA: Thiện confirms the endpoint, response schema, coverage/error semantics, and Property SecurityConfig scope enforcement; Sáng confirms compatibility; Quân verifies Auth token `aud`/`sub`/`scope` and denies unrelated scopes.
 - End-to-end tests must include a valid historical lookup, missing/incomplete coverage (fail closed), wrong audience/scope, stale or inconsistent identity, and boundary timestamps. Keep Rental `RENTAL_PROPERTY_OCCUPANCY_HISTORY_CONTRACT_CONFIRMED=false` until acceptance.
-- This Auth registry change does not implement Property API, change Rental business logic, authorize room writes, or grant CUSTOMER/TENANT roles.
+- This preparation contains documentation and regression tests only; it does not register the proposed new scope, implement Property API, change Rental business logic, authorize room writes, or grant CUSTOMER/TENANT roles. Register the new scope in a separate reviewed change after provider contract acceptance, then test the combined source set before enabling historical lookup.
