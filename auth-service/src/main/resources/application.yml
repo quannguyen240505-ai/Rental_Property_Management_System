@@ -101,7 +101,6 @@ app:
         audience: property-service
         scopes:
           - property.rooms.read
-          - property.occupancy-history.read
 
       # OWNER Lookup
       property-owner-lookup:
