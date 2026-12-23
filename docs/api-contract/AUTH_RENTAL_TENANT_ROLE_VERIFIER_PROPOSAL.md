@@ -24,7 +24,7 @@ Auth is the sole service that can change Auth user roles. Rental is the authorit
 }
 ```
 
-Auth must independently authenticate and authorize the initiating operation **before calling Rental**. The exact initiator/approval policy (OWNER, STAFF or automatic activation) is **not decided** here. No authorization may be inferred solely from the workload token or user-supplied identifiers.
+Auth must independently authenticate and authorize the initiating operation **before calling Rental**. Phase 1 proposes using the existing OWNER-only `PATCH /api/users/{id}/role` in `UsersController`, after successful Rental activation. Reuse `UserManagementService.setRole`, `RolePolicy`, and `RoleChangeLog`; do not introduce another public endpoint or an automatic Rental-to-Auth trigger. OWNER resource-level authority must be confirmed, not assumed from the OWNER role alone. No authorization may be inferred solely from the workload token or user-supplied identifiers.
 
 ## Proposed response
 
@@ -52,8 +52,8 @@ For ineligible cases, use `eligible: false` and a stable, non-sensitive `reasonC
 
 - `200`: definitive business eligibility result (eligible true/false with reason code).
 - `400`: malformed or missing identifiers.
-- `401`: invalid/missing workload token.
-- `403`: wrong audience/client/scope.
+- `401`: invalid/missing workload token, including invalid audience if the Rental JWT decoder rejects it.
+- `403`: authenticated workload without required client/scope authorization. Align exact status behavior with Rental security tests.
 - `409`: conflict, ambiguous or incomplete authoritative evidence.
 - `503`: dependent service/storage unavailable or timeout.
 
@@ -64,8 +64,8 @@ Any `409`, `503`, network timeout or unexpected response is **NOT ELIGIBLE** for
 - Verify initiating user/process authority based on an explicitly approved role-grant policy.
 - Verify request/response correlation: returned `targetUserId` and `contractId` must match requested values and authoritative tenant identity.
 - Prevent TOCTOU: define freshness/revalidation policy and a single authoritative commit point before changing role; any source version drift must deny/retry verification.
-- Make role transition idempotent. Define whether TENANT is added or replaces CUSTOMER, and how existing roles and active sessions behave.
-- Revoke/invalidate or explicitly refresh old authorization tokens after role transition; a stale token must not be silently treated as upgraded.
+- The existing `AppUser` stores one role. Phase 1 proposes replacing CUSTOMER with TENANT, only for an ACTIVE account; OWNER/STAFF are not eligible. Keep `app.role-management.manual-confirmation-enabled=false`; a request's `contractStatusConfirmed` is not authoritative. Preserve existing employment-role rules. Make a verified replay idempotent without an extra token-version increment or audit row; use a durable operation identity and concurrency control.
+- In one Auth transaction, change role, increment `tokenVersion` and persist the existing role-change audit. Require a fresh login to obtain TENANT JWT. Existing Auth decoder checks current role, account status and token version; Auth introspection reuses it. Verify stale-token rejection through Gateway, Property, Rental, Billing, Payment and Notification in live QA. No system-wide revocation claim before those tests.
 - Emit audit evidence without leaking workload or user credentials.
 
 ## Contract test/acceptance checklist
@@ -76,4 +76,6 @@ Any `409`, `503`, network timeout or unexpected response is **NOT ELIGIBLE** for
 - Race during contract status/occupancy changes, replay/idempotence, timeout, dependency outage and malformed responses.
 - Cross-service Auth + Rental E2E with exact SHA/source set and negative authorization tests.
 
-Open decisions: initiator policy; precise occupancy evidence criteria and freshness/version proof; reason-code names; whether repeat verification should return deterministic success; token/session refresh policy. **No merge or role transition until all are decided.**
+## Phase 1 delivery boundary
+
+The verifier, client registration, real role changes, automatic activation trigger and TENANT-to-CUSTOMER demotion are NOT implemented by this preparation PR. Keep tenant-role changes blocked. A single ended contract is insufficient to infer demotion when other active contracts may exist. Coordinate with Finance on access to a customer's own deposit receipts after promotion (BE #50 and FE #31 currently restrict those routes to CUSTOMER). Decide freshness, durable operation identity, cross-service race handling, OWNER resource authority, reason codes and receipt access before implementing or enabling the new path. A fresh read alone does not make a cross-service role change atomic. Documentation and fail-closed regression tests may merge without granting new privileges; implementation and enablement require separate joint acceptance.
