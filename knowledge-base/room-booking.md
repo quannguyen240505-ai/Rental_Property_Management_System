@@ -1,7 +1,17 @@
-# Tìm phòng, đăng ký xem và giữ phòng
+# Tìm phòng, đặt lịch xem và giữ phòng
 
-Khách có thể xem danh sách và chi tiết các phòng còn trống đã công khai mà chưa cần đăng nhập. Sau khi đăng nhập, `CUSTOMER` hoặc `TENANT` chọn phòng và gửi yêu cầu xem với thời gian bắt đầu, kết thúc. Khách xem các lịch của mình. `OWNER` hoặc `STAFF` trong phạm vi được giao tiếp nhận và cập nhật kết quả xem phòng.
+## Bắt đầu tìm phòng trọ và đặt lịch xem
 
-Lịch xem phòng và lượt giữ phòng là hai nghiệp vụ riêng. Sau khi lịch xem có kết quả `COMPLETED`, `OWNER` hoặc `STAFF` được phân công có thể lập lượt giữ phòng từ lịch đó. Khi lập lượt giữ, trạng thái chờ xác minh là `PENDING_VERIFICATION` và phòng chuyển sang `RESERVED_PENDING`. `OWNER` thực hiện duyệt lượt giữ sau bước xác minh cọc. Khi duyệt thành công, lượt giữ là `APPROVED` và phòng là `RESERVED`.
+1. Mở mục **Tìm phòng** trên Rental để xem phòng còn trống đã được công khai. Bạn có thể xem danh sách, giá niêm yết, địa chỉ và chi tiết phòng trước khi đăng nhập.
+2. Chọn phòng phù hợp với ngân sách, khu vực, số người ở và ngày dự kiến chuyển vào. Hỏi thêm về phí điện, nước, Wi-Fi, giữ xe và tiền cọc nếu thông tin chưa rõ.
+3. Đăng nhập bằng tài khoản khách tìm phòng hoặc người thuê, chọn **Đặt lịch xem phòng** và điền thời gian bắt đầu, kết thúc. Theo dõi xác nhận hoặc hủy yêu cầu tại **Lịch xem phòng của tôi**.
 
-Lượt giữ đã duyệt có thể là căn cứ để lập hợp đồng nháp khi Rental xác minh phòng, lượt giữ và hồ sơ khách khớp nhau.
+Lịch hẹn dùng để xem phòng. Nếu muốn giữ phòng sau khi xem, hãy hỏi chủ trọ hoặc nhân viên phụ trách về số tiền, thời hạn giữ và điều kiện xử lý tiền cọc.
+
+## Khi nhân viên đón khách đến xem phòng
+
+Mở **Lịch xem phòng** và tiếp nhận lịch trong khu trọ được giao. Kiểm tra giờ hẹn và phòng cần dẫn khách xem. Tại buổi hẹn, giới thiệu phòng, giải thích các chi phí theo bảng giá đang áp dụng và ghi kết quả sau khi buổi xem kết thúc. Nếu khách muốn thuê, hướng dẫn bước giữ phòng và chứng từ cần có.
+
+## Giữ phòng sau buổi xem
+
+Sau khi buổi xem đã hoàn thành, chủ trọ hoặc nhân viên được phân công có thể lập lượt giữ phòng từ lịch đó. Chủ trọ kiểm tra tiền cọc và tự xác nhận trước khi duyệt lượt còn hiệu lực. Khi được duyệt, phòng được giữ cho khách. Chủ trọ có thể dùng lượt giữ đã duyệt khi lập hợp đồng nếu phòng, khách và hồ sơ thuê khớp nhau.

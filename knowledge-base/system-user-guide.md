@@ -1,11 +1,15 @@
-# Hướng dẫn tài khoản và sử dụng hệ thống
+# Sử dụng tài khoản và Trợ lý Rental
 
-## Đăng ký và đăng nhập
+## Tài khoản trên Rental
 
-Đăng ký công khai tạo tài khoản `CUSTOMER`. Dùng tên đăng nhập và mật khẩu để đăng nhập. Với API yêu cầu đăng nhập, dùng access token được cấp sau khi đăng nhập. Người dùng có thể xem và sửa các trường hồ sơ của mình theo API tài khoản. Sau khi đăng xuất hoặc đổi mật khẩu, access token cũ bị thu hồi.
+Đăng ký trên website tạo tài khoản khách tìm phòng. Quyền dành cho người thuê được xác định riêng. Sau khi đăng nhập, bạn có thể sửa hồ sơ của mình và xem thông báo. Nhân viên làm việc trong phạm vi khu được giao. Khi đăng xuất hoặc đổi mật khẩu, phiên đăng nhập cũ sẽ bị thu hồi.
 
-Khi quên mật khẩu, gửi yêu cầu qua chức năng quên mật khẩu. Phản hồi của chức năng này giống nhau dù email có tồn tại hay không. Việc gửi thư khôi phục phụ thuộc cấu hình SMTP của môi trường đang chạy.
+## Tôi quên mật khẩu thì làm gì?
 
-## Thông báo và trợ lý
+Nếu quên mật khẩu, mở trang đăng nhập và chọn **Quên mật khẩu**. Nhập email đã dùng để đăng ký rồi kiểm tra hộp thư đến và thư rác để nhận hướng dẫn đặt lại mật khẩu. Website hiển thị cùng một thông báo cho mọi địa chỉ email đã nhập. Việc nhận thư tùy thuộc cấu hình gửi email của hệ thống.
 
-Khi đăng nhập, người dùng có thể xem thông báo của mình và đánh dấu thông báo đã đọc. Trợ lý RAG trả lời các câu hỏi chung dựa trên bộ tài liệu hướng dẫn và kèm tên tài liệu tham khảo. Ví dụ có thể hỏi về cách xem phòng, điều kiện giữ phòng, hợp đồng và hóa đơn.
+## Dùng Trợ lý Rental
+
+Sau khi đăng nhập, mở **Trợ lý Rental** để hỏi cách tìm phòng, đặt lịch xem, tính phí theo bảng giá, bàn giao phòng hoặc xử lý những tình huống sinh hoạt thường gặp. Mở **Tài liệu tham khảo** để đọc đoạn trích đã dùng và tải tệp Markdown gốc.
+
+Trợ lý chỉ tra cứu tài liệu hướng dẫn chung. Xem phòng đang đăng công khai trong **Tìm phòng** và lịch hẹn tại **Lịch xem phòng của tôi**. Để xác nhận hóa đơn, hợp đồng hoặc tình trạng xử lý sự cố của mình, dùng kênh liên hệ của chủ trọ hoặc nhân viên phụ trách. Giữ ảnh giấy tờ tùy thân, mật khẩu, mã đăng nhập và thông tin thanh toán ngoài phần trò chuyện.
