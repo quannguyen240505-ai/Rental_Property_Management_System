@@ -111,12 +111,50 @@ class WorkloadClientRegistryTest {
 
 		assertThat(clients.get("rental-payment-settlement").scopes()).containsExactly("payment.settlements.read");
 
+		assertThat(clients.get("rental-property-lookup").audience()).isEqualTo("property-service");
+		assertThat(clients.get("rental-property-lookup").scopes()).containsExactlyInAnyOrder(
+				"property.rooms.read", "property.occupancy-history.read");
+		assertThat(clients.get("rental-property-lookup").scopes()).doesNotContain(
+				"property.rooms.write", "property.pricing.read");
+
 		assertThat(clients.get("rental-property-lifecycle").audience()).isEqualTo("property-service");
 
 		assertThat(clients.get("rental-property-lifecycle").scopes()).containsExactly("property.rooms.write");
 		assertThat(clients.get("rental-property-pricing").audience()).isEqualTo("property-service");
 
 		assertThat(clients.get("rental-property-pricing").scopes()).containsExactly("property.pricing.read");
+	}
+
+
+	@Test
+	void occupancyHistoryScopeIsLimitedToTheRentalPropertyLookupClient() {
+		String secret = "test-only-rental-property-lookup";
+		String hash = new BCryptPasswordEncoder(12).encode(secret);
+		var scoped = new WorkloadClientRegistry(Map.of(
+				"rental-property-lookup", new WorkloadProperties.Client(true, hash,
+						"property-service", Set.of("property.rooms.read", "property.occupancy-history.read")),
+				"rental-property-lifecycle", new WorkloadProperties.Client(true, hash,
+						"property-service", Set.of("property.rooms.write"))));
+		assertThat(scoped.authorize("rental-property-lookup", secret, "property-service",
+				"property.occupancy-history.read").scope()).isEqualTo("property.occupancy-history.read");
+		assertThat(scoped.authorize("rental-property-lookup", secret, "property-service",
+				"property.rooms.read property.occupancy-history.read").scope())
+				.isEqualTo("property.rooms.read property.occupancy-history.read");
+		assertThatThrownBy(() -> scoped.authorize("rental-property-lookup", secret,
+				"property-service", "property.rooms.write"))
+				.isInstanceOf(OAuth2AuthenticationException.class)
+				.satisfies(error -> assertThat(((OAuth2AuthenticationException) error).getError().getErrorCode())
+						.isEqualTo("invalid_scope"));
+		assertThatThrownBy(() -> scoped.authorize("rental-property-lifecycle", secret,
+				"property-service", "property.occupancy-history.read"))
+				.isInstanceOf(OAuth2AuthenticationException.class)
+				.satisfies(error -> assertThat(((OAuth2AuthenticationException) error).getError().getErrorCode())
+						.isEqualTo("invalid_scope"));
+		assertThatThrownBy(() -> scoped.authorize("rental-property-lookup", secret,
+				"rental-service", "property.occupancy-history.read"))
+				.isInstanceOf(OAuth2AuthenticationException.class)
+				.satisfies(error -> assertThat(((OAuth2AuthenticationException) error).getError().getErrorCode())
+						.isEqualTo("invalid_request"));
 	}
 
 	@Test
