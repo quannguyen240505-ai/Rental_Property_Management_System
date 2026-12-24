@@ -76,7 +76,10 @@ class RentalTenantRoleVerifier implements TenantRoleVerifier {
                         MediaType type = response.getHeaders().getContentType();
                         if (type == null || !MediaType.APPLICATION_JSON.isCompatibleWith(type)) throw unavailable();
                         byte[] body = response.getBody().readNBytes(MAX_BODY + 1);
-                        if (body.length == 0 || body.length > MAX_BODY) throw unavailable();
+                        if (body.length == 0 || body.length > MAX_BODY
+                                || Duration.between(started, Instant.now()).compareTo(Duration.ofSeconds(6)) > 0) {
+                            throw unavailable();
+                        }
                         return decode(json.readTree(body), target, contract, started);
                     });
         } catch (ApiException ex) {
