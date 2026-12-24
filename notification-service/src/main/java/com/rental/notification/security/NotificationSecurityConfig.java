@@ -18,7 +18,7 @@ public class NotificationSecurityConfig {
 				.sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 				.authorizeHttpRequests(a -> a.requestMatchers("/actuator/health", "/actuator/info").permitAll()
 						.requestMatchers(HttpMethod.GET, "/api/notifications/me").authenticated()
-						.requestMatchers(HttpMethod.PATCH, "/api/notifications/*/read").authenticated().anyRequest()
+						.requestMatchers(HttpMethod.PATCH, "/api/notifications/*/read", "/api/notifications/me/read-all").authenticated().anyRequest()
 						.denyAll())
 				.addFilterBefore(filter, UsernamePasswordAuthenticationFilter.class).build();
 	}

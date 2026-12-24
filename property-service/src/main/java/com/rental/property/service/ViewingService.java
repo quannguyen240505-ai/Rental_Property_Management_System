@@ -1,6 +1,7 @@
 package com.rental.property.service;
 
 import com.rental.property.dto.request.CreateViewingRequest;
+import com.rental.property.notification.ViewingNotificationOutbox;
 import com.rental.property.dto.response.ViewingResponse;
 import com.rental.property.entity.Room;
 import com.rental.property.entity.RoomStatus;
@@ -31,24 +32,26 @@ public class ViewingService {
     private final StaffPropertyAssignmentRepository assignments;
     private final ViewingActorLockService actorLocks;
     private final Clock clock;
+    private final ViewingNotificationOutbox notices;
 
     @Autowired
     public ViewingService(ViewingAppointmentRepository viewings, RoomRepository rooms,
                           StaffPropertyAssignmentRepository assignments,
-                          ViewingActorLockService actorLocks) {
-        this(viewings, rooms, assignments, actorLocks,
+                          ViewingActorLockService actorLocks, ViewingNotificationOutbox notices) {
+        this(viewings, rooms, assignments, actorLocks, notices,
                 Clock.system(ZoneId.of("Asia/Ho_Chi_Minh")));
     }
 
     // Package-private constructor for deterministic unit tests.
     ViewingService(ViewingAppointmentRepository viewings, RoomRepository rooms,
                    StaffPropertyAssignmentRepository assignments,
-                   ViewingActorLockService actorLocks, Clock clock) {
+                   ViewingActorLockService actorLocks, ViewingNotificationOutbox notices, Clock clock) {
         this.viewings = viewings;
         this.rooms = rooms;
         this.assignments = assignments;
         this.actorLocks = actorLocks;
         this.clock = clock;
+        this.notices = notices;
     }
 
     private LocalDateTime now() { return LocalDateTime.now(clock); }
@@ -84,6 +87,7 @@ public class ViewingService {
         }
         ViewingAppointment saved = viewings.saveAndFlush(
                 new ViewingAppointment(r, customerId, req.startAt(), req.endAt()));
+        notices.requested(saved, clock.instant());
         // A viewing NEVER transitions the room to RESERVED_PENDING/RESERVED.
         return map(saved);
     }
@@ -153,7 +157,9 @@ public class ViewingService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Staff already has another viewing");
         }
         v.claim(actorId);
-        return map(viewings.saveAndFlush(v));
+        ViewingAppointment saved = viewings.saveAndFlush(v);
+        notices.confirmed(saved, clock.instant());
+        return map(saved);
     }
 
     @Transactional
@@ -190,7 +196,39 @@ public class ViewingService {
         }
 
         v.finish(result, notes, actorId);
-        return map(viewings.saveAndFlush(v));
+        ViewingAppointment saved = viewings.saveAndFlush(v);
+        notices.finished(saved, clock.instant());
+        return map(saved);
+    }
+
+    /** Managers can close unclaimed requests, including overdue ones.
+     * Confirmed appointments can only be cancelled before start by OWNER or the assigned handler.
+     * Lock order matches claim: actor -> assignments -> viewing. No room state changes.
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public ViewingResponse cancelByManager(UUID id, UUID actorId, boolean owner) {
+        actorLocks.lock(actorId);
+        var scope = owner ? List.<com.rental.property.entity.StaffPropertyAssignment>of()
+                : assignments.lockByStaffId(actorId);
+        ViewingAppointment v = viewings.findForUpdate(id).orElseThrow(() ->
+                new ResponseStatusException(HttpStatus.NOT_FOUND, "Viewing not found"));
+        if (!owner && scope.stream().noneMatch(a -> a.getProperty().getId().equals(v.getRoom().getProperty().getId()))) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not assigned to this property");
+        }
+        if (v.getStatus() == ViewingStatus.CONFIRMED) {
+            if (!owner && !actorId.equals(v.getStaffId())) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only assigned handler may cancel confirmed viewing");
+            }
+            if (!v.getStartAt().isAfter(now())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Use viewing result after start time");
+            }
+        } else if (v.getStatus() != ViewingStatus.REQUESTED) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Viewing already closed");
+        }
+        v.cancel(actorId);
+        ViewingAppointment saved = viewings.saveAndFlush(v);
+        notices.cancelledByManager(saved, clock.instant());
+        return map(saved);
     }
 
     @Transactional
@@ -204,6 +242,8 @@ public class ViewingService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Viewing cannot be canceled at this stage");
         }
         v.cancel(customerId);
-        return map(viewings.saveAndFlush(v));
+        ViewingAppointment saved = viewings.saveAndFlush(v);
+        notices.cancelled(saved, clock.instant());
+        return map(saved);
     }
 }

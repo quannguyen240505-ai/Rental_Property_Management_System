@@ -111,6 +111,14 @@ public class ViewingController {
                 body == null ? null : body.notes()));
     }
 
+    @PostMapping("/{id}/manager-cancel")
+    public ResponseEntity<ViewingResponse> managerCancel(@PathVariable UUID id, HttpServletRequest request) {
+        requireManager(request);
+        ViewingResponse v = service.get(id);
+        access.requirePropertyAccess(request, v.propertyId());
+        return ResponseEntity.ok(service.cancelByManager(id, access.verifiedUserId(request), access.isOwner(request)));
+    }
+
     @PostMapping("/{id}/cancel")
     public ResponseEntity<ViewingResponse> cancel(@PathVariable UUID id,
                                                    HttpServletRequest request) {

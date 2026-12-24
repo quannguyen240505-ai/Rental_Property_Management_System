@@ -52,6 +52,25 @@ class NotificationAccessTest {
     }
 
     @Test
+    void bulkReadOnlyUpdatesAuthenticatedRecipientAndReturnsInbox() {
+        var repo = mock(NotificationRepository.class);
+        var service = new NotificationService(repo);
+        UUID userId = UUID.randomUUID();
+        var n = new Notification(userId, "Title", "Message", "PROPERTY");
+        n.markRead();
+        Instant firstRead = n.getReadAt();
+        when(repo.findAllByRecipientUserIdOrderByCreatedAtDesc(userId)).thenReturn(List.of(n));
+        var result = service.markAllRead(userId);
+        assertEquals(1, result.size());
+        assertTrue(result.getFirst().read());
+        assertEquals(firstRead, result.getFirst().readAt());
+        var ordered = inOrder(repo);
+        ordered.verify(repo).markAllUnreadByRecipient(eq(userId), any(Instant.class));
+        ordered.verify(repo).findAllByRecipientUserIdOrderByCreatedAtDesc(userId);
+        verifyNoMoreInteractions(repo);
+    }
+
+    @Test
     void retrievesOnlyNotificationsOfCurrentUser() {
         var repo = mock(NotificationRepository.class);
         var service = new NotificationService(repo);
@@ -62,6 +81,8 @@ class NotificationAccessTest {
         assertEquals(1, result.size());
         assertEquals("Title", result.getFirst().title());
         assertFalse(result.getFirst().read());
+        assertNull(result.getFirst().eventType());
+        assertNull(result.getFirst().entityId());
         verify(repo).findAllByRecipientUserIdOrderByCreatedAtDesc(userId);
         verifyNoMoreInteractions(repo);
     }

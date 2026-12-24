@@ -1,6 +1,7 @@
 package com.rental.property.service;
 
 import com.rental.property.dto.request.CreateViewingRequest;
+import com.rental.property.notification.ViewingNotificationOutbox;
 import com.rental.property.dto.response.ViewingResponse;
 import com.rental.property.entity.*;
 import com.rental.property.repository.RoomRepository;
@@ -32,6 +33,7 @@ class ViewingServiceTest {
     @Mock RoomRepository rooms;
     @Mock StaffPropertyAssignmentRepository assignments;
     @Mock ViewingActorLockService actorLocks;
+    @Mock ViewingNotificationOutbox notices;
 
     private ViewingService service;
     private final UUID roomId = UUID.randomUUID();
@@ -45,7 +47,7 @@ class ViewingServiceTest {
 
     @BeforeEach
     void init() {
-        service = new ViewingService(viewings, rooms, assignments, actorLocks, clock);
+        service = new ViewingService(viewings, rooms, assignments, actorLocks, notices, clock);
     }
 
     private Room publishedRoom() {
@@ -74,7 +76,7 @@ class ViewingServiceTest {
     void createRejectsPastTimes() {
         status(400, () -> service.create(new CreateViewingRequest(roomId,
                 LocalDateTime.of(2026, 11, 22, 9, 0), end), customerId));
-        verifyNoInteractions(viewings, rooms);
+        verifyNoInteractions(viewings, rooms, notices);
     }
 
     @Test
@@ -107,6 +109,7 @@ class ViewingServiceTest {
         assertNull(response.staffId());
         assertEquals(RoomStatus.AVAILABLE,r.getStatus());
         verify(rooms, never()).saveAndFlush(any());
+        verify(notices).requested(any(ViewingAppointment.class), eq(clock.instant()));
     }
 
     @Test
@@ -121,6 +124,7 @@ class ViewingServiceTest {
         assertEquals(ViewingStatus.CONFIRMED, service.claim(viewingId,staffId,true).status());
         status(409,()->service.claim(viewingId,staffId,true));
         verify(viewings, times(1)).saveAndFlush(v);
+        verify(notices, times(1)).confirmed(v, clock.instant());
     }
 
     @Test
@@ -157,7 +161,7 @@ class ViewingServiceTest {
 
     @Test
     void finishSavesNoShow() {
-        service = new ViewingService(viewings, rooms, assignments, actorLocks,
+        service = new ViewingService(viewings, rooms, assignments, actorLocks, notices,
                 Clock.fixed(end.plusSeconds(1).atZone(clock.getZone()).toInstant(),
                         clock.getZone()));
         Room r=publishedRoom(); ViewingAppointment v=requested(r); v.claim(staffId);
@@ -172,6 +176,7 @@ class ViewingServiceTest {
         ViewingAppointment v=requested(publishedRoom());
         when(viewings.findForUpdate(viewingId)).thenReturn(Optional.of(v));
         status(403,()->service.cancel(viewingId,UUID.randomUUID()));
+        verifyNoInteractions(notices);
     }
 
     @Test
@@ -180,6 +185,64 @@ class ViewingServiceTest {
         when(viewings.findForUpdate(viewingId)).thenReturn(Optional.of(v));
         when(viewings.saveAndFlush(v)).thenReturn(v);
         assertEquals(ViewingStatus.CANCELLED,service.cancel(viewingId,customerId).status());
+        status(409, () -> service.cancel(viewingId,customerId));
+        verify(notices, times(1)).cancelled(v, clock.instant());
+    }
+
+    @Test
+    void assignedStaffCancelsRequestedAndNotifies() {
+        Room r = publishedRoom(); ViewingAppointment v = requested(r);
+        when(assignments.lockByStaffId(staffId)).thenReturn(List.of(new StaffPropertyAssignment(staffId,r.getProperty())));
+        when(viewings.findForUpdate(viewingId)).thenReturn(Optional.of(v));
+        when(viewings.saveAndFlush(v)).thenReturn(v);
+        assertEquals(ViewingStatus.CANCELLED, service.cancelByManager(viewingId,staffId,false).status());
+        assertEquals(staffId, v.getUpdatedBy());
+        verify(notices).cancelledByManager(v,clock.instant());
+        status(409, () -> service.cancelByManager(viewingId,staffId,false));
+        verify(notices, times(1)).cancelledByManager(v,clock.instant());
+    }
+
+    @Test
+    void staffOutsidePropertyCannotCancel() {
+        ViewingAppointment v = requested(publishedRoom());
+        Property other = new Property(); ReflectionTestUtils.setField(other,"id",UUID.randomUUID());
+        when(assignments.lockByStaffId(staffId)).thenReturn(List.of(new StaffPropertyAssignment(staffId,other)));
+        when(viewings.findForUpdate(viewingId)).thenReturn(Optional.of(v));
+        status(403, () -> service.cancelByManager(viewingId,staffId,false));
+        verify(viewings,never()).saveAndFlush(any()); verifyNoInteractions(notices);
+    }
+
+    @Test
+    void staffCannotCancelOtherHandlersConfirmedViewing() {
+        Room r = publishedRoom(); ViewingAppointment v = requested(r); v.claim(UUID.randomUUID());
+        when(assignments.lockByStaffId(staffId)).thenReturn(List.of(new StaffPropertyAssignment(staffId,r.getProperty())));
+        when(viewings.findForUpdate(viewingId)).thenReturn(Optional.of(v));
+        status(403, () -> service.cancelByManager(viewingId,staffId,false));
+        verifyNoInteractions(notices);
+    }
+
+    @Test
+    void ownerCancelsOverdueRequestedButNotStartedConfirmed() {
+        service = new ViewingService(viewings, rooms, assignments, actorLocks, notices,
+                Clock.fixed(end.atZone(clock.getZone()).toInstant(),clock.getZone()));
+        ViewingAppointment v = requested(publishedRoom());
+        when(viewings.findForUpdate(viewingId)).thenReturn(Optional.of(v));
+        when(viewings.saveAndFlush(v)).thenReturn(v);
+        assertEquals(ViewingStatus.CANCELLED, service.cancelByManager(viewingId,staffId,true).status());
+        ViewingAppointment confirmed = requested(publishedRoom()); confirmed.claim(staffId);
+        when(viewings.findForUpdate(viewingId)).thenReturn(Optional.of(confirmed));
+        status(409, () -> service.cancelByManager(viewingId,staffId,true));
+        verify(viewings,never()).saveAndFlush(confirmed);
+    }
+
+    @Test
+    void assignedHandlerCancelsFutureConfirmedViewing() {
+        Room r = publishedRoom(); ViewingAppointment v = requested(r); v.claim(staffId);
+        when(assignments.lockByStaffId(staffId)).thenReturn(List.of(new StaffPropertyAssignment(staffId,r.getProperty())));
+        when(viewings.findForUpdate(viewingId)).thenReturn(Optional.of(v));
+        when(viewings.saveAndFlush(v)).thenReturn(v);
+        assertEquals(ViewingStatus.CANCELLED, service.cancelByManager(viewingId,staffId,false).status());
+        verify(notices).cancelledByManager(v,clock.instant());
     }
 
     @Test
@@ -224,7 +287,7 @@ class ViewingServiceTest {
             ViewingStatus result,
             boolean allowed) {
 
-        service = new ViewingService(viewings, rooms, assignments, actorLocks,
+        service = new ViewingService(viewings, rooms, assignments, actorLocks, notices,
                 Clock.fixed(current.atZone(clock.getZone()).toInstant(),
                         clock.getZone()));
 
@@ -241,12 +304,14 @@ class ViewingServiceTest {
                     service.finish(viewingId, staffId, false, result, "QA").status());
 
             verify(viewings).saveAndFlush(v);
+            verify(notices).finished(v, current.atZone(clock.getZone()).toInstant());
         } else {
             status(409, () ->
                     service.finish(viewingId, staffId, false, result, "QA"));
 
             assertEquals(ViewingStatus.CONFIRMED, v.getStatus());
             verify(viewings, never()).saveAndFlush(any());
+            verifyNoInteractions(notices);
         }
     }
 
