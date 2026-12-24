@@ -1,6 +1,6 @@
 # Rental AI Assistant — RAG backend
 
-Gateway nhận `POST /api/ai/chat` và chuyển User JWT tới AI Service qua Eureka. Gateway và AI Service đều xác thực JWT qua Auth introspection. AI Service gửi câu hỏi đến embedding-worker, đọc tối đa 5 chunk từ vector index Neo4j, lọc theo similarity rồi gửi câu hỏi và context đến Gemini. Phản hồi gắn nguồn lấy từ các chunk đã dùng. Worker và Neo4j dùng kết nối nội bộ.
+Gateway chuyển yêu cầu chat và tải tệp tới AI Service qua Eureka. Gateway và AI Service đều xác thực User JWT qua Auth introspection. AI Service gửi câu hỏi đến embedding-worker, đọc tối đa 5 chunk từ vector index Neo4j, lọc theo similarity rồi gửi câu hỏi và context đến Gemini. Phản hồi gắn nguồn và nguyên văn từng chunk đã dùng. Worker và Neo4j dùng kết nối nội bộ.
 
 | Thành phần | Bản và cấu hình local |
 |---|---|
@@ -32,20 +32,21 @@ Lần đầu chạy worker cần tải model E5 về cache Hugging Face nếu ca
 
 ### 2. Xác nhận RentalRAG và ingest
 
-Trong Neo4j Desktop, kiểm tra **RentalRAG** là instance đang chạy trên Bolt `127.0.0.1:7687` và HTTP `7474`, dùng phiên bản `5.26.34`. Kiểm tra tên instance ngay trong Desktop vì các instance nghiên cứu có thể dùng cùng địa chỉ mặc định. Chỉ chạy lệnh có `--confirm-rentalrag` khi đã xác nhận đúng instance. Dùng một PowerShell khác trong thư mục `embedding-worker`.
+Trong Neo4j Desktop, kiểm tra **RentalRAG** là instance đang chạy trên Bolt `127.0.0.1:7687` và HTTP `7474`, dùng phiên bản `5.26.34`. Kiểm tra tên instance ngay trong Desktop vì các instance nghiên cứu có thể dùng cùng địa chỉ mặc định. Chỉ chạy lệnh có `--confirm-rentalrag` khi đã xác nhận đúng instance. Mở một PowerShell khác ở thư mục gốc backend.
 
 ```powershell
+Set-Location embedding-worker
 $env:NEO4J_PASSWORD = [System.Net.NetworkCredential]::new(
     '', (Read-Host 'Mật khẩu RentalRAG' -AsSecureString)
 ).Password
 .\.venv\Scripts\python.exe ingest.py --confirm-rentalrag
 ```
 
-Script đọc `knowledge-base/*.md`, tạo constraint duy nhất cho `Document.id` và `Chunk.id`, rồi cập nhật Document và Chunk qua `HAS_CHUNK`. Chạy lại dùng ID theo tên tệp và thứ tự chunk. Mỗi lần cập nhật ghi trong một transaction theo tài liệu và dọn các chunk cũ của tài liệu đó. Dòng cuối báo vector index đã `ONLINE`.
+Script đọc `knowledge-base/*.md`, tạo constraint duy nhất cho `Document.id` và `Chunk.id`, rồi cập nhật Document và Chunk qua `HAS_CHUNK`. Chạy lại dùng ID theo tên tệp và thứ tự chunk. Mỗi lần cập nhật ghi trong một transaction theo tài liệu và dọn các chunk cũ của tài liệu đó. Dòng cuối báo vector index đã `ONLINE`. Chạy lại sau khi sửa tài liệu để các đoạn trích và tệp tải về cùng phiên bản.
 
 ### 3. Chạy AI Service trong STS
 
-1. Import dự án dưới dạng **Existing Maven Projects** từ `pom.xml` ở gốc. Chọn JDK 25.
+1. Import dự án dưới dạng **Existing Maven Projects** từ `pom.xml` ở gốc. Chọn JDK 25 và chạy **Maven → Update Project** cho `ai-service`.
 2. Tạo **Run Configurations → Spring Boot App** với project `ai-service` và main class `com.rental.ai.AiServiceApplication`.
 3. Trong **Environment**, đặt `AUTH_INTERNAL_SERVICE_KEY` khớp Auth và `NEO4J_PASSWORD` khớp RentalRAG. Để `GEMINI_API_KEY` và `GEMINI_MODEL` trống khi chưa có key.
 4. Chạy cấu hình và kiểm tra `http://127.0.0.1:8088/actuator/health`. Tại Service Registry, đợi `AI-SERVICE` hiển thị `UP` để Gateway định tuyến được.
@@ -54,6 +55,19 @@ Có thể chạy AI Service từ thư mục gốc bằng wrapper sẵn có sau k
 
 ```powershell
 .\service-registry\mvnw.cmd -f ai-service/pom.xml spring-boot:run
+```
+
+Maven đưa tệp gốc từ `knowledge-base/` vào classpath của AI Service. Sau khi sửa tài liệu, chạy lệnh dưới đây từ thư mục gốc để làm mới tài liệu cho bản STS, rồi khởi động lại AI Service.
+
+```powershell
+.\service-registry\mvnw.cmd -f ai-service/pom.xml process-resources
+```
+
+Để chạy bản JAR, dùng cùng biến môi trường cho process PowerShell.
+
+```powershell
+.\service-registry\mvnw.cmd -B -ntp -f pom.xml -pl ai-service,api-gateway -am package
+java -jar .\ai-service\target\ai-service-0.0.1-SNAPSHOT.jar
 ```
 
 Khi có Gemini key, đặt `GEMINI_API_KEY` và `GEMINI_MODEL`, ví dụ model `gemini-3.1-flash-lite`, rồi khởi động lại AI Service. Ứng dụng truyền key qua `x-goog-api-key` và gửi câu hỏi cùng context tài liệu trong request `generateContent`. User JWT và thông tin từ Auth introspection chỉ dùng trong luồng xác thực. Hãy nhập câu hỏi chung và bỏ thông tin tài khoản khỏi nội dung câu hỏi. [Gemini 3.1 Flash-Lite](https://aistudio.google.com/docs/models/gemini-3.1-flash-lite) · [generateContent](https://aistudio.google.com/api-reference/generate-content/generate-content)
@@ -73,26 +87,32 @@ Khi có Gemini key, đặt `GEMINI_API_KEY` và `GEMINI_MODEL`, ví dụ model `
 | `AI_SIMILARITY_THRESHOLD` | `0.915`, khoảng `[0, 1]` | AI Service |
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | Trống. Điền cả hai khi dùng Gemini | AI Service |
 
-## API chat
+## API chat và tài liệu gốc
 
 Gửi `POST http://localhost:8080/api/ai/chat` với `Authorization: Bearer <User JWT>` và `Content-Type: application/json`.
 
 ```json
-{"question":"Khi phát hành, hóa đơn DRAFT chuyển sang trạng thái nào?"}
+{"question":"Hóa đơn đã phát hành tính lại theo bảng giá mới không?"}
 ```
 
 Ví dụ phản hồi `200` khi có context và Gemini trả lời thành công.
 
 ```json
 {
-  "answer": "Khi phát hành, hóa đơn DRAFT chuyển sang ISSUED.",
+  "answer": "Hóa đơn đã phát hành giữ nguyên **đơn giá lúc lập**.",
   "sources": [
-    {"title":"Hóa đơn, thanh toán và thu cọc","source":"billing-and-payment.md","chunkId":"rental-rag:billing-and-payment:001","score":0.95}
+    {
+      "title": "Hóa đơn, thanh toán và thu cọc",
+      "source": "billing-and-payment.md",
+      "chunkId": "rental-rag:billing-and-payment:001",
+      "score": 0.95,
+      "content": "Hóa đơn đã phát hành giữ nguyên đơn giá dù bảng giá sau đó thay đổi."
+    }
   ]
 }
 ```
 
-Khi không có chunk phù hợp, API trả `200`, thông báo thiếu thông tin và `sources: []`. Câu hỏi tối đa 1.000 ký tự và phải vừa cửa sổ 512 token của E5. Gateway giới hạn body 16 KB. AI Service xử lý đồng thời tối đa hai luồng RAG. Context tối đa 10.000 ký tự. Timeout đọc của Auth, Worker và Gemini lần lượt là 3, 8, 18 giây. Transaction đọc Neo4j giới hạn 3 giây và Gateway chờ upstream tối đa 35 giây.
+Trong ví dụ, `content` được rút gọn để minh họa. Phản hồi thực tế chứa nguyên văn chunk đã đưa vào context. Khi không có chunk phù hợp, API trả `200`, thông báo thiếu thông tin và `sources: []`. Câu hỏi tối đa 1.000 ký tự và phải vừa cửa sổ 512 token của E5. Gateway giới hạn body 16 KB. AI Service xử lý đồng thời tối đa hai luồng RAG. Context tối đa 10.000 ký tự. Timeout đọc của Auth, Worker và Gemini lần lượt là 3, 8, 18 giây. Transaction đọc Neo4j giới hạn 3 giây và Gateway chờ chat upstream tối đa 35 giây.
 
 | HTTP | Điều kiện hoặc `code` |
 |---|---|
@@ -104,7 +124,9 @@ Khi không có chunk phù hợp, API trả `200`, thông báo thiếu thông tin
 
 Lỗi từ nghiệp vụ AI có JSON `{"code":"...","message":"..."}`. Lỗi tại Gateway hoặc tầng xác thực có thể chỉ có HTTP status.
 
-Import [Postman collection](../../postman/Rental_RAG_Chat.postman_collection.json) và lưu User JWT đăng nhập trong Postman Local Vault dưới tên `rental-user-jwt`. Collection có các request hỏi hóa đơn, hỏi ngoài chủ đề, gửi câu hỏi rỗng và kiểm tra thiếu JWT. [Postman Local Vault](https://learning.postman.com/docs/use/postman-vault/use-vault-secrets)
+Tải tệp gốc qua `GET http://localhost:8080/api/ai/documents?name=pricing-and-fees.md` với cùng User JWT. Tệp trả về ở dạng Markdown UTF-8. Xem các trường nguồn, tên tệp hợp lệ và lỗi tải trong [API Contract](../api-contract/API_CONTRACT.md#13-trợ-lý-rental--quân-ai-service).
+
+Import [Postman collection](../../postman/Rental_RAG_Chat.postman_collection.json) và lưu User JWT đăng nhập trong Postman Local Vault dưới tên `rental-user-jwt`. Collection có các request hỏi hóa đơn, hỏi ngoài chủ đề, gửi câu hỏi rỗng, kiểm tra thiếu JWT và tải tài liệu. [Postman Local Vault](https://learning.postman.com/docs/use/postman-vault/use-vault-secrets)
 
 ## Kiểm thử
 

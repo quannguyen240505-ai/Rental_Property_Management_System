@@ -41,6 +41,12 @@ public class AppUser {
     @Column(name = "status", nullable = false, length = 20)
     private UserStatus status = UserStatus.ACTIVE;
 
+    // Persistence revision, independent of the JWT revocation epoch.
+    // The default backfills existing rows when the column is first added.
+    @Version
+    @Column(name = "row_version", nullable = false, columnDefinition = "BIGINT DEFAULT 0")
+    private long rowVersion;
+
     @Column(name = "token_version", nullable = false)
     private long tokenVersion = 0L;
 
@@ -73,6 +79,7 @@ public class AppUser {
     public String getGoogleSub() { return googleSub; }
     public Role getRole() { return role; }
     public UserStatus getStatus() { return status; }
+    public long getRowVersion() { return rowVersion; }
     public long getTokenVersion() { return tokenVersion; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }

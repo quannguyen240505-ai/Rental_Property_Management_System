@@ -163,7 +163,11 @@ public class RentalContractService {
                 contract.getEndDate(),
                 contract.getRentAmount(),
                 contract.getDepositRequired(),
-                contract.getHoldId()
+                contract.getHoldId(),
+                contract.getApplicableFees(),
+                contract.getApplicableFeesStatus().name(),
+                contract.getApplicableFeesVersion(),
+                contract.getApplicableFeesFingerprint()
         );
     }
 

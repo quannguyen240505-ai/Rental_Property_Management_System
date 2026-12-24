@@ -34,6 +34,9 @@ class UserManagementIntegrationTest {
 	@Autowired
 	private JwtDecoder jwtDecoder;
 
+	@Autowired
+	private TokenIntrospectionService introspection;
+
 	@Test
 	void ownerCanCreateLockAndUnlockStaff() {
 
@@ -164,6 +167,51 @@ class UserManagementIntegrationTest {
 		assertEquals(2, history.size());
 		assertEquals(Role.CUSTOMER, history.get(0).newRole());
 		assertEquals(Role.STAFF, history.get(1).newRole());
+	}
+
+	@Test
+	void introspectionNeverReactivatesTokensAfterRoleRoundTrip() {
+		String username = "revocation_" + UUID.randomUUID().toString().substring(0, 12);
+		String password = "Customer@12345";
+		UserResponse customer = authService.register(
+				new RegisterRequest(username, password, "Revocation Test", username + "@example.com", null));
+		UUID ownerId = userRepository.findByUsernameIgnoreCase("owner").orElseThrow().getId();
+
+		String customerToken = authService.login(new LoginRequest(username, password)).accessToken();
+		assertTrue(introspection.introspect(customerToken).active());
+		long initialVersion = userRepository.findById(customer.id()).orElseThrow().getTokenVersion();
+
+		userService.setRole(ownerId, customer.id(),
+				new RoleChangeRequest(Role.STAFF, "Test employment", null, false));
+		assertFalse(introspection.introspect(customerToken).active());
+		String staffToken = authService.login(new LoginRequest(username, password)).accessToken();
+		var staffIdentity = introspection.introspect(staffToken);
+		assertTrue(staffIdentity.active());
+		assertEquals(customer.id(), staffIdentity.userId());
+		assertEquals("STAFF", staffIdentity.role());
+
+		userService.setRole(ownerId, customer.id(),
+				new RoleChangeRequest(Role.CUSTOMER, "Test employment ended", null, false));
+		assertFalse(introspection.introspect(customerToken).active());
+		assertFalse(introspection.introspect(staffToken).active());
+		assertEquals(initialVersion + 2,
+				userRepository.findById(customer.id()).orElseThrow().getTokenVersion());
+
+		String newToken = authService.login(new LoginRequest(username, password)).accessToken();
+		var identity = introspection.introspect(newToken);
+		assertTrue(identity.active());
+		assertEquals(customer.id(), identity.userId());
+		assertEquals("CUSTOMER", identity.role());
+
+		int historySize = userService.roleHistory(customer.id()).size();
+		ApiException error = assertThrows(ApiException.class,
+				() -> userService.setRole(ownerId, customer.id(),
+						new RoleChangeRequest(Role.TENANT, "Unverified contract", UUID.randomUUID().toString(), true)));
+		assertEquals("RENTAL_INTEGRATION_REQUIRED", error.getCode());
+		assertEquals(initialVersion + 2,
+				userRepository.findById(customer.id()).orElseThrow().getTokenVersion());
+		assertEquals(historySize, userService.roleHistory(customer.id()).size());
+		assertTrue(introspection.introspect(newToken).active());
 	}
 
 }
