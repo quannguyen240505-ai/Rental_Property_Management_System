@@ -21,14 +21,16 @@ public class CheckoutSettlement {
 
     @Column(name = "checkout_date", nullable = false)
     private LocalDate checkoutDate;
+    @Column(name = "used_room_on_checkout_date")
+    private Boolean usedRoomOnCheckoutDate;
 
-    @Column(name = "applied_deposit", nullable = false)
+    @Column(name = "applied_deposit")
     private Long appliedDeposit;
 
-    @Column(name = "deduction_amount", nullable = false)
+    @Column(name = "deduction_amount")
     private Long deductionAmount;
 
-    @Column(name = "refund_due", nullable = false)
+    @Column(name = "refund_due")
     private Long refundDue;
 
     @Column(name = "notes", length = 1000)
@@ -38,6 +40,12 @@ public class CheckoutSettlement {
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
 
+    public Boolean getUsedRoomOnCheckoutDate() {
+        return usedRoomOnCheckoutDate;
+    }
+    public void setUsedRoomOnCheckoutDate(Boolean value) {
+        this.usedRoomOnCheckoutDate = value;
+    }
     public UUID getId() { return id; }
     public RentalContract getContract() { return contract; }
     public void setContract(RentalContract contract) { this.contract = contract; }

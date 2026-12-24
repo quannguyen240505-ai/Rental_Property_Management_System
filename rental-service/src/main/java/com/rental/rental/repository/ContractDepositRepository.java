@@ -10,6 +10,8 @@ import java.util.UUID;
 public interface ContractDepositRepository
         extends JpaRepository<ContractDeposit, UUID> {
 
+    java.util.Optional<ContractDeposit> findBySourceReceiptId(UUID sourceReceiptId);
+
     boolean existsBySourceReceiptId(UUID sourceReceiptId);
 
     @Query("""

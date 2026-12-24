@@ -1,6 +1,10 @@
 package com.rental.payment.config;
 
+import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
+
+import com.rental.payment.integration.PaymentWorkloadTokenProvider;
+import static com.rental.payment.integration.PaymentWorkloadTokenProvider.Client.INTROSPECTION;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -11,7 +15,7 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.core.DefaultOAuth2AuthenticatedPrincipal;
 import org.springframework.security.oauth2.core.OAuth2AuthenticatedPrincipal;
@@ -29,25 +33,40 @@ public class AuthTokenIntrospector implements OpaqueTokenIntrospector {
             Set.of("OWNER", "STAFF", "CUSTOMER", "TENANT");
 
     private final RestClient client;
+    private final PaymentWorkloadTokenProvider workload;
 
     public AuthTokenIntrospector(String baseUrl, String serviceKey) {
-        if (serviceKey == null
+        this(baseUrl, serviceKey, null, httpClient());
+    }
+
+    public static AuthTokenIntrospector workload(String baseUrl, PaymentWorkloadTokenProvider tokens) {
+        var http = httpClient();
+        PaymentWorkloadTokenProvider.validateWorkloadEndpoint(baseUrl);
+        tokens.requireIntrospectionConfiguration();
+        return new AuthTokenIntrospector(baseUrl, null, tokens, http);
+    }
+
+    private AuthTokenIntrospector(String baseUrl, String serviceKey, PaymentWorkloadTokenProvider workload,
+            HttpClient http) {
+        this.workload = workload;
+        if (workload == null && (serviceKey == null
                 || serviceKey.isBlank()
                 || serviceKey.codePoints().anyMatch(c -> Character.isWhitespace(c) || Character.isSpaceChar(c))
-                || serviceKey.getBytes(StandardCharsets.UTF_8).length < 32) {
+                || serviceKey.getBytes(StandardCharsets.UTF_8).length < 32)) {
             throw new IllegalStateException(
                     "AUTH_INTERNAL_SERVICE_KEY must have at least 32 UTF-8 bytes and no whitespace");
         }
 
-        var factory = new SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(Duration.ofSeconds(3));
+        var factory = new JdkClientHttpRequestFactory(http);
         factory.setReadTimeout(Duration.ofSeconds(3));
+        var builder = RestClient.builder().baseUrl(baseUrl).requestFactory(factory);
+        if (workload == null) builder.defaultHeader("X-Service-Key", serviceKey);
+        client = builder.build();
+    }
 
-        client = RestClient.builder()
-                .baseUrl(baseUrl)
-                .requestFactory(factory)
-                .defaultHeader("X-Service-Key", serviceKey)
-                .build();
+    private static HttpClient httpClient() {
+        return HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3))
+                .followRedirects(HttpClient.Redirect.NEVER).build();
     }
 
     @Override
@@ -55,14 +74,17 @@ public class AuthTokenIntrospector implements OpaqueTokenIntrospector {
         IntrospectionResponse result;
 
         try {
-            result = client.post()
-                    .uri("/internal/auth/introspect")
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .body(Map.of("token", token))
+            String bearer = workload == null ? null : workloadToken();
+            var request = client.post().uri("/internal/auth/introspect").contentType(MediaType.APPLICATION_JSON);
+            if (bearer != null) request.headers(headers -> headers.setBearerAuth(bearer));
+            result = request.body(Map.of("token", token))
                     .retrieve()
                     .onStatus(
                             status -> status.value() != 200,
-                            (request, response) -> {
+                            (outbound, response) -> {
+                                if (bearer != null && response.getStatusCode().value() == 401) {
+                                    workload.invalidate(INTROSPECTION, bearer);
+                                }
                                 log.warn("Auth introspection returned HTTP {}; check Auth connectivity and internal credentials", response.getStatusCode().value());
                                 throw new OAuth2IntrospectionException(
                                         "Auth introspection unavailable");
@@ -104,6 +126,14 @@ public class AuthTokenIntrospector implements OpaqueTokenIntrospector {
                         "exp", result.expiresAt()),
                 List.of(new SimpleGrantedAuthority(
                         "ROLE_" + result.role())));
+    }
+
+    private String workloadToken() {
+        try {
+            return workload.token(INTROSPECTION).value();
+        } catch (PaymentWorkloadTokenProvider.WorkloadAuthenticationException ex) {
+            throw new OAuth2IntrospectionException("Auth workload token unavailable");
+        }
     }
 
     private OAuth2IntrospectionException invalidResponse() {

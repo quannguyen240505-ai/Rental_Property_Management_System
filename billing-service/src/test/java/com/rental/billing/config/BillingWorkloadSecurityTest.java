@@ -164,6 +164,21 @@ class BillingWorkloadSecurityTest {
     }
 
     @Test
+    void releaseRequiresBillingAudienceEvenIfBillingIsConfiguredForAnotherAudience() throws Exception {
+        String otherAudience = "different-service";
+        String token = sign(current, JWSAlgorithm.RS256, "at+jwt", current.getKeyID(), claims -> {
+            claims.put("sub", RECONCILIATION);
+            claims.put("client_id", RECONCILIATION);
+            claims.put("scope", RELEASE);
+            claims.put("aud", List.of(otherAudience));
+        });
+        assertError(perform(mvc, HttpMethod.POST, RESERVATION + "/release", token), 401, "UNAUTHORIZED");
+        try (var alternate = startBilling(true, true, otherAudience)) {
+            assertError(perform(mvc(alternate), HttpMethod.POST, RESERVATION + "/release", token), 403, "FORBIDDEN");
+        }
+    }
+
+    @Test
     void deniesUnlistedInternalMethodsAndPaths() throws Exception {
         var token = token(CHECKOUT, READ);
         assertError(perform(mvc, HttpMethod.PATCH, RESERVATION, token), 403, "FORBIDDEN");
@@ -184,8 +199,10 @@ class BillingWorkloadSecurityTest {
 
     @Test
     void workloadBearerCannotAuthenticateToUserApi() throws Exception {
-        String path = "/api/workload-test/user";
-        perform(mvc, HttpMethod.GET, path, userToken).andExpect(status().isOk()).andExpect(content().string(USER_ID));
+        String path = "/api/invoices/11111111-1111-4111-8111-111111111111";
+        // The fixture has no invoice controller, so 404 proves that the OWNER
+        // User JWT passed the real user authorization rules and reached MVC.
+        perform(mvc, HttpMethod.GET, path, userToken).andExpect(status().isNotFound());
         perform(mvc, HttpMethod.GET, path, token(CHECKOUT, READ)).andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
     }
@@ -309,6 +326,10 @@ class BillingWorkloadSecurityTest {
     }
 
     private AnnotationConfigWebApplicationContext startBilling(boolean enabled, boolean internalFixture) {
+        return startBilling(enabled, internalFixture, AUDIENCE);
+    }
+
+    private AnnotationConfigWebApplicationContext startBilling(boolean enabled, boolean internalFixture, String audience) {
         var web = new AnnotationConfigWebApplicationContext();
         web.setServletContext(new MockServletContext());
         String base = "http://127.0.0.1:" + auth.getAddress().getPort();
@@ -316,6 +337,7 @@ class BillingWorkloadSecurityTest {
         if (enabled) {
             configuration.put("billing.workload.internal-enabled", true);
             configuration.put("billing.workload.issuer", ISSUER);
+            configuration.put("billing.workload.audience", audience);
             configuration.put("billing.workload.jwks-url", base + "/oauth2/jwks");
         }
         web.getEnvironment().getPropertySources().addFirst(new MapPropertySource("workload-test", configuration));

@@ -24,7 +24,7 @@ public class UserManagementService {
 	private final PasswordEncoder passwords;
 	private final PasswordPolicy passwordPolicy;
 	private final RolePolicy rolePolicy;
-	
+
 
 	public UserManagementService(UserRepository users, RoleChangeLogRepository logs, PasswordEncoder passwords,
 			PasswordPolicy passwordPolicy, RolePolicy rolePolicy,

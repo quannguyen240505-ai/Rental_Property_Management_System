@@ -179,6 +179,15 @@ class ContractActivationConcurrencyIT {
 
         jdbcTemplate.update(
                 """
+                DELETE FROM billing_period_snapshots
+                WHERE contract_id IN (?, ?)
+                """,
+                bytes(contractA),
+                bytes(contractB)
+        );
+
+        jdbcTemplate.update(
+                """
                 DELETE FROM rental_contracts
                 WHERE id IN (?, ?)
                 """,
