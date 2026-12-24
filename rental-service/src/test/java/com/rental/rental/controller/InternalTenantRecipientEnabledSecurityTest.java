@@ -1,6 +1,6 @@
 package com.rental.rental.controller;
 
-import com.rental.rental.config.InternalWorkloadSecurityConfig;
+import com.rental.rental.config.WorkloadSecurityConfig;
 import com.rental.rental.config.SecurityConfig;
 import com.rental.rental.security.AuthIntrospectionClient;
 import com.rental.rental.security.BearerTokenFilter;
@@ -18,6 +18,7 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.BadJwtException;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
@@ -27,13 +28,13 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @WebMvcTest(InternalTenantRecipientController.class)
-@Import({SecurityConfig.class, InternalWorkloadSecurityConfig.class, BearerTokenFilter.class})
+@Import({SecurityConfig.class, WorkloadSecurityConfig.class, BearerTokenFilter.class})
 @TestPropertySource(properties = {
-        "app.workload.enabled=true",
-        "app.workload.issuer=http://127.0.0.1:8081",
-        "app.workload.jwks-uri=http://127.0.0.1:8081/oauth2/jwks",
-        "app.workload.allowed-client-id=property-rental-lookup",
-        "app.workload.audience=rental-service"
+        "rental.workload.internal-enabled=true",
+        "rental.workload.issuer=http://127.0.0.1:8081",
+        "rental.workload.jwks-url=http://127.0.0.1:8081/oauth2/jwks",
+        "rental.workload.billing-client-id=billing-settlement-rental",
+        "app.workload.enabled=false"
 })
 class InternalTenantRecipientEnabledSecurityTest {
     @Autowired MockMvc mvc;
@@ -83,6 +84,24 @@ class InternalTenantRecipientEnabledSecurityTest {
                 .thenReturn(jwt("property.rooms.read"));
         mvc.perform(get(path()).header("Authorization", "Bearer wrong-scope"))
                 .andExpect(status().isForbidden());
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void eventUsesVietnamDateAcrossUtcMidnightAndFailsClosedWithoutVerifiedHistory() throws Exception {
+        when(workloadJwtDecoder.decode("good")).thenReturn(jwt("rental.tenants.read"));
+        mvc.perform(get(path() + "&occurredAt=2026-12-14T17:00:00Z")
+                        .header("Authorization", "Bearer good"))
+                .andExpect(status().isConflict());
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void inconsistentEventDateReturns400() throws Exception {
+        when(workloadJwtDecoder.decode("good")).thenReturn(jwt("rental.tenants.read"));
+        mvc.perform(get(path() + "&occurredAt=2026-12-14T16:59:59Z")
+                        .header("Authorization", "Bearer good"))
+                .andExpect(status().isBadRequest());
         verifyNoInteractions(service);
     }
 

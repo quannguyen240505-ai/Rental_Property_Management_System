@@ -1,9 +1,11 @@
 package com.rental.rental.service;
 
+import java.net.http.HttpClient;
+import java.time.Duration;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.*;
 import org.springframework.web.context.request.*;
@@ -16,8 +18,12 @@ public class PaymentReceiptClient {
     private final String baseUrl;
     public PaymentReceiptClient(@Value("${app.payment.base-url:http://localhost:8089}") String baseUrl) {
         this.baseUrl = baseUrl;
-        var factory = new SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(3000); factory.setReadTimeout(5000);
+        var transport = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(3))
+                .followRedirects(HttpClient.Redirect.NEVER)
+                .build();
+        var factory = new JdkClientHttpRequestFactory(transport);
+        factory.setReadTimeout(Duration.ofSeconds(5));
         this.http = new RestTemplate(factory);
     }
     @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)

@@ -284,4 +284,83 @@ class ContractBillingContextServiceTest {
         assertEquals(409, error.getStatusCode().value());
         assertTrue(error.getReason().contains("no billable days"));
     }
-}
+    @Test
+    void preservesHistoricalApplicableFees() {
+        RentalContract c = contract();
+        when(contracts.findById(contractId))
+                .thenReturn(Optional.of(c));
+        when(rooms.verifiedPropertyId(roomId))
+                .thenReturn(propertyId);
+        BillingPeriodSnapshot historical =
+                new BillingPeriodSnapshot();
+        historical.setContract(c);
+        historical.setPeriodNumber(1);
+        historical.setRentAmount(2_000_000L);
+        historical.setTermsVersion(1);
+        historical.setOccupancyCertified(true);
+        historical.setPeriodStart(c.getStartDate());
+        historical.setPeriodEndExclusive(
+                BillingPeriodCalendar.boundary(
+                        c.getStartDate(), 1L));
+        historical.captureApplicableFees(c);
+        when(snapshots.findByContract_IdAndPeriodNumber(
+                contractId, 1))
+                .thenReturn(Optional.of(historical));
+        when(settlements.findByContract_Id(contractId))
+                .thenReturn(Optional.empty());
+        ContractOccupancyInterval primary =
+                new ContractOccupancyInterval();
+        primary.setOccupantId(tenantId);
+        primary.setPrimary(true);
+        primary.setOccupiedFrom(c.getStartDate());
+        when(occupancy.findByContract_IdOrderByOccupiedFromAsc(
+                contractId))
+                .thenReturn(List.of(primary));
+        ContractBillingContextResponse before =
+                service.get(contractId, 1);
+        assertNull(before.applicableFees());
+        assertEquals("UNSPECIFIED",
+                before.applicableFeesStatus());
+        assertEquals(0L, before.applicableFeesVersion());
+        assertNull(before.applicableFeesFingerprint());
+        c.confirmApplicableFees(
+                List.of("WATER", "ELECTRICITY"),
+                UUID.randomUUID(),
+                java.time.LocalDateTime.of(
+                        2026, 12, 19, 12, 0));
+        ContractBillingContextResponse after =
+                service.get(contractId, 1);
+        assertEquals(before, after);
+        assertNull(after.applicableFees());
+        assertEquals("UNSPECIFIED",
+                after.applicableFeesStatus());
+        BillingPeriodSnapshot next =
+                new BillingPeriodSnapshot();
+        next.setContract(c);
+        next.setPeriodNumber(2);
+        next.setRentAmount(2_000_000L);
+        next.setTermsVersion(1);
+        next.setOccupancyCertified(true);
+        next.setPeriodStart(
+                BillingPeriodCalendar.boundary(
+                        c.getStartDate(), 1L));
+        next.setPeriodEndExclusive(
+                BillingPeriodCalendar.boundary(
+                        c.getStartDate(), 2L));
+        next.captureApplicableFees(c);
+        when(snapshots.findByContract_IdAndPeriodNumber(
+                contractId, 2))
+                .thenReturn(Optional.of(next));
+        ContractBillingContextResponse future =
+                service.get(contractId, 2);
+        assertEquals(
+                List.of("ELECTRICITY", "WATER"),
+                future.applicableFees());
+        assertEquals("CONFIRMED",
+                future.applicableFeesStatus());
+        assertEquals(1L,
+                future.applicableFeesVersion());
+        assertEquals(c.getApplicableFeesFingerprint(),
+                future.applicableFeesFingerprint());
+        assertEquals(before, service.get(contractId, 1));
+    }}

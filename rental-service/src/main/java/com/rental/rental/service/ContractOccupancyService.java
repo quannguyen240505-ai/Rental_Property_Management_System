@@ -153,6 +153,14 @@ public class ContractOccupancyService {
     }
 
 
+    @Transactional(readOnly = true)
+    public ContractOccupancyInterval read(UUID contractId, UUID intervalId) {
+        RentalContract contract = contracts.findById(contractId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Rental contract not found"));
+        access.requireContractAccess(contract);
+        return findInterval(contractId, intervalId);
+    }
+
     @Transactional
     public ContractOccupancyInterval close(
             UUID contractId,
@@ -178,19 +186,7 @@ public class ContractOccupancyService {
                     "Only ACTIVE contracts accept occupancy updates");
         }
 
-        ContractOccupancyInterval interval = occupancy
-                .findById(intervalId)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND,
-                        "Occupancy interval not found"));
-
-        if (interval.getContract() == null ||
-                !contractId.equals(
-                        interval.getContract().getId())) {
-            throw new ResponseStatusException(
-                    HttpStatus.NOT_FOUND,
-                    "Occupancy interval not found");
-        }
+        ContractOccupancyInterval interval = findInterval(contractId, intervalId);
 
         if (interval.getOccupiedToExclusive() != null) {
             throw conflict("Occupancy interval is already closed");
@@ -242,6 +238,13 @@ public class ContractOccupancyService {
     }
 
 
+
+    private ContractOccupancyInterval findInterval(UUID contractId, UUID intervalId) {
+        return occupancy.findById(intervalId)
+                .filter(interval -> interval.getContract() != null
+                        && contractId.equals(interval.getContract().getId()))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Occupancy interval not found"));
+    }
 
     private static ResponseStatusException conflict(String message) {
         return new ResponseStatusException(

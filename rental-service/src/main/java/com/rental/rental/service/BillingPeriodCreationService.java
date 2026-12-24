@@ -175,6 +175,7 @@ public class BillingPeriodCreationService {
         snapshot.setTermsVersion(approvedVersion);
 
         snapshot.setOccupancyCertified(false);
+        snapshot.captureApplicableFees(contract);
 
         return snapshots.save(snapshot);
     }

@@ -48,12 +48,12 @@ public class ContractOccupancyController {
         );
 
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(new OccupancyResponse(
-                        saved.getOccupantId(),
-                        saved.getPrimary(),
-                        saved.getOccupiedFrom(),
-                        saved.getOccupiedToExclusive()
-                ));
+                .body(OccupancyResponse.from(saved));
+    }
+
+    @GetMapping("/{intervalId}")
+    public OccupancyResponse read(@PathVariable UUID contractId, @PathVariable UUID intervalId) {
+        return OccupancyResponse.from(service.read(contractId, intervalId));
     }
 
     @PatchMapping("/{intervalId}/close")
@@ -75,22 +75,20 @@ public class ContractOccupancyController {
                 request.occupiedToExclusive()
         );
 
-        return ResponseEntity.ok(
-                new OccupancyResponse(
-                        saved.getOccupantId(),
-                        saved.getPrimary(),
-                        saved.getOccupiedFrom(),
-                        saved.getOccupiedToExclusive()
-                )
-        );
+        return ResponseEntity.ok(OccupancyResponse.from(saved));
     }
 
     public record OccupancyResponse(
             UUID occupantId,
             Boolean primary,
             LocalDate occupiedFrom,
-            LocalDate occupiedToExclusive
+            LocalDate occupiedToExclusive,
+            UUID intervalId
     ) {
+        private static OccupancyResponse from(ContractOccupancyInterval interval) {
+            return new OccupancyResponse(interval.getOccupantId(), interval.getPrimary(),
+                    interval.getOccupiedFrom(), interval.getOccupiedToExclusive(), interval.getId());
+        }
     }
 
 }

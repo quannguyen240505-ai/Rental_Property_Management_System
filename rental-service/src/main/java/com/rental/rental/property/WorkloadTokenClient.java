@@ -1,76 +1,94 @@
 package com.rental.rental.property;
-
-import com.fasterxml.jackson.annotation.JsonProperty;
+import com.rental.rental.exception.FinanceEvidenceUnavailableException;
+import com.rental.rental.integration.RentalWorkloadHttpClient;
+import com.rental.rental.integration.RentalWorkloadTokenClient;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
-import org.springframework.web.client.RestClient;
-import org.springframework.web.client.RestClientException;
 import org.springframework.web.server.ResponseStatusException;
-
-import java.nio.charset.StandardCharsets;
-import java.time.Clock;
-import java.time.Instant;
-
+import java.net.URI;
+import java.util.function.Function;
 @Component
-@ConditionalOnProperty(prefix = "app.workload", name = "enabled", havingValue = "true")
+@ConditionalOnProperty(
+        prefix = "app.workload",
+        name = "enabled",
+        havingValue = "true")
 public class WorkloadTokenClient {
-    private final RestClient http;
+    private static final String CLIENT =
+            "rental-property-lookup";
+    private static final String AUDIENCE =
+            "property-service";
+    private static final String SCOPE =
+            "property.rooms.read";
+    private static final String OCCUPANCY_HISTORY_SCOPE = "property.occupancy-history.read";
+    private final RentalWorkloadTokenClient tokens;
     private final String clientId;
-    private final String clientSecret;
-    private final String tokenUrl;
-    private final Clock clock = Clock.systemUTC();
-
-    private String cachedToken;
-    private Instant refreshAt = Instant.EPOCH;
-
+    private final String secret;
     public WorkloadTokenClient(
-            @Value("${app.workload.token-uri}") String tokenUrl,
-            @Value("${app.workload.client-id}") String clientId,
-            @Value("${app.workload.client-secret}") String clientSecret) {
-        if (tokenUrl.isBlank() || clientId.isBlank() || clientSecret.isBlank()) {
-            throw new IllegalStateException("Workload token URL and client credentials are required");
+            RentalWorkloadHttpClient http,
+            @Value("${app.workload.token-uri}")
+                    String tokenUrl,
+            @Value("${app.workload.client-id}")
+                    String clientId,
+            @Value("${app.workload.client-secret}")
+                    String secret) {
+        if (!CLIENT.equals(clientId)
+                || secret == null
+                || secret.isBlank()) {
+            throw new IllegalStateException(
+                    "Property lookup workload credentials are required");
         }
-        this.tokenUrl = tokenUrl;
-        this.clientId = clientId;
-        this.clientSecret = clientSecret;
-        SimpleClientHttpRequestFactory requests = new SimpleClientHttpRequestFactory();
-        requests.setConnectTimeout(3000);
-        requests.setReadTimeout(5000);
-        this.http = RestClient.builder().requestFactory(requests).build();
-    }
-
-    public synchronized String getAccessToken() {
-        Instant now = clock.instant();
-        if (cachedToken != null && now.isBefore(refreshAt)) {
-            return cachedToken;
-        }
+        URI endpoint;
         try {
-            TokenResponse token = http.post()
-                    .uri(tokenUrl)
-                    .headers(h -> h.setBasicAuth(clientId, clientSecret, StandardCharsets.UTF_8))
-                    .contentType(MediaType.APPLICATION_FORM_URLENCODED)
-                    .body("grant_type=client_credentials&scope=property.rooms.read")
-                    .retrieve().body(TokenResponse.class);
-            if (token == null || token.accessToken() == null || token.accessToken().isBlank()
-                    || !"Bearer".equalsIgnoreCase(token.tokenType())
-                    || token.expiresIn() == null || token.expiresIn() <= 0) {
-                throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Invalid workload token response");
-            }
-            cachedToken = token.accessToken();
-            refreshAt = now.plusSeconds(Math.max(0, token.expiresIn() - 30));
-            return cachedToken;
-        } catch (RestClientException ex) {
-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Workload token service unavailable", ex);
+            endpoint = URI.create(tokenUrl);
+        } catch (RuntimeException ex) {
+            throw new IllegalStateException(
+                    "Invalid workload token endpoint");
+        }
+        if (!"/oauth2/token".equals(endpoint.getPath())
+                || endpoint.getHost() == null
+                || endpoint.getUserInfo() != null
+                || endpoint.getQuery() != null
+                || endpoint.getFragment() != null) {
+            throw new IllegalStateException(
+                    "Invalid workload token endpoint");
+        }
+        URI base = RentalWorkloadHttpClient.checkedBaseUrl(
+                endpoint.getScheme()
+                        + "://"
+                        + endpoint.getRawAuthority());
+        this.tokens = new RentalWorkloadTokenClient(
+                http, base.toString());
+        this.clientId = clientId;
+        this.secret = secret;
+    }
+    public String getAccessToken() {
+        try {
+            return tokens.token(
+                    clientId,
+                    secret,
+                    AUDIENCE,
+                    SCOPE);
+        } catch (FinanceEvidenceUnavailableException ex) {
+            throw unavailable();
         }
     }
-
-    record TokenResponse(
-            @JsonProperty("access_token") String accessToken,
-            @JsonProperty("token_type") String tokenType,
-            @JsonProperty("expires_in") Long expiresIn) {}
+    public <T> T withAccessToken(
+            Function<String, T> action) {
+        return tokens.withToken(
+                clientId,
+                secret,
+                AUDIENCE,
+                SCOPE,
+                action);
+    }
+    public <T> T withOccupancyHistoryToken(Function<String, T> action) {
+        return tokens.withToken(clientId, secret, AUDIENCE, OCCUPANCY_HISTORY_SCOPE, action);
+    }
+    private static ResponseStatusException unavailable() {
+        return new ResponseStatusException(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                "Workload token service unavailable");
+    }
 }

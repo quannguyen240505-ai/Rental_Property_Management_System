@@ -11,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.UUID;
 
@@ -31,6 +32,11 @@ public class InternalTenantRecipientService {
     public List<UUID> findTenantUserIds(
             UUID propertyId,
             LocalDate asOf) {
+        return findTenantUserIds(propertyId, asOf, false);
+    }
+
+    @Transactional(readOnly = true)
+    public List<UUID> findTenantUserIds(UUID propertyId, LocalDate asOf, boolean eventTimeLookup) {
 
         if (propertyId == null || asOf == null) {
             throw new ResponseStatusException(
@@ -57,8 +63,8 @@ public class InternalTenantRecipientService {
 
         return contracts.findDistinctTenantUserIds(
                         roomIds.stream().distinct().toList(),
-                        ContractStatus.ACTIVE,
-                        asOf)
+                        EnumSet.of(ContractStatus.ACTIVE, ContractStatus.ENDED),
+                        asOf, eventTimeLookup)
                 .stream()
                 .distinct()
                 .sorted()

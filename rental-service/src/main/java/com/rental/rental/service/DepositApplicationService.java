@@ -109,11 +109,20 @@ public class DepositApplicationService {
             );
         }
 
+        return recordReceipt(depositRepository, contract, contractId, receiptId, payment.amount());
+    }
+
+    static ContractDeposit recordReceipt(
+            ContractDepositRepository deposits, RentalContract contract, UUID contractId,
+            UUID receiptId, long amount
+    ) {
         ContractDeposit deposit = new ContractDeposit();
         deposit.setContract(contract);
         deposit.setSourceReceiptId(receiptId);
-        deposit.setAppliedAmount(payment.amount());
+        deposit.setAppliedAmount(amount);
 
-        return depositRepository.save(deposit);
+        ContractDeposit saved = deposits.save(deposit);
+        deposits.incrementBalanceVersion(RentalFinanceOperationStore.bytes(contractId));
+        return saved;
     }
 }
