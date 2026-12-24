@@ -13,6 +13,7 @@ import com.rental.property.auth.dto.TokenIntrospectionResponse;
 import com.rental.property.controller.InternalPropertyRoomLookupController;
 import com.rental.property.controller.InternalRoomLifecycleController;
 import com.rental.property.controller.InternalPricingController;
+import com.rental.property.controller.InternalPropertyOccupancyHistoryController;
 import com.rental.property.dto.PricingContract;
 import com.rental.property.service.PricingPolicyService;
 import java.time.LocalDate;
@@ -22,6 +23,7 @@ import com.rental.property.dto.request.ReleaseRoomRequest;
 import com.rental.property.dto.response.RoomLifecycleAck;
 import com.rental.property.entity.RoomStatus;
 import com.rental.property.service.PropertyRoomLookupService;
+import com.rental.property.service.PropertyOccupancyHistoryService;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -50,7 +52,7 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@WebMvcTest(controllers = {InternalPropertyRoomLookupController.class, InternalRoomLifecycleController.class, InternalPricingController.class, PropertyRoomLookupSecurityTest.LegacyProbe.class})
+@WebMvcTest(controllers = {InternalPropertyRoomLookupController.class, InternalRoomLifecycleController.class, InternalPricingController.class, InternalPropertyOccupancyHistoryController.class, PropertyRoomLookupSecurityTest.LegacyProbe.class})
 @Import({PropertyWorkloadSecurityConfig.class, PropertyApiSecurityConfig.class, PropertyApiSecurityInterceptor.class, PropertyRoomLookupSecurityTest.LegacyProbe.class})
 class PropertyRoomLookupSecurityTest {
     static final String ISSUER = "http://127.0.0.1:8081";
@@ -64,6 +66,7 @@ class PropertyRoomLookupSecurityTest {
     @MockitoBean PropertyRoomLookupService lookup;
     @MockitoBean RoomLifecycleService lifecycle;
     @MockitoBean PricingPolicyService pricing;
+    @MockitoBean PropertyOccupancyHistoryService occupancyHistory;
     @MockitoBean AuthIntrospectionClient introspection;
 
     @DynamicPropertySource
@@ -109,6 +112,29 @@ class PropertyRoomLookupSecurityTest {
         return token(ISSUER, aud, client, client, scope, "at+jwt", "qa-key", now, now.plusSeconds(300), TRUSTED, false);
     }
     String good() throws Exception { return token(CLIENT, SCOPE, List.of(AUDIENCE)); }
+    String historyPath() { return "/internal/properties/" + propertyId + "/occupancy-history"; }
+    String historyToken() throws Exception { return token(CLIENT, "property.occupancy-history.read", List.of(AUDIENCE)); }
+    @Test void occupancyHistoryRequiresExactWorkloadClientScopeAndMethod() throws Exception {
+        String at = "2026-12-01T10:00:00Z";
+        mvc.perform(get(historyPath()).param("occurredAt", at)).andExpect(status().isUnauthorized());
+        for (String bearer : List.of(good(), token("other", "property.occupancy-history.read", List.of(AUDIENCE)),
+                token(CLIENT, "wrong.scope", List.of(AUDIENCE))))
+            mvc.perform(get(historyPath()).param("occurredAt", at).header("Authorization", bearer))
+                    .andExpect(status().isForbidden());
+        mvc.perform(post(historyPath()).header("Authorization", historyToken())).andExpect(status().isForbidden());
+        mvc.perform(get(historyPath()).param("occurredAt", at).header("Authorization", historyToken()))
+                .andExpect(status().isOk());
+        verify(occupancyHistory).read(propertyId, Instant.parse(at));
+    }
+    @Test void occupancyHistoryRejectsNonUtcAndWrongAudience() throws Exception {
+        mvc.perform(get(historyPath()).param("occurredAt", "2026-12-01T17:00:00+07:00")
+                .header("Authorization", historyToken())).andExpect(status().isBadRequest());
+        mvc.perform(get(historyPath()).param("occurredAt", "invalid")
+                .header("Authorization", historyToken())).andExpect(status().isBadRequest());
+        mvc.perform(get(historyPath()).param("occurredAt", "2026-12-01T10:00:00Z")
+                .header("Authorization", token(CLIENT, "property.occupancy-history.read", List.of("billing-service"))))
+                .andExpect(status().isUnauthorized());
+    }
     String pricingPath() { return "/internal/properties/" + propertyId + "/pricing"; }
     String pricingToken() throws Exception { return token("rental-property-pricing", "property.pricing.read", List.of(AUDIENCE)); }
     @Test void pricingSignedReadUsesExistingResponse() throws Exception {
