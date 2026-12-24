@@ -22,19 +22,19 @@ public class PricingRecipientSnapshot {
     private final JdbcTemplate jdbc;
     public PricingRecipientSnapshot(JdbcTemplate jdbc) { this.jdbc = jdbc; }
 
-    public record Claim(UUID intentId, UUID propertyId, LocalDate asOf, String token, int attempt) {}
+    public record Claim(UUID intentId, UUID propertyId, Instant occurredAt, String token, int attempt) {}
     private record Intent(UUID policyId, int version, LocalDate date, String reason, Instant occurredAt) {}
     public enum Failure { LOOKUP_ERROR, INVALID_RESPONSE }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW, isolation = Isolation.READ_COMMITTED)
     public Optional<Claim> claim() {
         var candidates = jdbc.query("""
-                SELECT HEX(id) AS intent_id, HEX(property_id) AS property_id, effective_from, attempts
+                SELECT HEX(id) AS intent_id, HEX(property_id) AS property_id, occurred_at, attempts
                 FROM pricing_change_outbox
                 WHERE status IN ('PENDING_RECIPIENTS','RESOLVING') AND available_at <= UTC_TIMESTAMP(6)
                 ORDER BY available_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
                 """, (row, n) -> new Claim(uuid(row.getString("intent_id")),
-                uuid(row.getString("property_id")), row.getObject("effective_from", LocalDate.class),
+                uuid(row.getString("property_id")), row.getObject("occurred_at", LocalDateTime.class).toInstant(ZoneOffset.UTC),
                 UUID.randomUUID().toString(), row.getInt("attempts") + 1));
         if (candidates.isEmpty()) return Optional.empty();
         Claim c = candidates.getFirst();

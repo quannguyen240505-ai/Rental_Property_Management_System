@@ -1,6 +1,6 @@
 # Pricing Policy Change Notification
 
-Status: Proposed integration contract.
+Status: Property and Notification implementation candidate. Publication-time Rental extension and final acceptance are pending.
 
 ## Event
 
@@ -10,9 +10,9 @@ Status: Proposed integration contract.
 - eventId: stable UUID per pricing policy and recipient
 - recipientUserId: tenant Auth user UUID
 - entityId: new pricing policy UUID
-- occurredAt: original pricing change timestamp in UTC
+- occurredAt: original first publication or pricing change timestamp in UTC
 - payload.title: required, maximum 160 characters
-- payload.message: required, maximum 1000 characters
+- payload.message: required, maximum 1000 characters; states the effective date, with optional reason for initial publication
 
 ## RabbitMQ
 
@@ -24,14 +24,13 @@ Status: Proposed integration contract.
 ## Delivery requirements
 
 - Publish only after the pricing transaction commits.
-- Resolve recipients using authorized Rental Service data.
+- Resolve distinct primary tenant Auth user IDs using the original publication instant and the affected property, via the authorized Rental lookup. Exclude future, ended, cancelled and handed-over contracts. See `PROPERTY_PRICING_RECIPIENT_LOOKUP.md`.
 - Persist stable recipient event IDs before publication.
 - Retries must reuse the original event ID and payload.
 - Do not notify tenants outside the affected property.
-- Do not publish duplicate events for idempotent requests.
+- A first publication can produce notifications for current tenants; an empty successful lookup produces zero deliveries. Exact retries and description-only changes do not enqueue. Do not create duplicate events on replay.
 - Existing issued invoices must remain unchanged.
 
 ## Verification
 
-Notification consumer unit tests: 33/33 PASS.
-Publisher, recipient resolution and RabbitMQ E2E remain pending.
+The existing unit/HTTP and MySQL tests exercise schema, validation, publication timestamp, snapshot/retry, and deduplication. Final live Auth/Rental lookup, RabbitMQ consumer persistence, and frontend acceptance require the combined checkpoint and isolated runtime QA.

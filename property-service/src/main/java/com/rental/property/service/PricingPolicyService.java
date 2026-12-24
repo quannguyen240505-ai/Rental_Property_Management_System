@@ -69,7 +69,7 @@ public class PricingPolicyService {
         var previous = last == null ? null : last.toDto();
         if (last != null) last.closeAt(start);
         var saved = policies.saveAndFlush(new PricingPolicy(property, version, start, actor, items, reason)).toDto();
-        if (previous != null && !financialTerms(previous.items()).equals(financialTerms(saved.items()))) {
+        if (previous == null || !financialTerms(previous.items()).equals(financialTerms(saved.items()))) {
             outbox.enqueue(propertyId, previous, saved);
         }
         return saved;

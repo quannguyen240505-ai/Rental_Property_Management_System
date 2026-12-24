@@ -2,7 +2,10 @@ package com.rental.property.notification;
 
 import com.rental.property.dto.PricingContract;
 import com.rental.property.service.PricingChangeOutbox;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -30,6 +33,7 @@ class PricingRecipientSnapshotMySqlIT {
     @Autowired PricingDeliveryOutbox deliveries;
     private final UUID property = UUID.randomUUID(), prior = UUID.randomUUID(), policy = UUID.randomUUID();
     private final LocalDate date = LocalDate.of(2099, 2, 1);
+    private final Instant occurredAt = Instant.parse("2026-12-18T16:59:59.123456Z");
     private boolean fixtureCreated;
 
     @BeforeEach void fixture() {
@@ -49,6 +53,8 @@ class PricingRecipientSnapshotMySqlIT {
             }
             intents.enqueue(property, new PricingContract.Policy(prior,1,date.minusMonths(1),date,List.of()),
                     new PricingContract.Policy(policy,2,date,null,List.of(),"QA price change"));
+            jdbc.update("UPDATE pricing_change_outbox SET occurred_at=? WHERE property_id=UNHEX(REPLACE(?, '-', ''))",
+                    LocalDateTime.ofInstant(occurredAt, ZoneOffset.UTC), property.toString());
         });
         fixtureCreated = true;
     }
@@ -64,7 +70,7 @@ class PricingRecipientSnapshotMySqlIT {
     }
 
     private PricingRecipientSnapshot.Claim claim() {
-        var c = snapshots.claim().orElseThrow(); assertEquals(property, c.propertyId()); assertEquals(date, c.asOf()); return c;
+        var c = snapshots.claim().orElseThrow(); assertEquals(property, c.propertyId()); assertEquals(occurredAt, c.occurredAt()); return c;
     }
     private long count() {
         return jdbc.queryForObject("SELECT COUNT(*) FROM pricing_notification_delivery d JOIN pricing_change_outbox o ON d.intent_id=o.id WHERE o.property_id=UNHEX(REPLACE(?, '-', ''))", Long.class, property.toString());
@@ -87,7 +93,26 @@ class PricingRecipientSnapshotMySqlIT {
         var j1 = mapper.readTree(first.body()); var j2 = mapper.readTree(second.body());
         assertEquals(java.util.Set.of(a.toString(), b.toString()), java.util.Set.of(j1.get("recipientUserId").asText(), j2.get("recipientUserId").asText()));
         assertEquals(policy.toString(), j1.get("entityId").asText());
+        assertEquals(occurredAt.toString(), j1.get("occurredAt").asText());
+        assertTrue(j1.get("payload").get("message").asText().contains(date.toString()));
         assertEquals(first.eventId(), j1.get("eventId").asText());
+    }
+    @Test void initialPublicationWithRecipientsPersistsOneNoticePerUser() {
+        assertTrue(snapshots.complete(claim(), List.of()));
+        tx.executeWithoutResult(status -> intents.enqueue(property, null,
+                new PricingContract.Policy(prior, 1, date.minusMonths(1), null, List.of())));
+        var initial = snapshots.claim().orElseThrow();
+        var tenant = UUID.randomUUID();
+        assertTrue(snapshots.complete(initial, List.of(tenant, tenant)));
+        assertFalse(snapshots.complete(initial, List.of(tenant)));
+        assertEquals(1L, count());
+        var delivery = deliveries.claim().orElseThrow();
+        var event = JsonMapper.builder().build().readTree(delivery.body());
+        assertEquals(prior.toString(), event.get("entityId").asText());
+        assertEquals(tenant.toString(), event.get("recipientUserId").asText());
+        var message = event.get("payload").get("message").asText();
+        assertTrue(message.contains(date.minusMonths(1).toString()));
+        assertFalse(message.contains("null"));
     }
     @Test void emptyIsResolvedNotRetried() {
         assertTrue(snapshots.complete(claim(), List.of()));
@@ -167,7 +192,7 @@ class PricingRecipientSnapshotMySqlIT {
     @Test void workerResolvesRealSnapshotOutsideDatabaseTransaction() {
         var lookup = org.mockito.Mockito.mock(PropertyRecipientLookup.class);
         var tenant = UUID.randomUUID();
-        org.mockito.Mockito.when(lookup.tenants(property, date)).thenAnswer(call -> {
+        org.mockito.Mockito.when(lookup.tenants(property, occurredAt)).thenAnswer(call -> {
             assertFalse(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive());
             assertEquals("RESOLVING", state());
             return List.of(tenant, tenant);
@@ -180,14 +205,14 @@ class PricingRecipientSnapshotMySqlIT {
         assertEquals(tenant.toString(), JsonMapper.builder().build().readTree(delivery.body())
                 .get("recipientUserId").asText());
         assertEquals(PricingRecipientWorker.Result.NO_WORK, worker.resolveOne());
-        org.mockito.Mockito.verify(lookup).tenants(property, date);
+        org.mockito.Mockito.verify(lookup).tenants(property, occurredAt);
         org.mockito.Mockito.verifyNoMoreInteractions(lookup);
     }
 
     @Test void workerRetriesOutageWithoutCreatingDeliveryThenResolves() {
         var lookup = org.mockito.Mockito.mock(PropertyRecipientLookup.class);
         var tenant = UUID.randomUUID();
-        org.mockito.Mockito.when(lookup.tenants(property, date))
+        org.mockito.Mockito.when(lookup.tenants(property, occurredAt))
                 .thenThrow(new PropertyRecipientHttp.Failure("LOOKUP_HTTP_503"))
                 .thenReturn(List.of(tenant));
         var worker = new PricingRecipientWorker(snapshots, lookup);

@@ -11,6 +11,16 @@ import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import com.rental.property.auth.dto.TokenIntrospectionResponse;
 import com.rental.property.controller.InternalPropertyRoomLookupController;
+import com.rental.property.controller.InternalRoomLifecycleController;
+import com.rental.property.controller.InternalPricingController;
+import com.rental.property.dto.PricingContract;
+import com.rental.property.service.PricingPolicyService;
+import java.time.LocalDate;
+import com.rental.property.service.RoomLifecycleService;
+import com.rental.property.dto.request.OccupyRoomRequest;
+import com.rental.property.dto.request.ReleaseRoomRequest;
+import com.rental.property.dto.response.RoomLifecycleAck;
+import com.rental.property.entity.RoomStatus;
 import com.rental.property.service.PropertyRoomLookupService;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
@@ -40,7 +50,7 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@WebMvcTest(controllers = {InternalPropertyRoomLookupController.class, PropertyRoomLookupSecurityTest.LegacyProbe.class})
+@WebMvcTest(controllers = {InternalPropertyRoomLookupController.class, InternalRoomLifecycleController.class, InternalPricingController.class, PropertyRoomLookupSecurityTest.LegacyProbe.class})
 @Import({PropertyWorkloadSecurityConfig.class, PropertyApiSecurityConfig.class, PropertyApiSecurityInterceptor.class, PropertyRoomLookupSecurityTest.LegacyProbe.class})
 class PropertyRoomLookupSecurityTest {
     static final String ISSUER = "http://127.0.0.1:8081";
@@ -52,11 +62,14 @@ class PropertyRoomLookupSecurityTest {
     final UUID propertyId = UUID.randomUUID();
     @Autowired MockMvc mvc;
     @MockitoBean PropertyRoomLookupService lookup;
+    @MockitoBean RoomLifecycleService lifecycle;
+    @MockitoBean PricingPolicyService pricing;
     @MockitoBean AuthIntrospectionClient introspection;
 
     @DynamicPropertySource
     static void settings(DynamicPropertyRegistry r) {
         r.add("WORKLOAD_PROPERTY_INTERNAL_ENABLED", () -> "true");
+        r.add("WORKLOAD_PROPERTY_LIFECYCLE_ENABLED", () -> "true");
         r.add("WORKLOAD_PROPERTY_ISSUER", () -> ISSUER);
         r.add("WORKLOAD_PROPERTY_JWKS_URL", () -> "http://127.0.0.1:" + JWKS.getAddress().getPort() + "/oauth2/jwks");
     }
@@ -96,6 +109,66 @@ class PropertyRoomLookupSecurityTest {
         return token(ISSUER, aud, client, client, scope, "at+jwt", "qa-key", now, now.plusSeconds(300), TRUSTED, false);
     }
     String good() throws Exception { return token(CLIENT, SCOPE, List.of(AUDIENCE)); }
+    String pricingPath() { return "/internal/properties/" + propertyId + "/pricing"; }
+    String pricingToken() throws Exception { return token("rental-property-pricing", "property.pricing.read", List.of(AUDIENCE)); }
+    @Test void pricingSignedReadUsesExistingResponse() throws Exception {
+        var from = LocalDate.of(2027, 1, 1); var to = from.plusDays(1);
+        var response = new PricingContract.Response(propertyId, "VND", List.of());
+        when(pricing.read(propertyId, from, to)).thenReturn(response);
+        mvc.perform(get(pricingPath()).param("from", from.toString()).param("to", to.toString())
+                .header("Authorization", pricingToken())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.propertyId").value(propertyId.toString()))
+                .andExpect(jsonPath("$.currency").value("VND"))
+                .andExpect(jsonPath("$.policies.length()").value(0));
+        verify(pricing).read(propertyId, from, to); verifyNoInteractions(introspection);
+    }
+    @Test void pricingRejectsWrongIdentityAndBadTokens() throws Exception {
+        var route = get(pricingPath()).param("from", "2027-01-01").param("to", "2027-01-02");
+        mvc.perform(route).andExpect(status().isUnauthorized());
+        mvc.perform(get(pricingPath()).param("from", "2027-01-01").param("to", "2027-01-02")
+                .header("Authorization", "Bearer invalid.jwt.value")).andExpect(status().isUnauthorized());
+        for (var bearer : List.of(token("other", "property.pricing.read", List.of(AUDIENCE)),
+                token("rental-property-pricing", "other.scope", List.of(AUDIENCE)), good())) {
+            mvc.perform(get(pricingPath()).param("from", "2027-01-01").param("to", "2027-01-02")
+                    .header("Authorization", bearer)).andExpect(status().isForbidden());
+        }
+        for (var bearer : List.of(token("rental-property-pricing", "property.pricing.read", List.of("billing-service")),
+                token("wrong-issuer", List.of(AUDIENCE), "rental-property-pricing", "rental-property-pricing",
+                        "property.pricing.read", "at+jwt", "qa-key", Instant.now(), Instant.now().plusSeconds(300), TRUSTED, false),
+                token(ISSUER, List.of(AUDIENCE), "rental-property-pricing", "rental-property-pricing",
+                        "property.pricing.read", "at+jwt", "qa-key", Instant.now(), Instant.now().plusSeconds(300), rsa(), false))) {
+            mvc.perform(get(pricingPath()).param("from", "2027-01-01").param("to", "2027-01-02")
+                    .header("Authorization", bearer)).andExpect(status().isUnauthorized());
+        }
+        verifyNoInteractions(pricing, introspection);
+    }
+    @Test void pricingOnlyAllowsListedGet() throws Exception {
+        mvc.perform(post(pricingPath()).header("Authorization", pricingToken())).andExpect(status().isForbidden());
+        mvc.perform(get("/internal/properties/" + propertyId + "/other")
+                .header("Authorization", pricingToken())).andExpect(status().isForbidden());
+        verifyNoInteractions(pricing, introspection);
+    }
+    @Test void pricingInvalidBindingAndMissingProperty() throws Exception {
+        String bearer = pricingToken();
+        mvc.perform(get("/internal/properties/bad/pricing").param("from", "2027-01-01").param("to", "2027-01-02")
+                .header("Authorization", bearer)).andExpect(status().isBadRequest());
+        mvc.perform(get(pricingPath()).param("from", "bad").param("to", "2027-01-02")
+                .header("Authorization", bearer)).andExpect(status().isBadRequest());
+        mvc.perform(get(pricingPath()).param("to", "2027-01-02")
+                .header("Authorization", bearer)).andExpect(status().isBadRequest());
+        mvc.perform(get(pricingPath()).param("from", "2027-01-01")
+                .header("Authorization", bearer)).andExpect(status().isBadRequest());
+        var from = LocalDate.of(2027, 1, 1);
+        when(pricing.read(propertyId, from, from)).thenThrow(new ResponseStatusException(HttpStatus.BAD_REQUEST, "from must be before to"));
+        mvc.perform(get(pricingPath()).param("from", from.toString()).param("to", from.toString())
+                .header("Authorization", bearer)).andExpect(status().isBadRequest());
+        when(pricing.read(propertyId, from, from.minusDays(1))).thenThrow(new ResponseStatusException(HttpStatus.BAD_REQUEST, "from must be before to"));
+        mvc.perform(get(pricingPath()).param("from", from.toString()).param("to", from.minusDays(1).toString())
+                .header("Authorization", bearer)).andExpect(status().isBadRequest());
+        when(pricing.read(propertyId, from, from.plusDays(1))).thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "Property not found"));
+        mvc.perform(get(pricingPath()).param("from", from.toString()).param("to", from.plusDays(1).toString())
+                .header("Authorization", bearer)).andExpect(status().isNotFound());
+    }
     void unauthorized(String bearer) throws Exception {
         mvc.perform(get(path()).header("Authorization", bearer)).andExpect(status().isUnauthorized());
         verifyNoInteractions(lookup, introspection);
@@ -186,6 +259,30 @@ class PropertyRoomLookupSecurityTest {
         verify(introspection).introspectBearerToken("Bearer user-qa");
         mvc.perform(get("/api/public/qa-probe")).andExpect(status().isOk());
         verifyNoMoreInteractions(introspection);
+    }
+    @Test void lifecycleSignedWriteClientCanOccupyAndRelease() throws Exception {
+        UUID room=UUID.randomUUID(), op=UUID.randomUUID(), contract=UUID.randomUUID(), occ=UUID.randomUUID(), tenant=UUID.randomUUID();
+        var request=new OccupyRoomRequest(op,contract,propertyId,occ,tenant,null);
+        var release=new ReleaseRoomRequest(UUID.randomUUID(),contract,propertyId,occ);
+        var mapper=tools.jackson.databind.json.JsonMapper.builder().build();
+        String bearer=token("rental-property-lifecycle","property.rooms.write",List.of(AUDIENCE));
+        String route="/internal/rooms/"+room;
+        when(lifecycle.occupy(room,request)).thenReturn(new RoomLifecycleAck(op,contract,propertyId,room,occ,RoomStatus.OCCUPIED,Instant.now()));
+        when(lifecycle.release(room,release)).thenReturn(new RoomLifecycleAck(release.operationId(),contract,propertyId,room,occ,RoomStatus.AVAILABLE,Instant.now()));
+        mvc.perform(post(route+"/occupy").header("Authorization",bearer).contentType("application/json").content(mapper.writeValueAsString(request)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.roomStatus").value("OCCUPIED"));
+        mvc.perform(post(route+"/release").header("Authorization",bearer).contentType("application/json").content(mapper.writeValueAsString(release)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.roomStatus").value("AVAILABLE"));
+        verify(lifecycle).occupy(room,request); verify(lifecycle).release(room,release); verifyNoInteractions(introspection);
+    }
+    @Test void lifecycleReadClientWrongScopeAndLegacyHeadersAreDenied() throws Exception {
+        String route="/internal/rooms/"+UUID.randomUUID()+"/occupy";
+        mvc.perform(post(route).header("Authorization",good())).andExpect(status().isForbidden());
+        mvc.perform(post(route).header("Authorization",token(CLIENT,"property.rooms.write",List.of(AUDIENCE)))).andExpect(status().isForbidden());
+        mvc.perform(post(route).header("Authorization",token("rental-property-lifecycle",SCOPE,List.of(AUDIENCE)))).andExpect(status().isForbidden());
+        mvc.perform(post(route).header("X-Service-Key","test-only")).andExpect(status().isUnauthorized());
+        mvc.perform(get(path()).header("Authorization",token("rental-property-lifecycle","property.rooms.write",List.of(AUDIENCE)))).andExpect(status().isForbidden());
+        verifyNoInteractions(lifecycle,lookup,introspection);
     }
     @RestController
     static class LegacyProbe {

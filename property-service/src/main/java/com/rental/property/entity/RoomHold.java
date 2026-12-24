@@ -100,6 +100,13 @@ public class RoomHold {
         this.depositResolutionReference = depositResolutionReference;
     }
 
+    /** Only the room lifecycle transaction may consume an approved hold. */
+    public void consume(LocalDateTime now) {
+        if (status != RoomHoldStatus.APPROVED) throw new IllegalStateException("Hold is not approved");
+        this.status = RoomHoldStatus.CONSUMED;
+        this.closedAt = now;
+    }
+
     public UUID getId() { return id; }
     public Room getRoom() { return room; }
     public ViewingAppointment getViewing() { return viewing; }
