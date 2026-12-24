@@ -152,6 +152,50 @@ class DepositReceiptMySqlIT {
         assertTrue(handovers.available(staff).stream().anyMatch(item -> item.receiptId().equals(receipt.id())));
     }
 
+    @Test void personalReadsSurviveRolePromotionAndNeverMutateOrExposeForeignReceipts() {
+        var receipt = service.create(request(500000L), staff);
+        UUID foreignReceipt = UUID.randomUUID(), foreignCustomer = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO deposit_receipts
+                    (id,receipt_code,property_id,room_id,hold_id,customer_id,collected_by,amount,payment_method,status,collected_as)
+                SELECT ?,?,property_id,room_id,?,?,collected_by,amount,payment_method,status,collected_as
+                FROM deposit_receipts WHERE id=?
+                """, foreignReceipt.toString(), "DC-foreign-" + foreignReceipt, UUID.randomUUID().toString(),
+                foreignCustomer.toString(), receipt.id().toString());
+        try {
+            for (var status : com.rental.payment.entity.DepositReceiptStatus.values()) {
+                jdbc.update("UPDATE deposit_receipts SET status=? WHERE id=?", status.name(), receipt.id().toString());
+                var before = personalReadSnapshot();
+                var customerRows = service.mine(actor(receipt.customerId(), "CUSTOMER"));
+                var tenantRows = service.mine(actor(receipt.customerId(), "TENANT"));
+                assertEquals(customerRows, tenantRows);
+                assertEquals(List.of(receipt.id()), tenantRows.stream().map(row -> row.receipt().id()).toList());
+                assertEquals(status, tenantRows.getFirst().receipt().status());
+                assertEquals(List.of(foreignReceipt), service.mine(actor(foreignCustomer, "TENANT")).stream()
+                        .map(row -> row.receipt().id()).toList());
+                assertTrue(service.mine(actor(UUID.randomUUID(), "TENANT")).isEmpty());
+                assertEquals(403, assertThrows(ResponseStatusException.class,
+                        () -> service.confirmCustomer(receipt.id(), actor(receipt.customerId(), "TENANT")))
+                        .getStatusCode().value());
+                assertEquals(404, assertThrows(ResponseStatusException.class,
+                        () -> service.confirmCustomer(receipt.id(), actor(foreignCustomer, "CUSTOMER")))
+                        .getStatusCode().value());
+                assertEquals(before, personalReadSnapshot(), "Read/denied requests must not change receipt, audit or cash state");
+            }
+        } finally {
+            jdbc.update("DELETE FROM deposit_receipts WHERE id=?", foreignReceipt.toString());
+        }
+    }
+
+    private java.util.Map<String, Object> personalReadSnapshot() {
+        var snapshot = new java.util.LinkedHashMap<String, Object>();
+        for (String table : List.of("deposit_receipts", "deposit_receipt_audit_logs", "deposit_receipt_hold_locks",
+                "cash_handovers", "cash_handover_items")) {
+            snapshot.put(table, jdbc.queryForList("SELECT * FROM " + table + " ORDER BY 1"));
+        }
+        return snapshot;
+    }
+
     private Authentication actor(UUID id, String role) {
         return new UsernamePasswordAuthenticationToken(id.toString(), null,
                 List.of(new SimpleGrantedAuthority("ROLE_" + role)));

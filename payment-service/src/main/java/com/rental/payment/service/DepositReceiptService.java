@@ -162,7 +162,11 @@ public class DepositReceiptService {
 
     @Transactional(readOnly = true)
     public java.util.List<CustomerReceipt> mine(Authentication authentication) {
-        return repository.byCustomer(requireRole(authentication, "CUSTOMER")).stream()
+        // Receipt ownership survives a role promotion: use the authenticated user UUID.
+        // Mutation authorization deliberately remains CUSTOMER-only below.
+        UUID customerId = hasRole(authentication, "TENANT")
+                ? requireRole(authentication, "TENANT") : requireRole(authentication, "CUSTOMER");
+        return repository.byCustomer(customerId).stream()
                 .map(receipt -> new CustomerReceipt(DepositReceiptResponse.from(receipt),
                         repository.customerConfirmed(receipt.id())))
                 .toList();
