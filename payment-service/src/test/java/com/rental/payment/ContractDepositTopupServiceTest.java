@@ -118,4 +118,45 @@ class ContractDepositTopupServiceTest {
         assertEquals("VERIFIED_HOLD_RECEIPT_REQUIRED",assertThrows(ResponseStatusException.class,
                 ()->service.collect(contract,request(1000000),owner)).getReason()); verify(repo,never()).insert(any());
     }
+    @Test void eligibilityForDirectContractPreservesNullHold() {
+        Context direct = new Context(contract, property, room, customer, null, 2000000L, "DRAFT");
+        when(context.load(contract, false)).thenReturn(direct);
+        when(context.load(contract, true)).thenReturn(direct);
+        Receipt r = new Receipt(UUID.randomUUID(), contract, property, room, customer, null, ownerId,
+                1000000L, DepositPaymentMethod.CASH, null, key, "OWNER_VERIFIED");
+        when(repo.list(contract)).thenReturn(List.of(r));
+        var eligibility = service.eligibility(contract, r.id(), owner);
+        assertNull(eligibility.holdId());
+        assertTrue(eligibility.verified());
+        assertTrue(eligibility.eligible());
+        verifyNoInteractions(holds);
+        verify(repo, never()).insert(any());
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void heldContractRejectsNullOrDifferentReceiptHold(boolean differentHold) {
+        Receipt r = new Receipt(UUID.randomUUID(), contract, property, room, customer,
+                differentHold ? UUID.randomUUID() : null, ownerId, 1000000L,
+                DepositPaymentMethod.CASH, null, key, "OWNER_VERIFIED");
+        when(repo.list(contract)).thenReturn(List.of(r));
+        assertEquals("TOPUP_CONTRACT_MISMATCH", assertThrows(ResponseStatusException.class,
+                () -> service.eligibility(contract, r.id(), owner)).getReason());
+        verify(repo, never()).insert(any());
+        verify(repo, never()).verify(any(), any());
+    }
+
+    @Test void activeContractEligibilityRetainsHoldWithoutRecheckingMutableHoldState() {
+        Receipt r = receipt(1000000L, "OWNER_VERIFIED");
+        when(repo.list(contract)).thenReturn(List.of(r));
+        when(context.load(contract, false)).thenReturn(
+                new Context(contract, property, room, customer, hold, 2000000L, "ACTIVE"));
+        var eligibility = service.eligibility(contract, r.id(), owner);
+        assertEquals(hold, eligibility.holdId());
+        assertTrue(eligibility.verified());
+        assertFalse(eligibility.eligible());
+        verify(context, never()).load(contract, true);
+        verifyNoInteractions(holds);
+        verify(repo, never()).insert(any());
+        verify(repo, never()).verify(any(), any());
+    }
 }

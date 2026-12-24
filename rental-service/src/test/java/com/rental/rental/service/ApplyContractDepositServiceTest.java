@@ -93,4 +93,18 @@ class ApplyContractDepositServiceTest {
         assertThrows(ResponseStatusException.class,()->service.applyTopup(contractId,receiptId));
         verify(deposits,never()).saveAndFlush(any());
     }
+    @Test void appliedTopupReplaysAfterActivationWithoutWritingOrChangingVersion() {
+        contract.setStatus(ContractStatus.ACTIVE);
+        var version = contract.getVersion();
+        var old = new ContractDeposit();
+        old.setContract(contract); old.setSourceReceiptId(receiptId); old.setAppliedAmount(500000L);
+        when(deposits.findBySourceReceiptId(receiptId)).thenReturn(Optional.of(old));
+        when(deposits.sumAppliedAmountByContractId(contractId)).thenReturn(500000L);
+        when(payment.verifyTopup(contractId, receiptId)).thenReturn(receipt(room, user, hold, 500000L, true, false));
+        assertEquals(500000L, service.applyTopup(contractId, receiptId).depositApplied());
+        assertEquals(version, contract.getVersion());
+        assertEquals(hold, contract.getHoldId());
+        verify(deposits, never()).saveAndFlush(any());
+        verify(contracts, never()).saveAndFlush(any());
+    }
 }

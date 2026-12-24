@@ -302,6 +302,47 @@ class PaymentAuthSecurityTest {
             .andExpect(status().isForbidden());
         verifyNoInteractions(context.getBean(com.rental.payment.service.ContractDepositTopupService.class));
     }
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void ownerEligibilityPreservesNullableHoldContract(boolean withHold) throws Exception {
+        active("OWNER");
+        var service = context.getBean(com.rental.payment.service.ContractDepositTopupService.class);
+        UUID hold = withHold ? UUID.randomUUID() : null;
+        when(service.eligibility(eq(HOLD_ID), eq(USER_ID), any())).thenReturn(
+                new com.rental.payment.service.ContractDepositTopupService.Eligibility(
+                        USER_ID, HOLD_ID, hold, HOLD_ID, USER_ID, 500000L, "OWNER_VERIFIED", true, true));
+        var response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(
+                "/api/payments/contracts/" + HOLD_ID + "/deposit-topups/" + USER_ID + "/rental-eligibility")
+                .header("Authorization", "Bearer test-user-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.receiptId").value(USER_ID.toString()))
+                .andExpect(jsonPath("$.contractId").value(HOLD_ID.toString()))
+                .andExpect(jsonPath("$.amount").value(500000))
+                .andExpect(jsonPath("$.verified").value(true))
+                .andExpect(jsonPath("$.eligible").value(true));
+        if (withHold) response.andExpect(jsonPath("$.holdId").value(hold.toString()));
+        else response.andExpect(jsonPath("$.holdId").value(org.hamcrest.Matchers.nullValue()));
+        verify(service).eligibility(eq(HOLD_ID), eq(USER_ID), any());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"STAFF", "TENANT", "CUSTOMER"})
+    void eligibilityDirectUrlRequiresOwner(String role) throws Exception {
+        active(role);
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(
+                "/api/payments/contracts/" + HOLD_ID + "/deposit-topups/" + USER_ID + "/rental-eligibility")
+                .header("Authorization", "Bearer test-user-token"))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(context.getBean(com.rental.payment.service.ContractDepositTopupService.class));
+    }
+
+    @Test void eligibilityWithoutBearerIsUnauthorized() throws Exception {
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(
+                "/api/payments/contracts/" + HOLD_ID + "/deposit-topups/" + USER_ID + "/rental-eligibility"))
+                .andExpect(status().isUnauthorized());
+        verifyNoInteractions(context.getBean(com.rental.payment.service.ContractDepositTopupService.class));
+    }
+
     @Configuration
     @EnableWebSecurity
     @EnableWebMvc

@@ -164,4 +164,41 @@ class PricingRecipientSnapshotMySqlIT {
         assertEquals("FAILED",jdbc.queryForObject("SELECT status FROM pricing_notification_delivery WHERE event_id=?",String.class,delivery.eventId()));
         assertFalse(deliveries.published(delivery));
     }
+    @Test void workerResolvesRealSnapshotOutsideDatabaseTransaction() {
+        var lookup = org.mockito.Mockito.mock(PropertyRecipientLookup.class);
+        var tenant = UUID.randomUUID();
+        org.mockito.Mockito.when(lookup.tenants(property, date)).thenAnswer(call -> {
+            assertFalse(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive());
+            assertEquals("RESOLVING", state());
+            return List.of(tenant, tenant);
+        });
+        var worker = new PricingRecipientWorker(snapshots, lookup);
+        assertEquals(PricingRecipientWorker.Result.RESOLVED, worker.resolveOne());
+        assertEquals("RECIPIENTS_RESOLVED", state());
+        assertEquals(1L, count());
+        var delivery = deliveries.claim().orElseThrow();
+        assertEquals(tenant.toString(), JsonMapper.builder().build().readTree(delivery.body())
+                .get("recipientUserId").asText());
+        assertEquals(PricingRecipientWorker.Result.NO_WORK, worker.resolveOne());
+        org.mockito.Mockito.verify(lookup).tenants(property, date);
+        org.mockito.Mockito.verifyNoMoreInteractions(lookup);
+    }
+
+    @Test void workerRetriesOutageWithoutCreatingDeliveryThenResolves() {
+        var lookup = org.mockito.Mockito.mock(PropertyRecipientLookup.class);
+        var tenant = UUID.randomUUID();
+        org.mockito.Mockito.when(lookup.tenants(property, date))
+                .thenThrow(new PropertyRecipientHttp.Failure("LOOKUP_HTTP_503"))
+                .thenReturn(List.of(tenant));
+        var worker = new PricingRecipientWorker(snapshots, lookup);
+        assertEquals(PricingRecipientWorker.Result.FAILURE_RECORDED, worker.resolveOne());
+        assertEquals("PENDING_RECIPIENTS", state());
+        assertEquals(0L, count());
+        assertEquals(PricingRecipientWorker.Result.NO_WORK, worker.resolveOne());
+        expireRecipientLease(); // Force retry due in this isolated fixture only.
+        assertEquals(PricingRecipientWorker.Result.RESOLVED, worker.resolveOne());
+        assertEquals("RECIPIENTS_RESOLVED", state());
+        assertEquals(1L, count());
+        assertEquals(2, jdbc.queryForObject("SELECT attempts FROM pricing_change_outbox WHERE property_id=UNHEX(REPLACE(?, '-', ''))", Integer.class, property.toString()));
+    }
 }

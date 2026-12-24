@@ -95,6 +95,7 @@ class WorkloadOAuthEndpointTest {
     private static final String GRANT = "grant_type=client_credentials";
 
     private static final Map<String, String> SECRETS = Stream.of(
+            "auth-rental-role-verifier",
             "payment-checkout",
             "payment-reconciliation",
             "payment-outbox",
@@ -154,8 +155,9 @@ class WorkloadOAuthEndpointTest {
         var encoder = new BCryptPasswordEncoder(12);
 
         SECRETS.forEach((id, secret) -> {
-            String envPrefix = "WORKLOAD_AUTH_"
-                    + id.toUpperCase(Locale.ROOT).replace('-', '_');
+            String envPrefix = "auth-rental-role-verifier".equals(id)
+                    ? "WORKLOAD_AUTH_RENTAL_ROLE_VERIFIER"
+                    : "WORKLOAD_AUTH_" + id.toUpperCase(Locale.ROOT).replace('-', '_');
 
             String hash = encoder.encode(secret);
 
@@ -171,6 +173,7 @@ class WorkloadOAuthEndpointTest {
 
     @ParameterizedTest
     @CsvSource({
+            "auth-rental-role-verifier, rental-service, rental.tenant-role.verify",
             "payment-checkout, billing-service, billing.reservations.reserve billing.reservations.read billing.reservations.prepare",
             "payment-reconciliation, billing-service, billing.reservations.read billing.reservations.release",
             "payment-outbox, billing-service, billing.ledger.apply billing.ledger.ack.read",

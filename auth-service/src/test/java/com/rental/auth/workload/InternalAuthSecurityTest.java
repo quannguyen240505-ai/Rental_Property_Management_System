@@ -34,6 +34,7 @@ import com.rental.auth.repository.UserRepository;
 import com.rental.auth.service.OwnerLookupService;
 import com.rental.auth.service.TokenIntrospectionService;
 import com.rental.auth.service.UserManagementService;
+import com.rental.auth.service.TenantRolePromotionService;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -426,6 +427,11 @@ class InternalAuthSecurityTest {
         when(profiles.me(USER_ID)).thenReturn(UserResponse.from(account(USER_ID, Role.CUSTOMER, UserStatus.ACTIVE)));
         context.registerBean(UserRepository.class, () -> users);
         context.registerBean(UserManagementService.class, () -> profiles);
+        // This isolated security fixture deliberately has no database or promotion service.
+        // Keep promotion disabled here; its actual wiring is exercised in the HTTP/MySQL integration test.
+        var promotions = mock(TenantRolePromotionService.class);
+        when(promotions.enabled()).thenReturn(false);
+        context.registerBean(TenantRolePromotionService.class, () -> promotions);
         context.registerBean(WorkloadProperties.class, () -> new WorkloadProperties(ISSUER, 300, null, Map.of()));
         if (keys != null) {
             context.registerBean(WorkloadSigningKeys.class, () -> keys);
