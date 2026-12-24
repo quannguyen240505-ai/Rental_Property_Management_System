@@ -62,6 +62,10 @@ public class RoomLifecycleService {
         Room room = rooms.findForUpdateById(c.roomId).orElseThrow(() ->
                 new ResponseStatusException(HttpStatus.NOT_FOUND, "ROOM_NOT_FOUND"));
         if (!c.propertyId.equals(room.getProperty().getId())) throw conflict("PROPERTY_MISMATCH");
+        // Serialize new lifecycle writes with coverage reads once a property is attested.
+        // A missing row means this property has no certified coverage yet.
+        jdbc.query("SELECT property_id FROM property_occupancy_coverage WHERE property_id=UUID_TO_BIN(?) FOR UPDATE",
+                (rs, n) -> rs.getBytes(1), id(c.propertyId));
         return room;
     }
     private Optional<RoomLifecycleAck> replay(Command c) {
