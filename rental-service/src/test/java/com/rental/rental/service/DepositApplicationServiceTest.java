@@ -96,6 +96,12 @@ class DepositApplicationServiceTest {
         assertEquals(500_000L, result.getAppliedAmount());
 
         verify(depositRepository).save(any(ContractDeposit.class));
+        verify(depositRepository).incrementBalanceVersion(
+                java.nio.ByteBuffer.allocate(16)
+                        .putLong(contractId.getMostSignificantBits())
+                        .putLong(contractId.getLeastSignificantBits())
+                        .array()
+        );
     }
 
     @Test
@@ -110,6 +116,8 @@ class DepositApplicationServiceTest {
 
         verify(depositRepository, never())
                 .save(any(ContractDeposit.class));
+        verify(depositRepository, never())
+                .incrementBalanceVersion(any(byte[].class));
     }
 
     @Test
@@ -131,6 +139,8 @@ class DepositApplicationServiceTest {
 
         verify(depositRepository, never())
                 .save(any(ContractDeposit.class));
+        verify(depositRepository, never())
+                .incrementBalanceVersion(any(byte[].class));
     }
 
     @Test
@@ -152,6 +162,8 @@ class DepositApplicationServiceTest {
 
         verify(depositRepository, never())
                 .save(any(ContractDeposit.class));
+        verify(depositRepository, never())
+                .incrementBalanceVersion(any(byte[].class));
     }
 
     @Test
@@ -173,6 +185,8 @@ class DepositApplicationServiceTest {
 
         verify(depositRepository, never())
                 .save(any(ContractDeposit.class));
+        verify(depositRepository, never())
+                .incrementBalanceVersion(any(byte[].class));
     }
 
     @Test
@@ -187,5 +201,7 @@ class DepositApplicationServiceTest {
 
         verify(depositRepository, never())
                 .save(any(ContractDeposit.class));
+        verify(depositRepository, never())
+                .incrementBalanceVersion(any(byte[].class));
     }
 }

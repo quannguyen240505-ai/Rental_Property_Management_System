@@ -85,8 +85,9 @@ public class PropertyWorkloadSecurityConfig {
                         .requestMatchers(HttpMethod.GET, OCCUPANCY_HISTORY).access((authentication, context) -> {
                             var principal = authentication.get();
                             return new AuthorizationDecision(CLIENT.equals(principal.getName())
-                                    && principal.getAuthorities().stream().anyMatch(grant ->
-                                            "SCOPE_property.occupancy-history.read".equals(grant.getAuthority())));
+                                    && principal instanceof org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken jwt
+                                    && "property.occupancy-history.read".equals(
+                                            jwt.getToken().getClaims().get("scope")));
                         })
                         .requestMatchers(HttpMethod.GET, PRICING).access((authentication, context) -> {
                             var principal = authentication.get();

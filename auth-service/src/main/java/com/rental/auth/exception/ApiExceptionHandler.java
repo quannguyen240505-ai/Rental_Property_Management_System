@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.Map;
 
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -32,6 +33,12 @@ public class ApiExceptionHandler {
 	@ExceptionHandler(HttpMessageNotReadableException.class)
 	ResponseEntity<Map<String, Object>> badJson(HttpMessageNotReadableException e) {
 		return error(HttpStatus.BAD_REQUEST, "INVALID_JSON", "Invalid JSON or enum value");
+	}
+
+	@ExceptionHandler(OptimisticLockingFailureException.class)
+	ResponseEntity<Map<String, Object>> concurrentUpdate(OptimisticLockingFailureException e) {
+		return error(HttpStatus.CONFLICT, "ACCOUNT_CONCURRENT_UPDATE",
+				"Account changed concurrently; reload and submit a new request");
 	}
 
 	@ExceptionHandler(DataIntegrityViolationException.class)

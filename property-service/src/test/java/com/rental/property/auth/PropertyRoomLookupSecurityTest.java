@@ -135,6 +135,47 @@ class PropertyRoomLookupSecurityTest {
                 .header("Authorization", token(CLIENT, "property.occupancy-history.read", List.of("billing-service"))))
                 .andExpect(status().isUnauthorized());
     }
+    @Test void occupancyHistoryRejectsShortenedAndMalformedUuid() throws Exception {
+        for (String id : List.of("1-1-1-1-1", "not-a-uuid")) {
+            mvc.perform(get("/internal/properties/" + id + "/occupancy-history")
+                    .param("occurredAt", "2026-12-01T10:00:00Z")
+                    .header("Authorization", historyToken()))
+                    .andExpect(status().isBadRequest());
+        }
+        verifyNoInteractions(occupancyHistory);
+    }
+
+    @Test void occupancyHistoryRejectsAdditionalAndDuplicateScopes() throws Exception {
+        for (String scope : List.of(
+                "property.occupancy-history.read property.rooms.read",
+                "property.rooms.read property.occupancy-history.read",
+                "property.occupancy-history.read property.occupancy-history.read")) {
+            mvc.perform(get(historyPath())
+                    .param("occurredAt", "2026-12-01T10:00:00Z")
+                    .header("Authorization", token(CLIENT, scope, List.of(AUDIENCE))))
+                    .andExpect(status().isForbidden());
+        }
+        verifyNoInteractions(occupancyHistory);
+    }
+
+    @Test void occupancyHistoryAcceptsCanonicalUppercaseUuid() throws Exception {
+        Instant at = Instant.parse("2026-12-01T10:00:00Z");
+        when(occupancyHistory.read(propertyId, at)).thenReturn(
+                new PropertyOccupancyHistoryService.Response(
+                        propertyId, at, at.minusSeconds(60), List.of()));
+
+        mvc.perform(get("/internal/properties/"
+                        + propertyId.toString().toUpperCase(java.util.Locale.ROOT)
+                        + "/occupancy-history")
+                .param("occurredAt", at.toString())
+                .header("Authorization", historyToken()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.propertyId").value(propertyId.toString()))
+                .andExpect(jsonPath("$.candidateOccupancies.length()").value(0));
+
+        verify(occupancyHistory).read(propertyId, at);
+    }
+
     String pricingPath() { return "/internal/properties/" + propertyId + "/pricing"; }
     String pricingToken() throws Exception { return token("rental-property-pricing", "property.pricing.read", List.of(AUDIENCE)); }
     @Test void pricingSignedReadUsesExistingResponse() throws Exception {

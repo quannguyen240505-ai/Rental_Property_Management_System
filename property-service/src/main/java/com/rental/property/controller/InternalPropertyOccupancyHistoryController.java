@@ -21,8 +21,19 @@ public class InternalPropertyOccupancyHistoryController {
     }
 
     @GetMapping
-    public PropertyOccupancyHistoryService.Response read(@PathVariable UUID propertyId,
+    public PropertyOccupancyHistoryService.Response read(
+            @PathVariable("propertyId") String rawPropertyId,
             @RequestParam String occurredAt) {
+        UUID propertyId;
+        try {
+            propertyId = UUID.fromString(rawPropertyId);
+            if (!propertyId.toString().equalsIgnoreCase(rawPropertyId)) {
+                throw new IllegalArgumentException("Non-canonical UUID");
+            }
+        } catch (IllegalArgumentException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "INVALID_PROPERTY_ID");
+        }
+
         if (!occurredAt.endsWith("Z"))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "INVALID_OCCURRED_AT_UTC");
         try { return history.read(propertyId, Instant.parse(occurredAt)); }
