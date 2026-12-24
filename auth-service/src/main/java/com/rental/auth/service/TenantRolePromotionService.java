@@ -76,9 +76,10 @@ public class TenantRolePromotionService {
         return write.execute(status -> {
             // Avoid reusing an account cached by OpenEntityManagerInView or the read phase.
             entityManager.clear();
-            AppUser owner = requireOwner(actor, actorTokenVersion);
-            // Recheck initiating account and guard concurrent changes until commit.
-            entityManager.lock(owner, LockModeType.OPTIMISTIC);
+            // A short locking read guards the initiating OWNER against token revocation
+            // between final authorization and commit. No remote call occurs here.
+            AppUser owner = entityManager.find(AppUser.class, actor, LockModeType.PESSIMISTIC_READ);
+            checkOwner(owner, actorTokenVersion);
             if (owner.getRowVersion() != snapshot.ownerRevision()) throw conflict("ACCOUNT_CONCURRENT_UPDATE");
             AppUser user = find(target);
             UserResponse replay = replay(operation, actor, target, contract, reason, user);
@@ -117,9 +118,13 @@ public class TenantRolePromotionService {
 
     private AppUser requireOwner(UUID actor, long actorTokenVersion) {
         AppUser owner = users.findById(actor).orElseThrow(TenantRolePromotionService::forbidden);
-        if (owner.getRole() != Role.OWNER || owner.getStatus() != UserStatus.ACTIVE
-                || owner.getTokenVersion() != actorTokenVersion) throw forbidden();
+        checkOwner(owner, actorTokenVersion);
         return owner;
+    }
+
+    private static void checkOwner(AppUser owner, long actorTokenVersion) {
+        if (owner == null || owner.getRole() != Role.OWNER || owner.getStatus() != UserStatus.ACTIVE
+                || owner.getTokenVersion() != actorTokenVersion) throw forbidden();
     }
 
     private AppUser find(UUID target) {
