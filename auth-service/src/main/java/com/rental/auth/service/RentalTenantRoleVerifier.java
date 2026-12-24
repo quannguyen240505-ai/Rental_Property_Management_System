@@ -16,6 +16,7 @@ import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 
 @Component
@@ -27,7 +28,9 @@ class RentalTenantRoleVerifier implements TenantRoleVerifier {
     private final RestClient http;
     private final URI endpoint;
     private final TenantVerifierWorkloadCredential credential;
-    private final JsonMapper json = JsonMapper.builder().build();
+    private final JsonMapper json = JsonMapper.builder()
+            .enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
+            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
 
     RentalTenantRoleVerifier(TenantVerifierWorkloadCredential credential,
             @Value("${app.role-management.verifier.base-url:}") String baseUrl) {
@@ -113,8 +116,8 @@ class RentalTenantRoleVerifier implements TenantRoleVerifier {
 
     private static String text(JsonNode node, String field) {
         JsonNode value = node.path(field);
-        if (!value.isTextual() || value.textValue().isBlank()) throw unavailable();
-        return value.textValue();
+        if (!value.isString() || value.asString().isBlank()) throw unavailable();
+        return value.asString();
     }
 
     private static UUID uuid(JsonNode node, String field) {
