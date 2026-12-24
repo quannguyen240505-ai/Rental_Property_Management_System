@@ -134,6 +134,23 @@ class TenantRolePromotionIntegrationTest {
         assertNull(entityManager.find(TenantRoleGrant.class, key));
     }
 
+    @Test
+    void revokedOwnerEpochDuringVerificationCannotGrantRole() {
+        var account = register();
+        UUID target = account.id(), contract = UUID.randomUUID(), key = UUID.randomUUID();
+        var owner = owner();
+        when(verifier.verify(target, contract)).thenAnswer(invocation -> {
+            auth.logoutAll(owner.getId());
+            return evidence(target, contract);
+        });
+        assertEquals(HttpStatus.FORBIDDEN, assertThrows(ApiException.class, () ->
+                promotion.promote(owner.getId(), owner.getTokenVersion(), target,
+                        request(contract), key.toString())).getStatus());
+        assertEquals(Role.CUSTOMER, users.findById(target).orElseThrow().getRole());
+        assertTrue(management.roleHistory(target).isEmpty());
+        assertNull(entityManager.find(TenantRoleGrant.class, key));
+    }
+
     private HttpResponse<String> patch(HttpClient http, String token, UUID target, UUID contract,
                                       UUID key, String reason) throws Exception {
         var builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/users/" + target + "/role"))
