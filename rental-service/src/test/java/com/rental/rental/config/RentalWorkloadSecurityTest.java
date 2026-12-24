@@ -444,8 +444,14 @@ class RentalWorkloadSecurityTest {
         clearInvocations(verifier);
         verifyRole(mvc, token(CLIENT, ROLE_SCOPE), ROLE_REQUEST).andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
-        verifyRole(mvc, token(ROLE_VERIFIER, "rental.tenant-role.verify.extra"), ROLE_REQUEST)
-                .andExpect(status().isForbidden());
+        for (String invalidScope : List.of(
+                "rental.tenant-role", "other." + ROLE_SCOPE, ROLE_SCOPE + ".extra",
+                ROLE_SCOPE + " rental.tenants.read", "rental.tenants.read " + ROLE_SCOPE,
+                ROLE_SCOPE + " " + ROLE_SCOPE)) {
+            verifyRole(mvc, token(ROLE_VERIFIER, invalidScope), ROLE_REQUEST)
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        }
         perform(mvc, RECIPIENT_ROUTE, token(ROLE_VERIFIER, RECIPIENT_ROUTE.scope()))
                 .andExpect(status().isForbidden());
         for (Route route : ROUTES) {
@@ -459,8 +465,11 @@ class RentalWorkloadSecurityTest {
         var verifier = context.getBean(TenantRoleVerifier.class);
         clearInvocations(verifier);
         String jwt = token(ROLE_VERIFIER, ROLE_SCOPE);
+        String zero = "00000000-0000-0000-0000-000000000000";
         for (String invalid : List.of("", "{", "{}", ROLE_REQUEST.replace(TARGET.toString(), "1-1-1-1-1"),
-                ROLE_REQUEST.replace(CONTRACT.toString(), "not-a-uuid"))) {
+                ROLE_REQUEST.replace(CONTRACT.toString(), "not-a-uuid"),
+                ROLE_REQUEST.replace(TARGET.toString(), zero),
+                ROLE_REQUEST.replace(CONTRACT.toString(), zero))) {
             verifyRole(mvc, jwt, invalid).andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
         }

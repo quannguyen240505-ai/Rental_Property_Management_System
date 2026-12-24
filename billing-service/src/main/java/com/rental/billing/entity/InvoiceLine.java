@@ -1,6 +1,7 @@
 package com.rental.billing.entity;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
@@ -46,7 +47,16 @@ public class InvoiceLine {
             String description,
             BigDecimal quantity,
             Long unitPrice) {
+        this(invoice, lineType, description, quantity, unitPrice, RoundingMode.UNNECESSARY);
+    }
 
+    public static InvoiceLine utilityCharge(Invoice invoice, InvoiceLineType lineType, String description,
+            BigDecimal quantity, long unitPrice) {
+        return new InvoiceLine(invoice, lineType, description, quantity, unitPrice, RoundingMode.HALF_UP);
+    }
+
+    private InvoiceLine(Invoice invoice, InvoiceLineType lineType, String description, BigDecimal quantity,
+            Long unitPrice, RoundingMode rounding) {
         if (invoice == null || lineType == null) {
             throw new IllegalArgumentException(
                     "Phải có hóa đơn và loại khoản thu");
@@ -69,7 +79,7 @@ public class InvoiceLine {
 
         try {
             normalizedQuantity = quantity.setScale(
-                    3, java.math.RoundingMode.UNNECESSARY);
+                    3, RoundingMode.UNNECESSARY);
 
             if (normalizedQuantity.precision() > 12) {
                 throw new IllegalArgumentException(
@@ -78,7 +88,7 @@ public class InvoiceLine {
 
             calculatedAmount = normalizedQuantity
                     .multiply(BigDecimal.valueOf(unitPrice))
-                    .longValueExact();
+                    .setScale(0, rounding).longValueExact();
 
         } catch (ArithmeticException ex) {
             throw new IllegalArgumentException(

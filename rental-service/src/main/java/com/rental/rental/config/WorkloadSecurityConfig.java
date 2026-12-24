@@ -58,10 +58,6 @@ public class WorkloadSecurityConfig {
             HttpSecurity http,
             @Value("${rental.workload.internal-enabled:false}")
                     boolean enabled,
-            @Value("${rental.workload.issuer:}")
-                    String issuer,
-            @Value("${rental.workload.jwks-url:}")
-                    String jwksUrl,
             @Value("${rental.workload.billing-client-id:billing-settlement-rental}")
                     String billingClientId,
             ObjectProvider<JwtDecoder> decoders
@@ -121,7 +117,8 @@ public class WorkloadSecurityConfig {
                                 InternalTenantRoleVerifierController.PATH)
                         .access(requireCaller(
                                 "auth-rental-role-verifier",
-                                "rental.tenant-role.verify"))
+                                "rental.tenant-role.verify",
+                                true))
                         .requestMatchers(
                                 HttpMethod.GET,
                                 BASE + "/checkout-context")
@@ -177,6 +174,11 @@ public class WorkloadSecurityConfig {
             requireCaller(
                     String clientId,
                     String scope) {
+        return requireCaller(clientId, scope, false);
+    }
+
+    private static AuthorizationManager<RequestAuthorizationContext>
+            requireCaller(String clientId, String scope, boolean exactScope) {
         return (authentication, context) -> {
             var principal = authentication.get();
             boolean allowed =
@@ -186,10 +188,12 @@ public class WorkloadSecurityConfig {
                     && clientId.equals(
                             jwt.getToken().getClaimAsString(
                                     "client_id"))
-                    && jwt.getAuthorities().stream().anyMatch(
+                    && (exactScope
+                        ? scope.equals(jwt.getToken().getClaims().get("scope"))
+                        : jwt.getAuthorities().stream().anyMatch(
                             authority ->
                                     ("SCOPE_" + scope).equals(
-                                            authority.getAuthority()));
+                                            authority.getAuthority())));
             return new AuthorizationDecision(allowed);
         };
     }

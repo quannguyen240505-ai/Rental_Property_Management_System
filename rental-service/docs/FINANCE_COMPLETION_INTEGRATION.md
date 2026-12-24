@@ -282,9 +282,9 @@ must not be released automatically.
 ## 9. Configuration
 | Property | Default |
 |---|---|
-| rental.workload.internal-enabled | false |
-| rental.workload.issuer | empty |
-| rental.workload.jwks-url | empty |
+| rental.workload.internal-enabled (`RENTAL_WORKLOAD_INTERNAL_ENABLED`) | false |
+| rental.workload.issuer (`RENTAL_WORKLOAD_ISSUER`) | empty |
+| rental.workload.jwks-url (`RENTAL_WORKLOAD_JWKS_URL`) | empty |
 | rental.workload.billing-client-id | billing-settlement-rental |
 | rental.outbound.auth-base-url | empty |
 | rental.outbound.finance-enabled | false |
@@ -408,6 +408,10 @@ Recipient outbound configuration:
 Recipient inbound authorization additionally requires
 rental.workload.internal-enabled=true and the trusted
 issuer/JWKS configuration.
+The Auth tenant-role verifier also requires
+`RENTAL_TENANT_ROLE_VERIFIER_ENABLED=true`. It accepts only the workload
+client `auth-rental-role-verifier`, audience `rental-service`, and a
+single scope claim `rental.tenant-role.verify`. Both request UUIDs must be nonzero.
 Property room lookup uses:
 GET /internal/properties/{propertyId}/room-ids
 Client: rental-property-lookup.

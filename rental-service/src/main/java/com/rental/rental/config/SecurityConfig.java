@@ -82,7 +82,7 @@ public class SecurityConfig {
                                 "/api/contracts/**"
                         ).hasAnyRole("OWNER", "STAFF")
 
-                                                // Applicable fees pricing
+                        // Applicable fees pricing
                         .requestMatchers(
                                 HttpMethod.POST,
                                 "/api/contracts/*/applicable-fees/preview",

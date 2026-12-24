@@ -60,6 +60,12 @@ app:
       rotation-public-keys: ${WORKLOAD_AUTH_ROTATION_PUBLIC_KEYS:}
 
     clients:
+      auth-rental-role-verifier:
+        enabled: ${WORKLOAD_AUTH_RENTAL_ROLE_VERIFIER_ENABLED:false}
+        secret-hash: ${WORKLOAD_AUTH_RENTAL_ROLE_VERIFIER_SECRET_HASH:}
+        audience: rental-service
+        scopes:
+          - rental.tenant-role.verify
       # Payment -> Billing
       payment-checkout:
         enabled: ${WORKLOAD_AUTH_PAYMENT_CHECKOUT_ENABLED:false}
@@ -196,6 +202,18 @@ app:
         audience: payment-service
         scopes:
           - payment.settlements.read
+      rental-property-lifecycle:
+        enabled: ${WORKLOAD_AUTH_RENTAL_PROPERTY_LIFECYCLE_ENABLED:false}
+        secret-hash: ${WORKLOAD_AUTH_RENTAL_PROPERTY_LIFECYCLE_SECRET_HASH:}
+        audience: property-service
+        scopes:
+          - property.rooms.write
+      rental-property-pricing:
+        enabled: ${WORKLOAD_AUTH_RENTAL_PROPERTY_PRICING_ENABLED:false}
+        secret-hash: ${WORKLOAD_AUTH_RENTAL_PROPERTY_PRICING_SECRET_HASH:}
+        audience: property-service
+        scopes:
+          - property.pricing.read
 
   bootstrap:
     owner:
@@ -205,6 +223,10 @@ app:
 
   role-management:
     manual-confirmation-enabled: false
+    verifier:
+      enabled: ${AUTH_RENTAL_ROLE_VERIFIER_ENABLED:false}
+      base-url: ${AUTH_RENTAL_ROLE_VERIFIER_BASE_URL:}
+      client-secret: ${AUTH_RENTAL_ROLE_VERIFIER_CLIENT_SECRET:}
 
   password-reset:
     frontend-url: ${RESET_FRONTEND_URL:http://localhost:4200/reset-password}

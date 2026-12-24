@@ -24,7 +24,7 @@ public class UserManagementService {
 	private final PasswordEncoder passwords;
 	private final PasswordPolicy passwordPolicy;
 	private final RolePolicy rolePolicy;
-	private final boolean manualRoleConfirmation;
+
 
 	public UserManagementService(UserRepository users, RoleChangeLogRepository logs, PasswordEncoder passwords,
 			PasswordPolicy passwordPolicy, RolePolicy rolePolicy,
@@ -34,7 +34,9 @@ public class UserManagementService {
 		this.passwords = passwords;
 		this.passwordPolicy = passwordPolicy;
 		this.rolePolicy = rolePolicy;
-		this.manualRoleConfirmation = manualRoleConfirmation;
+		if (manualRoleConfirmation) {
+			throw new IllegalStateException("Manual tenant role confirmation is no longer supported");
+		}
 	}
 
 	@Transactional(readOnly = true)
@@ -157,7 +159,7 @@ public class UserManagementService {
 		AppUser user = find(target);
 
 		rolePolicy.validate(user.getRole(), request.role(), request.contractReference(),
-				request.contractStatusConfirmed(), manualRoleConfirmation);
+				request.contractStatusConfirmed(), false);
 
 		Role old = user.getRole();
 

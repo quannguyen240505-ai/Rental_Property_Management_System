@@ -10,10 +10,19 @@ public final class PricingContract {
 
     public record ItemInput(String chargeCode, String lineType, String description,
                             String unit, BigDecimal unitPrice) {}
-    public record Update(LocalDate effectiveFrom, List<ItemInput> items) {}
+    public record Update(LocalDate effectiveFrom, List<ItemInput> items, String changeReason) {
+        public Update(LocalDate effectiveFrom, List<ItemInput> items) {
+            this(effectiveFrom, items, null);
+        }
+    }
     public record Item(String chargeCode, String lineType, String description,
                        String unit, Long unitPrice) {}
     public record Policy(UUID policyId, int version, LocalDate effectiveFrom,
-                         LocalDate effectiveTo, List<Item> items) {}
+                         LocalDate effectiveTo, List<Item> items, String changeReason) {
+        public Policy(UUID policyId, int version, LocalDate effectiveFrom,
+                      LocalDate effectiveTo, List<Item> items) {
+            this(policyId, version, effectiveFrom, effectiveTo, items, null);
+        }
+    }
     public record Response(UUID propertyId, String currency, List<Policy> policies) {}
 }

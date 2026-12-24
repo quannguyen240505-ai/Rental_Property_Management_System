@@ -25,6 +25,7 @@ import java.util.UUID;
 @RestController
 public class InternalTenantRoleVerifierController {
     public static final String PATH = "/internal/tenant-role/verify";
+    private static final UUID ZERO_UUID = new UUID(0, 0);
     private static final String UUID_PATTERN =
             "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 
@@ -39,10 +40,15 @@ public class InternalTenantRoleVerifierController {
 
     @PostMapping(PATH)
     public ResponseEntity<?> verify(@Valid @RequestBody VerifyRequest request) {
+        UUID targetUserId = UUID.fromString(request.targetUserId());
+        UUID contractId = UUID.fromString(request.contractId());
+        if (ZERO_UUID.equals(targetUserId) || ZERO_UUID.equals(contractId)) {
+            return invalidRequest();
+        }
         if (!enabled) {
             return unavailable();
         }
-        Verification result = verifier.verify(UUID.fromString(request.targetUserId()), UUID.fromString(request.contractId()));
+        Verification result = verifier.verify(targetUserId, contractId);
         if (result.reasonCode() == TenantRoleVerifier.ReasonCode.OCCUPANCY_EVIDENCE_CONFLICT) {
             return error(HttpStatus.CONFLICT, result.reasonCode().name());
         }

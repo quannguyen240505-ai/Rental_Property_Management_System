@@ -44,6 +44,12 @@ public class TenantProfileService {
         return toResponse(tenant);
     }
 
+    @Transactional(readOnly = true)
+    public java.util.List<TenantProfileResponse> list() {
+        return repository.findAll(org.springframework.data.domain.Sort.by("fullName")).stream()
+                .map(this::toResponse).toList();
+    }
+
     private TenantProfileResponse toResponse(TenantProfile tenant) {
         return new TenantProfileResponse(
                 tenant.getId(),
