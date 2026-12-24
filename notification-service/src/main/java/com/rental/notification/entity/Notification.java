@@ -23,6 +23,12 @@ public class Notification {
     @Column(name = "source_event_id", updatable = false)
     private UUID sourceEventId; // Nullable for legacy/internal notifications; unique for RabbitMQ.
 
+    @Column(name = "event_type", length = 40, updatable = false)
+    private String eventType;
+
+    @Column(name = "entity_id", updatable = false)
+    private UUID entityId;
+
     @Column(name = "recipient_user_id", nullable = false, updatable = false)
     private UUID recipientUserId;
 
@@ -48,7 +54,14 @@ public class Notification {
     }
 
     public Notification(UUID sourceEventId, UUID recipientUserId, String title, String message, String category) {
+        this(sourceEventId, recipientUserId, title, message, category, null, null);
+    }
+
+    public Notification(UUID sourceEventId, UUID recipientUserId, String title, String message, String category,
+                        String eventType, UUID entityId) {
         this.sourceEventId = sourceEventId;
+        this.eventType = eventType;
+        this.entityId = entityId;
         this.recipientUserId = recipientUserId;
         this.title = title;
         this.message = message;
@@ -57,6 +70,8 @@ public class Notification {
 
     public UUID getId() { return id; }
     public UUID getSourceEventId() { return sourceEventId; }
+    public String getEventType() { return eventType; }
+    public UUID getEntityId() { return entityId; }
     public UUID getRecipientUserId() { return recipientUserId; }
     public String getTitle() { return title; }
     public String getMessage() { return message; }

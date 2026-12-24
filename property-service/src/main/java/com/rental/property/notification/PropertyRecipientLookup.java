@@ -2,7 +2,8 @@ package com.rental.property.notification;
 
 import java.net.URI;
 import java.net.http.HttpRequest;
-import java.time.LocalDate;
+import java.time.Instant;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -36,14 +37,17 @@ final class PropertyRecipientLookup {
         } catch (RuntimeException ex) { throw new PropertyRecipientHttp.Failure("INVALID_RESPONSE"); }
     }
 
-    List<UUID> tenants(UUID propertyId, LocalDate asOf) {
-        Objects.requireNonNull(propertyId); Objects.requireNonNull(asOf);
-        var response = get(rental.resolve("/internal/properties/" + propertyId + "/tenant-user-ids?asOf=" + asOf),
-                Client.RENTAL, 1048576);
+    List<UUID> tenants(UUID propertyId, Instant occurredAt) {
+        Objects.requireNonNull(propertyId); Objects.requireNonNull(occurredAt);
+        var asOf = occurredAt.atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toLocalDate();
+        var response = get(rental.resolve("/internal/properties/" + propertyId + "/tenant-user-ids?asOf=" + asOf
+                + "&occurredAt=" + occurredAt), Client.RENTAL, 1048576);
         requireSuccess(response);
         try {
             Map<?, ?> body = JSON.readValue(response.body(), Map.class);
+            // A date-only response cannot establish occupancy at the time of publication.
             if (!propertyId.equals(uuid(body.get("propertyId"))) || !asOf.toString().equals(body.get("asOf"))
+                    || !(body.get("occurredAt") instanceof String instant) || !occurredAt.equals(Instant.parse(instant))
                     || !(body.get("tenantUserIds") instanceof List<?> ids)) throw new IllegalArgumentException();
             var distinct = new TreeSet<UUID>();
             for (Object id : ids) distinct.add(uuid(id));

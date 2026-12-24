@@ -5,6 +5,7 @@ import com.rental.notification.entity.Notification;
 import com.rental.notification.messaging.NotificationEvent;
 import com.rental.notification.repository.NotificationRepository;
 import java.util.List;
+import java.time.Instant;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -21,6 +22,14 @@ public class NotificationService {
 
     @Transactional(readOnly = true)
     public List<NotificationResponse> myNotifications(UUID userId) {
+        return notifications.findAllByRecipientUserIdOrderByCreatedAtDesc(userId)
+                .stream().map(NotificationResponse::from).toList();
+    }
+
+    /** Mark only the authenticated recipient's unread rows. Already-read timestamps are preserved. */
+    @Transactional
+    public List<NotificationResponse> markAllRead(UUID userId) {
+        notifications.markAllUnreadByRecipient(userId, Instant.now());
         return notifications.findAllByRecipientUserIdOrderByCreatedAtDesc(userId)
                 .stream().map(NotificationResponse::from).toList();
     }
@@ -45,7 +54,7 @@ public class NotificationService {
             return;
         }
         var n = new Notification(event.eventId(), event.recipientUserId(),
-                event.notificationTitle(), event.notificationMessage(), event.category());
+                event.notificationTitle(), event.notificationMessage(), event.category(), event.eventType(), event.entityId());
         notifications.saveAndFlush(n);
     }
 

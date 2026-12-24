@@ -24,12 +24,15 @@ public class RoomService {
     private final RoomRepository roomRepository;
     private final PropertyRepository propertyRepository;
 
-    public RoomService(
-            RoomRepository roomRepository,
-            PropertyRepository propertyRepository
-    ) {
+    private final PropertyGalleryService gallery;
+    public RoomService(RoomRepository roomRepository, PropertyRepository propertyRepository) {
+        this(roomRepository, propertyRepository, null);
+    }
+    @org.springframework.beans.factory.annotation.Autowired
+    public RoomService(RoomRepository roomRepository, PropertyRepository propertyRepository, PropertyGalleryService gallery) {
         this.roomRepository = roomRepository;
         this.propertyRepository = propertyRepository;
+        this.gallery = gallery;
     }
 
     // CREATE ROOM
@@ -92,8 +95,8 @@ public class RoomService {
         room.setPublished(false);
 
         Room savedRoom = roomRepository.saveAndFlush(room);
-
-        return toResponse(savedRoom);
+        if (request.photos() != null) gallery.replaceRoom(savedRoom.getId(), request.photos());
+        return toResponse(savedRoom, true);
     }
 
     // GET ROOMS BY PROPERTY ID
@@ -133,7 +136,7 @@ public class RoomService {
                         )
                 );
 
-        return toResponse(room);
+        return toResponse(room, true);
     }
 
     // UPDATE ROOM: share the row-level lock with Room Hold and Viewing.
@@ -195,8 +198,8 @@ public class RoomService {
 
         // Do not modify status, published or property
         Room updatedRoom = roomRepository.saveAndFlush(room);
-
-        return toResponse(updatedRoom);
+        if (request.photos() != null) gallery.replaceRoom(room.getId(), request.photos());
+        return toResponse(updatedRoom, true);
     }
 
     // PUBLISH OR UNPUBLISH ROOM: the availability check must run under the same lock.
@@ -244,7 +247,8 @@ public class RoomService {
     }
 
     // CONVERT ENTITY TO ADMIN RESPONSE
-    private RoomResponse toResponse(Room room) {
+    private RoomResponse toResponse(Room room) { return toResponse(room, false); }
+    private RoomResponse toResponse(Room room, boolean full) {
 
         return new RoomResponse(
                 room.getId(),
@@ -258,12 +262,15 @@ public class RoomService {
                 room.getStatus(),
                 room.getPublished(),
                 room.getCreatedAt(),
-                room.getUpdatedAt()
+                room.getUpdatedAt(),
+                gallery == null ? null : gallery.roomCover(room.getId()),
+                gallery == null || !full ? null : gallery.roomPhotos(room.getId())
         );
     }
 
     // CONVERT ENTITY TO PUBLIC RESPONSE
-    private PublicRoomResponse toPublicResponse(Room room) {
+    private PublicRoomResponse toPublicResponse(Room room) { return toPublicResponse(room, false); }
+    private PublicRoomResponse toPublicResponse(Room room, boolean full) {
 
         Property property = room.getProperty();
 
@@ -278,7 +285,9 @@ public class RoomService {
                 room.getAreaM2(),
                 room.getMonthlyRent(),
                 property.getContactPhone(),
-                property.getAddress()
+                property.getAddress(),
+                gallery == null ? null : gallery.roomCover(room.getId()),
+                gallery == null || !full ? null : gallery.roomPhotos(room.getId())
         );
     }
 
@@ -303,7 +312,7 @@ public class RoomService {
             );
         }
 
-        return toPublicResponse(room);
+        return toPublicResponse(room, true);
     }
 
 }

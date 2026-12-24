@@ -19,9 +19,10 @@ public record NotificationEvent(
         Payload payload) {
 
     private static final Set<String> ALLOWED_TYPES = Set.of(
-            "CONTRACT_ACTIVATED", "VIEWING_ASSIGNED", "INVOICE_ISSUED",
+            "CONTRACT_ACTIVATED", "VIEWING_ASSIGNED", "VIEWING_REQUESTED", "VIEWING_CONFIRMED",
+            "VIEWING_CANCELLED", "VIEWING_COMPLETED", "VIEWING_NO_SHOW", "INVOICE_ISSUED",
             "PAYMENT_SUCCEEDED", "REQUEST_RESOLVED", "SYSTEM_NOTICE",
-            "INVOICE_EXTENSION_REQUESTED", "INVOICE_EXTENSION_RESOLVED", "PRICING_POLICY_CHANGED");
+            "INVOICE_EXTENSION_REQUESTED", "INVOICE_EXTENSION_RESOLVED", "PRICING_POLICY_CHANGED", "SETTLEMENT_COMPLETED", "DEPOSIT_REFUNDED");
 
     public record Payload(String title, String message, UUID extensionRequestId,
                           String status, LocalDate originalDueDate, LocalDate dueDateBeforeRequest,
@@ -48,7 +49,14 @@ public record NotificationEvent(
                 || payload == null) {
             throw invalid();
         }
-        if ("PRICING_POLICY_CHANGED".equals(eventType) && entityId == null) throw invalid();
+        if (("PRICING_POLICY_CHANGED".equals(eventType)
+                || "SETTLEMENT_COMPLETED".equals(eventType)
+                || "DEPOSIT_REFUNDED".equals(eventType)
+                || "VIEWING_REQUESTED".equals(eventType)
+                || "VIEWING_CONFIRMED".equals(eventType)
+                || "VIEWING_CANCELLED".equals(eventType)
+                || "VIEWING_COMPLETED".equals(eventType)
+                || "VIEWING_NO_SHOW".equals(eventType)) && entityId == null) throw invalid();
         if (!extensionEvent()) {
             if (payload.title() == null || payload.title().isBlank()
                     || payload.message() == null || payload.message().isBlank()
@@ -113,8 +121,10 @@ public record NotificationEvent(
     public String category() {
         return switch (eventType) {
             case "CONTRACT_ACTIVATED", "REQUEST_RESOLVED" -> "RENTAL";
-            case "VIEWING_ASSIGNED", "PRICING_POLICY_CHANGED" -> "PROPERTY";
-            case "INVOICE_ISSUED", "INVOICE_EXTENSION_REQUESTED", "INVOICE_EXTENSION_RESOLVED" -> "BILLING";
+            case "VIEWING_ASSIGNED", "VIEWING_REQUESTED", "VIEWING_CONFIRMED",
+                    "VIEWING_CANCELLED", "VIEWING_COMPLETED", "VIEWING_NO_SHOW", "PRICING_POLICY_CHANGED" -> "PROPERTY";
+            case "INVOICE_ISSUED", "INVOICE_EXTENSION_REQUESTED", "INVOICE_EXTENSION_RESOLVED",
+                    "SETTLEMENT_COMPLETED", "DEPOSIT_REFUNDED" -> "BILLING";
             case "PAYMENT_SUCCEEDED" -> "PAYMENT";
             case "SYSTEM_NOTICE" -> "SYSTEM";
             default -> throw new IllegalArgumentException("Unsupported notification event type");

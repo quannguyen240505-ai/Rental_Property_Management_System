@@ -27,7 +27,7 @@ public class PricingChangeOutbox {
                         UNHEX(REPLACE(?, '-', '')), UNHEX(REPLACE(?, '-', '')),
                         ?, ?, ?, UTC_TIMESTAMP(6), 'PENDING_RECIPIENTS')
                 """, UUID.randomUUID().toString(), propertyId.toString(),
-                previous.policyId().toString(), current.policyId().toString(),
+                previous == null ? null : previous.policyId().toString(), current.policyId().toString(),
                 current.version(), current.effectiveFrom(), current.changeReason());
         if (inserted != 1) throw new IllegalStateException("Pricing change outbox insert failed");
     }
