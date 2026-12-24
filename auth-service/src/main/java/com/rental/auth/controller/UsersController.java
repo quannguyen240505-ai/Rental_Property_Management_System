@@ -4,6 +4,7 @@ import com.rental.auth.dto.request.*;
 import com.rental.auth.dto.response.*;
 import com.rental.auth.enums.*;
 import com.rental.auth.service.UserManagementService;
+import com.rental.auth.service.TenantRolePromotionService;
 
 import jakarta.validation.Valid;
 
@@ -20,9 +21,11 @@ import org.springframework.web.bind.annotation.*;
 public class UsersController {
 
 	private final UserManagementService users;
+	private final TenantRolePromotionService promotions;
 
-	public UsersController(UserManagementService users) {
+	public UsersController(UserManagementService users, TenantRolePromotionService promotions) {
 		this.users = users;
+		this.promotions = promotions;
 	}
 
 	@GetMapping("/me")
@@ -76,8 +79,13 @@ public class UsersController {
 	@PatchMapping("/{id}/role")
 	@PreAuthorize("hasRole('OWNER')")
 	public UserResponse setRole(Authentication principal, @PathVariable UUID id,
-			@Valid @RequestBody RoleChangeRequest request) {
-		return users.setRole(UUID.fromString(principal.getName()), id, request);
+			@Valid @RequestBody RoleChangeRequest request,
+			@RequestHeader(value = "Idempotency-Key", required = false) String operationKey) {
+		UUID actor = UUID.fromString(principal.getName());
+		if (request.role() == Role.TENANT && promotions.enabled()) {
+			return promotions.promote(actor, id, request, operationKey);
+		}
+		return users.setRole(actor, id, request);
 	}
 
 	@GetMapping("/{id}/role")
