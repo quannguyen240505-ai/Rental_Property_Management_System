@@ -4,6 +4,7 @@ import com.rental.auth.dto.request.*;
 import com.rental.auth.dto.response.*;
 import com.rental.auth.enums.*;
 import com.rental.auth.service.UserManagementService;
+import com.rental.auth.service.TenantRolePromotionService;
 
 import jakarta.validation.Valid;
 
@@ -13,6 +14,8 @@ import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -20,9 +23,11 @@ import org.springframework.web.bind.annotation.*;
 public class UsersController {
 
 	private final UserManagementService users;
+	private final TenantRolePromotionService promotions;
 
-	public UsersController(UserManagementService users) {
+	public UsersController(UserManagementService users, TenantRolePromotionService promotions) {
 		this.users = users;
+		this.promotions = promotions;
 	}
 
 	@GetMapping("/me")
@@ -76,8 +81,17 @@ public class UsersController {
 	@PatchMapping("/{id}/role")
 	@PreAuthorize("hasRole('OWNER')")
 	public UserResponse setRole(Authentication principal, @PathVariable UUID id,
-			@Valid @RequestBody RoleChangeRequest request) {
-		return users.setRole(UUID.fromString(principal.getName()), id, request);
+			@Valid @RequestBody RoleChangeRequest request,
+			@RequestHeader(value = "Idempotency-Key", required = false) String operationKey) {
+		UUID actor = UUID.fromString(principal.getName());
+		if (request.role() == Role.TENANT && promotions.enabled()) {
+			if (!(principal instanceof JwtAuthenticationToken jwt)
+					|| !(jwt.getToken().getClaim("tv") instanceof Number epoch)) {
+				throw new AccessDeniedException("Valid OWNER token required");
+			}
+			return promotions.promote(actor, epoch.longValue(), id, request, operationKey);
+		}
+		return users.setRole(actor, id, request);
 	}
 
 	@GetMapping("/{id}/role")

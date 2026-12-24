@@ -3,7 +3,6 @@ package com.rental.billing;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.math.BigDecimal;
-import java.time.LocalDate;
 
 import org.junit.jupiter.api.Test;
 
@@ -20,7 +19,7 @@ class InvoiceLineTest {
                 "66666666-6666-4666-8666-666666666666",
                 "55555555-5555-4555-8555-555555555555",
                 "2026-11",
-                LocalDate.of(2026, 11, 30),
+
                 175000L,
                 "11111111-1111-4111-8111-111111111111");
     }

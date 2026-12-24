@@ -49,6 +49,9 @@ jobs:
       - name: Checkout source
         uses: actions/checkout@v6
 
+      - name: Verify QA harness guards (offline)
+        run: python3 -B -m unittest discover -s scripts/qa -p 'test_*.py'
+
       - name: Set up JDK 25
         uses: actions/setup-java@v6
         with:
@@ -205,11 +208,70 @@ jobs:
           java-version: '25'
           cache: maven
       - name: Run Payment MySQL Integration Tests
-        run: mvn -B -ntp -f payment-service/pom.xml -Dtest=DepositReceiptMySqlIT test
+        run: mvn -B -ntp -f payment-service/pom.xml -Dtest=DepositReceiptMySqlIT,ContractDepositTopupMySqlIT test
       - name: Upload Payment integration reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: payment-mysql-it-reports
           path: payment-service/target/surefire-reports/**
+          if-no-files-found: ignore
+
+  billing-mysql-it:
+    name: Billing MySQL Integration Tests (Java 25)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci_billing_root_only
+          MYSQL_DATABASE: rental_billing_it_ci
+          MYSQL_USER: billing_it_ci
+          MYSQL_PASSWORD: ci_billing_test_only
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -u root -pci_billing_root_only"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    env:
+      BILLING_IT_DB_URL: jdbc:mysql://127.0.0.1:3306/rental_billing_it_ci?useSSL=false&allowPublicKeyRetrieval=true
+      BILLING_IT_MIGRATION_DB_URL: jdbc:mysql://127.0.0.1:3306/rental_billing_it_ci_migration?useSSL=false&allowPublicKeyRetrieval=true
+      BILLING_IT_INVALID_MIGRATION_DB_URL: jdbc:mysql://127.0.0.1:3306/rental_billing_it_ci_invalid_migration?useSSL=false&allowPublicKeyRetrieval=true
+      MYSQL_USER: billing_it_ci
+      MYSQL_PASSWORD: ci_billing_test_only
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v6
+      - name: Set up JDK 25
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+      - name: Prepare disposable Billing MySQL schemas
+        env:
+          MYSQL_CONTAINER_ID: ${{ job.services.mysql.id }}
+        run: |
+          # Rollback tests create triggers as the schema user. This setting lasts
+          # only for the disposable CI container.
+          docker exec -i "$MYSQL_CONTAINER_ID" sh -c 'exec mysql --user=root --password="$MYSQL_ROOT_PASSWORD"' <<'SQL'
+          SET GLOBAL log_bin_trust_function_creators = ON;
+          CREATE DATABASE rental_billing_it_ci_migration;
+          CREATE DATABASE rental_billing_it_ci_invalid_migration;
+          GRANT ALL ON rental_billing_it_ci_migration.* TO 'billing_it_ci'@'%';
+          GRANT ALL ON rental_billing_it_ci_invalid_migration.* TO 'billing_it_ci'@'%';
+          SQL
+      - name: Verify Billing with real MySQL transactions
+        run: mvn -B -ntp -f billing-service/pom.xml -Pmysql-it clean verify
+      - name: Upload Billing integration reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: billing-mysql-it-reports
+          path: |
+            billing-service/target/surefire-reports/**
+            billing-service/target/failsafe-reports/**
           if-no-files-found: ignore
