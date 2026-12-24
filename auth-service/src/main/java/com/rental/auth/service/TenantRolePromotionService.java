@@ -61,6 +61,7 @@ public class TenantRolePromotionService {
         UUID contract = parseId(request.contractReference(), "INVALID_CONTRACT_REFERENCE");
         String reason = request.reason().trim();
         Snapshot snapshot = read.execute(status -> {
+            entityManager.clear();
             AppUser owner = requireOwner(actor);
             AppUser user = find(target);
             UserResponse replay = replay(operation, actor, target, contract, reason, user);
@@ -73,6 +74,8 @@ public class TenantRolePromotionService {
         if (verifier == null) throw unavailable();
         var evidence = verifier.verify(target, contract);
         return write.execute(status -> {
+            // Avoid reusing an account cached by OpenEntityManagerInView or the read phase.
+            entityManager.clear();
             AppUser owner = requireOwner(actor);
             // Recheck initiating account and guard concurrent changes until commit.
             entityManager.lock(owner, LockModeType.OPTIMISTIC);
