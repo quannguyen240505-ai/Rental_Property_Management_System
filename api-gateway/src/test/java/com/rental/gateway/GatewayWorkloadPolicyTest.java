@@ -81,7 +81,9 @@ class GatewayWorkloadPolicyTest {
             FORWARDED.incrementAndGet();
             RECEIVED_INTERNAL_HEADERS.set(INTERNAL_HEADERS.stream().filter(exchange.getRequestHeaders()::containsKey).toList());
             RECEIVED_BEARER.set(exchange.getRequestHeaders().getFirst("Authorization"));
-            reply(exchange, 200, JSON.writeValueAsString(Map.of("path", exchange.getRequestURI().getPath())));
+            String query = exchange.getRequestURI().getRawQuery();
+            reply(exchange, 200, JSON.writeValueAsString(Map.of("path", exchange.getRequestURI().getPath(),
+                    "query", query == null ? "" : query)));
         });
         upstream.start();
         properties.add("app.auth.base-url", GatewayWorkloadPolicyTest::baseUrl);
@@ -170,6 +172,24 @@ class GatewayWorkloadPolicyTest {
                 .POST(HttpRequest.BodyPublishers.ofString("{\"question\":\"" + "x".repeat(17_000) + "\"}"));
         assertThat(send(large).statusCode()).isEqualTo(413);
         assertThat(FORWARDED.get()).isEqualTo(forwarded);
+    }
+
+    @Test
+    void forwardsAiDocumentDownloadsOnlyForAuthenticatedGet() throws Exception {
+        String path = "/api/ai/documents?name=pricing-and-fees.md";
+        int forwarded = FORWARDED.get();
+        assertThat(send(request(path).GET()).statusCode()).isEqualTo(401);
+        assertThat(send(request(path).header("Authorization", "Bearer " + USER_TOKEN)
+                .POST(HttpRequest.BodyPublishers.noBody())).statusCode()).isEqualTo(404);
+        assertThat(FORWARDED.get()).isEqualTo(forwarded);
+
+        var result = send(request(path).GET().header("Authorization", "Bearer " + USER_TOKEN));
+        assertThat(result.statusCode()).isEqualTo(200);
+        var body = JSON.readTree(result.body());
+        assertThat(body.get("path").asString()).isEqualTo("/api/ai/documents");
+        assertThat(body.get("query").asString()).isEqualTo("name=pricing-and-fees.md");
+        assertThat(RECEIVED_BEARER.get()).isEqualTo("Bearer " + USER_TOKEN);
+        assertThat(FORWARDED.get()).isEqualTo(forwarded + 1);
     }
 
     @Test

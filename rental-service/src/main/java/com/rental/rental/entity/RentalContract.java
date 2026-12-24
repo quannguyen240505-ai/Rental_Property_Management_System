@@ -7,6 +7,9 @@ import org.hibernate.annotations.UpdateTimestamp;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.UUID;
+import java.util.List;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 @Entity
 @Table(name = "rental_contracts")
@@ -42,6 +45,21 @@ public class RentalContract {
     @Column(name = "deposit_required", nullable = false)
     private Long depositRequired;
 
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "applicable_fees", columnDefinition = "json")
+    private List<String> applicableFees;
+    @Enumerated(EnumType.STRING)
+    @Column(name = "applicable_fees_status", nullable = false, length = 16)
+    private ApplicableFeesStatus applicableFeesStatus =
+            ApplicableFeesStatus.UNSPECIFIED;
+    @Column(name = "applicable_fees_version", nullable = false)
+    private Long applicableFeesVersion = 0L;
+    @Column(name = "applicable_fees_fingerprint", columnDefinition = "char(64)")
+    private String applicableFeesFingerprint;
+    @Column(name = "applicable_fees_confirmed_at")
+    private LocalDateTime applicableFeesConfirmedAt;
+    @Column(name = "applicable_fees_confirmed_by")
+    private UUID applicableFeesConfirmedBy;
     @Version
     @Column(name = "version", nullable = false)
     private Long version;
@@ -55,6 +73,25 @@ public class RentalContract {
     private LocalDateTime updatedAt;
 
     public RentalContract() {
+    }
+    public List<String> getApplicableFees() {
+        return applicableFees == null
+                ? null : List.copyOf(applicableFees);
+    }
+    public ApplicableFeesStatus getApplicableFeesStatus() {
+        return applicableFeesStatus;
+    }
+    public Long getApplicableFeesVersion() {
+        return applicableFeesVersion;
+    }
+    public String getApplicableFeesFingerprint() {
+        return applicableFeesFingerprint;
+    }
+    public LocalDateTime getApplicableFeesConfirmedAt() {
+        return applicableFeesConfirmedAt;
+    }
+    public UUID getApplicableFeesConfirmedBy() {
+        return applicableFeesConfirmedBy;
     }
 
     public UUID getId() {
@@ -136,4 +173,42 @@ public class RentalContract {
     public void setHoldId(UUID holdId) {
         this.holdId = holdId;
     }
-}
+    public void confirmApplicableFees(
+            List<String> fees,
+            UUID confirmedBy,
+            LocalDateTime confirmedAt
+    ) {
+        if (confirmedBy == null || confirmedAt == null) {
+            throw new IllegalArgumentException(
+                    "Confirmation identity and time are required");
+        }
+        List<String> canonical =
+                com.rental.rental.service.ApplicableFeesCanonicalizer
+                        .canonicalize(fees);
+        String fingerprint =
+                com.rental.rental.service.ApplicableFeesCanonicalizer
+                        .fingerprint(canonical);
+        if (applicableFeesStatus == ApplicableFeesStatus.CONFIRMED) {
+            if (canonical.equals(applicableFees)
+                    && fingerprint.equals(applicableFeesFingerprint)) {
+                return;
+            }
+            throw new IllegalStateException(
+                    "Confirmed applicable fees cannot be changed");
+        }
+        if (applicableFeesStatus != ApplicableFeesStatus.UNSPECIFIED
+                || !Long.valueOf(0L).equals(applicableFeesVersion)
+                || applicableFees != null
+                || applicableFeesFingerprint != null
+                || applicableFeesConfirmedAt != null
+                || applicableFeesConfirmedBy != null) {
+            throw new IllegalStateException(
+                    "Invalid applicable fees state");
+        }
+        this.applicableFees = List.copyOf(canonical);
+        this.applicableFeesStatus = ApplicableFeesStatus.CONFIRMED;
+        this.applicableFeesVersion = 1L;
+        this.applicableFeesFingerprint = fingerprint;
+        this.applicableFeesConfirmedBy = confirmedBy;
+        this.applicableFeesConfirmedAt = confirmedAt;
+    }}

@@ -18,6 +18,14 @@ spring:
   flyway:
     enabled: true
 
+rental:
+  workload:
+    internal-enabled: ${RENTAL_WORKLOAD_INTERNAL_ENABLED:false}
+    issuer: ${RENTAL_WORKLOAD_ISSUER:}
+    jwks-url: ${RENTAL_WORKLOAD_JWKS_URL:}
+  tenant-role-verifier:
+    enabled: ${RENTAL_TENANT_ROLE_VERIFIER_ENABLED:false}
+
 management:
   endpoints:
     web:
@@ -27,8 +35,18 @@ app:
   auth:
     introspect-url: ${AUTH_INTROSPECT_URL:http://localhost:8081/internal/auth/introspect}
     service-key: ${AUTH_INTERNAL_SERVICE_KEY}
+  payment:
+    base-url: ${PAYMENT_SERVICE_URL:http://localhost:8089}
   property:
     base-url: ${PROPERTY_SERVICE_URL:http://localhost:8082}
+    occupancy-history:
+      contract-confirmed: ${RENTAL_PROPERTY_OCCUPANCY_HISTORY_CONTRACT_CONFIRMED:false}
+  workload:
+    # Outbound Rental-to-Property token client.
+    enabled: ${RENTAL_WORKLOAD_ENABLED:false}
+    token-uri: ${WORKLOAD_TOKEN_URI:http://127.0.0.1:8081/oauth2/token}
+    client-id: ${RENTAL_PROPERTY_CLIENT_ID:}
+    client-secret: ${RENTAL_PROPERTY_CLIENT_SECRET:}
 eureka:
   client:
     enabled: ${EUREKA_ENABLED:true}

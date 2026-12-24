@@ -36,6 +36,8 @@ import org.springframework.web.filter.OncePerRequestFilter;
 class AiSecurityConfig {
     private static final PathPatternRequestMatcher CHAT = PathPatternRequestMatcher.withDefaults()
             .matcher(HttpMethod.POST, ChatController.CHAT_PATH);
+    private static final PathPatternRequestMatcher DOCUMENTS = PathPatternRequestMatcher.withDefaults()
+            .matcher(HttpMethod.GET, ChatController.DOCUMENTS_PATH);
 
     @Bean
     SecurityFilterChain security(HttpSecurity http, @Value("${app.auth.base-url}") String baseUrl,
@@ -53,7 +55,7 @@ class AiSecurityConfig {
                 .authorizeHttpRequests(requests -> requests
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers("/actuator/health", "/actuator/info").permitAll()
-                        .requestMatchers(CHAT).authenticated()
+                        .requestMatchers(CHAT, DOCUMENTS).authenticated()
                         .anyRequest().denyAll())
                 .exceptionHandling(errors -> errors.authenticationEntryPoint((request, response, failure) -> unauthorized(response)))
                 .addFilterBefore(new UserJwtFilter(auth), UsernamePasswordAuthenticationFilter.class)
@@ -75,7 +77,7 @@ class AiSecurityConfig {
 
         @Override
         protected boolean shouldNotFilter(HttpServletRequest request) {
-            return !CHAT.matches(request);
+            return !CHAT.matches(request) && !DOCUMENTS.matches(request);
         }
 
         @Override

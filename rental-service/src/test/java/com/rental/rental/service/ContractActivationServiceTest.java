@@ -1,156 +1,194 @@
 package com.rental.rental.service;
-
 import com.rental.rental.entity.ContractStatus;
 import com.rental.rental.entity.RentalContract;
 import com.rental.rental.exception.ContractConflictException;
+import com.rental.rental.exception.FinanceEvidenceUnavailableException;
 import com.rental.rental.exception.ResourceNotFoundException;
-import com.rental.rental.repository.ContractDepositRepository;
+import com.rental.rental.property.*;
 import com.rental.rental.repository.RentalContractRepository;
-import com.rental.rental.access.RentalContractAccessService;
-
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-
-import java.util.List;
+import org.springframework.beans.factory.ObjectProvider;
+import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
-
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
-
 @ExtendWith(MockitoExtension.class)
 class ContractActivationServiceTest {
-
     @Mock
-    private RentalContractRepository contractRepository;
-
+    private RentalPropertyActivationService lifecycle;
     @Mock
-    private ContractDepositRepository depositRepository;
-
+    private RentalContractRepository contracts;
     @Mock
-    private RoomActivationLockManager roomLockManager;
-
+    private ObjectProvider<PropertyLifecycleClient> clients;
     @Mock
-    private RentalContractAccessService contractAccessService;
-
+    private PropertyLifecycleClient client;
     @InjectMocks
     private ContractActivationService activationService;
-
     private UUID contractId;
+    private UUID roomId;
+    private PropertyOccupyRequest request;
+    private PropertyLifecycleAck ack;
     private RentalContract contract;
-
-
     @BeforeEach
     void setUp() {
         contractId = UUID.randomUUID();
-        contract = new RentalContract();
-
-        contract.setStatus(ContractStatus.DRAFT);
-        contract.setRoomId(UUID.randomUUID());
-        contract.setDepositRequired(1_000_000L);
-    }
-
-
-    @Test
-    void activate_success() {
-        when(contractRepository.findByIdForUpdate(contractId))
-                .thenReturn(Optional.of(contract));
-
-        when(depositRepository.sumAppliedAmountByContractId(contractId))
-                .thenReturn(1_000_000L);
-
-        when(contractRepository.existsOverlappingContract(
-                any(), any(), any(), eq(List.of(ContractStatus.ACTIVE))
-        )).thenReturn(false);
-
-        when(contractRepository.save(contract))
-                .thenReturn(contract);
-
-        RentalContract result = activationService.activate(contractId);
-
-        assertEquals(ContractStatus.ACTIVE, result.getStatus());
-        verify(contractRepository).save(contract);
-
-        var order = inOrder(roomLockManager, contractRepository);
-
-        order.verify(roomLockManager).lockRoom(contract.getRoomId());
-        order.verify(contractRepository).existsOverlappingContract(
-                any(), any(), any(), eq(List.of(ContractStatus.ACTIVE))
+        roomId = UUID.randomUUID();
+        request = new PropertyOccupyRequest(
+                UUID.randomUUID(),
+                contractId,
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                null
         );
-    }
-
-    @Test
-    void activate_contractNotFound() {
-        when(contractRepository.findByIdForUpdate(contractId))
-                .thenReturn(Optional.empty());
-
-        assertThrows(ResourceNotFoundException.class,
-                () -> activationService.activate(contractId));
-
-        verify(contractRepository, never()).save(any());
-    }
-
-    @Test
-    void activate_contractNotDraft() {
+        ack = new PropertyLifecycleAck(
+                request.operationId(),
+                contractId,
+                request.propertyId(),
+                roomId,
+                request.occupancyId(),
+                "OCCUPIED",
+                Instant.now()
+        );
+        contract = new RentalContract();
         contract.setStatus(ContractStatus.ACTIVE);
-
-        when(contractRepository.findByIdForUpdate(contractId))
-                .thenReturn(Optional.of(contract));
-
-        assertThrows(ContractConflictException.class,
-                () -> activationService.activate(contractId));
-
-        verify(contractRepository, never()).save(any());
     }
-
-    @Test
-    void activate_insufficientDeposit() {
-        when(contractRepository.findByIdForUpdate(contractId))
-                .thenReturn(Optional.of(contract));
-
-        when(depositRepository.sumAppliedAmountByContractId(contractId))
-                .thenReturn(500_000L);
-
-        assertThrows(ContractConflictException.class,
-                () -> activationService.activate(contractId));
-
-        verify(contractRepository, never()).save(any());
+    private void pendingIntent() {
+        when(lifecycle.prepare(contractId))
+                .thenReturn(
+                        new RentalPropertyActivationService
+                                .ActivationIntent(
+                                roomId,
+                                request,
+                                0L,
+                                "PENDING")
+                );
     }
-
     @Test
-    void activate_overlappingContract() {
-        when(contractRepository.findByIdForUpdate(contractId))
-                .thenReturn(Optional.of(contract));
-
-        when(depositRepository.sumAppliedAmountByContractId(contractId))
-                .thenReturn(1_000_000L);
-
-        when(contractRepository.existsOverlappingContract(
-                any(), any(), any(), eq(List.of(ContractStatus.ACTIVE))
-        )).thenReturn(true);
-
-        assertThrows(ContractConflictException.class,
-                () -> activationService.activate(contractId));
-
-        verify(contractRepository, never()).save(any());
+    void activateDispatchesBeforeAcknowledging() {
+        pendingIntent();
+        when(clients.getIfAvailable()).thenReturn(client);
+        when(client.occupy(roomId, request))
+                .thenReturn(ack);
+        when(lifecycle.acknowledge(contractId, ack))
+                .thenReturn(contract);
+        assertSame(
+                contract,
+                activationService.activate(contractId)
+        );
+        var order = inOrder(lifecycle, client);
+        order.verify(lifecycle).prepare(contractId);
+        order.verify(client).occupy(roomId, request);
+        order.verify(lifecycle).acknowledge(contractId, ack);
     }
-
     @Test
-    void activate_noDepositRecords() {
-        when(contractRepository.findByIdForUpdate(contractId))
+    void activateRejectsMissingContract() {
+        when(lifecycle.prepare(contractId))
+                .thenThrow(new ResourceNotFoundException(
+                        "Contract not found"));
+        assertThrows(
+                ResourceNotFoundException.class,
+                () -> activationService.activate(contractId)
+        );
+        verifyNoInteractions(client, clients);
+    }
+    @Test
+    void activateRejectsInvalidContract() {
+        when(lifecycle.prepare(contractId))
+                .thenThrow(new ContractConflictException(
+                        "Invalid contract"));
+        assertThrows(
+                ContractConflictException.class,
+                () -> activationService.activate(contractId)
+        );
+        verifyNoInteractions(client, clients);
+    }
+    @Test
+    void activateFailsClosedWithoutPropertyClient() {
+        pendingIntent();
+        when(clients.getIfAvailable()).thenReturn(null);
+        assertThrows(
+                FinanceEvidenceUnavailableException.class,
+                () -> activationService.activate(contractId)
+        );
+        verifyNoInteractions(client);
+        verify(lifecycle, never()).acknowledge(
+                any(), any());
+    }
+    @Test
+    void activateDoesNotAcknowledgeAfterTimeout() {
+        pendingIntent();
+        when(clients.getIfAvailable()).thenReturn(client);
+        when(client.occupy(roomId, request))
+                .thenThrow(new IllegalStateException(
+                        "Simulated timeout"));
+        assertThrows(
+                IllegalStateException.class,
+                () -> activationService.activate(contractId)
+        );
+        verify(lifecycle, never()).acknowledge(
+                any(), any());
+    }
+    @Test
+    void activateRetriesUsingSameRequest() {
+        pendingIntent();
+        when(clients.getIfAvailable()).thenReturn(client);
+        when(client.occupy(roomId, request))
+                .thenThrow(new IllegalStateException(
+                        "Simulated lost response"))
+                .thenReturn(ack);
+        when(lifecycle.acknowledge(contractId, ack))
+                .thenReturn(contract);
+        assertThrows(
+                IllegalStateException.class,
+                () -> activationService.activate(contractId)
+        );
+        assertSame(
+                contract,
+                activationService.activate(contractId)
+        );
+        verify(client, times(2)).occupy(
+                roomId, request);
+        verify(lifecycle, times(1)).acknowledge(
+                contractId, ack);
+    }
+    @Test
+    void activateAlreadyAcknowledgedDoesNotDispatch() {
+        when(lifecycle.prepare(contractId))
+                .thenReturn(
+                        new RentalPropertyActivationService
+                                .ActivationIntent(
+                                roomId,
+                                request,
+                                0L,
+                                "ACKNOWLEDGED")
+                );
+        when(contracts.findById(contractId))
                 .thenReturn(Optional.of(contract));
-
-        when(depositRepository.sumAppliedAmountByContractId(contractId))
-                .thenReturn(null);
-
-        assertThrows(ContractConflictException.class,
-                () -> activationService.activate(contractId));
-
-        verify(contractRepository, never()).save(any());
+        assertSame(
+                contract,
+                activationService.activate(contractId)
+        );
+        verifyNoInteractions(client, clients);
+    }
+    @Test
+    void activatePropagatesInvalidAckConflict() {
+        pendingIntent();
+        when(clients.getIfAvailable()).thenReturn(client);
+        when(client.occupy(roomId, request))
+                .thenReturn(ack);
+        when(lifecycle.acknowledge(contractId, ack))
+                .thenThrow(new ContractConflictException(
+                        "Invalid ACK"));
+        assertThrows(
+                ContractConflictException.class,
+                () -> activationService.activate(contractId)
+        );
     }
 }

@@ -29,6 +29,12 @@ Auth đọc registry từ `app.workload.clients`. Mỗi mục có `enabled`, `se
 | `property-introspection` | `auth-service` | `auth.tokens.introspect` |
 | `rental-introspection` | `auth-service` | `auth.tokens.introspect` |
 | `notification-introspection` | `auth-service` | `auth.tokens.introspect` |
+| `billing-settlement-rental` | `rental-service` | `rental.settlement.read`, `rental.settlement.complete`, `rental.settlement.allocate` |
+| `billing-settlement-payment` | `payment-service` | `payment.deposits.read`, `payment.refunds.read`, `payment.settlements.plan.write`, `payment.settlements.cancel` |
+| `rental-billing-settlement` | `billing-service` | `billing.settlements.read` |
+| `rental-payment-settlement` | `payment-service` | `payment.settlements.read` |
+| `rental-property-lifecycle` | `property-service` | `property.rooms.write` |
+| `rental-property-pricing` | `property-service` | `property.pricing.read` |
 
 Mỗi client dùng credential độc lập và mặc định tắt. Auth lưu BCrypt hash qua biến môi trường. Service gọi giữ secret gốc trong cấu hình riêng. [Biến môi trường STS](../setup/WORKLOAD_AUTHENTICATION_TESTING.md)
 
@@ -209,3 +215,112 @@ Gateway, Billing, Payment, Property, Rental và Notification hiện có lời g�
 
 - Property dùng `property-owner-lookup` cho OWNER Lookup, `property-rental-lookup` cho tenant recipients và `property-introspection` khi chuyển adapter xác thực User JWT.
 - Room lookup dự kiến `GET /internal/rooms/{roomId}` cho `rental-property-lookup`, audience `property-service`, scope `property.rooms.read`. Thiện xác nhận path, trường trả về và trạng thái lỗi với Sáng trước khi triển khai. Luồng kiểm tra điều kiện ký hợp đồng hiện có dùng `GET /api/rooms/{roomId}/contract-eligibility` theo contract User JWT.
+## 8. Workload Authentication cho Settlement
+
+Billing Service điều phối quyết toán, Rental Service quản lý
+hợp đồng và phân bổ tiền cọc, Payment Service quản lý
+minh chứng thu tiền và hoàn tiền.
+
+| Client ID | Scope | Mục đích |
+| --- | --- | --- |
+| `billing-settlement-rental` | `rental.settlement.read` | Đọc dữ liệu phục vụ quyết toán |
+| `billing-settlement-rental` | `rental.settlement.complete` | Hoàn tất quyết toán hợp đồng |
+| `billing-settlement-rental` | `rental.settlement.allocate` | Hold, Apply và Release phân bổ tiền cọc |
+| `billing-settlement-payment` | `payment.deposits.read` | Đọc thông tin tiền cọc |
+| `billing-settlement-payment` | `payment.refunds.read` | Đọc thông tin hoàn tiền |
+| `billing-settlement-payment` | `payment.settlements.plan.write` | Đăng ký kế hoạch quyết toán đã duyệt |
+| `billing-settlement-payment` | `payment.settlements.cancel` | Thiết lập cancellation fence |
+| `rental-billing-settlement` | `billing.settlements.read` | Xác minh kết quả quyết toán từ Billing |
+| `rental-payment-settlement` | `payment.settlements.read` | Xác minh kết quả thanh toán từ Payment |
+
+### Nguyên tắc bảo mật
+
+- Mỗi client sử dụng credential độc lập.
+- Token chỉ có một audience tương ứng với service nhận.
+- Service nhận kiểm tra chữ ký, issuer, thời hạn,
+  audience, client ID và scope trước khi xử lý.
+- Các API nội bộ không được public qua API Gateway.
+- Workload JWT không thay thế quyền nghiệp vụ của OWNER.
+- OWNER vẫn là người xác nhận thu hoặc hoàn tiền thực tế.
+- Không sử dụng scope đăng ký kế hoạch hoặc cancellation
+  fence để tự động chuyển tiền.
+
+### Trạng thái triển khai
+
+Auth Service đã đăng ký 4 client và 9 scope cho Settlement.
+
+Kiểm thử cấp token và giới hạn scope bằng Postman:
+10 request, 36/36 assertions PASS ngày 14/12/2026.
+
+Kiểm thử tích hợp tại Billing, Rental và Payment sẽ được
+thực hiện khi các API Settlement tương ứng hoàn thành.
+## 9. Workload Authentication cho Property Lifecycle
+
+Client `rental-property-lifecycle` được sử dụng để Rental Service gọi các API nội bộ quản lý vòng đời sử dụng phòng tại Property Service.
+
+| Thuộc tính | Giá trị |
+|---|---|
+| Client ID | `rental-property-lifecycle` |
+| Audience | `property-service` |
+| Scope | `property.rooms.write` |
+| Trạng thái mặc định | Disabled |
+
+Các API thuộc phạm vi tích hợp:
+
+- `POST /internal/rooms/{roomId}/occupy`
+- `POST /internal/rooms/{roomId}/release`
+
+Client sử dụng credential độc lập và không được cấp quyền `property.rooms.read`. Client `rental-property-lookup` hiện chỉ có quyền `property.rooms.read`. Scope lịch sử được đề xuất tại mục 11, chưa đăng ký trong cấu hình mặc định.
+
+Property Service chịu trách nhiệm xác minh chữ ký JWT, issuer, audience, thời hạn, caller identity, scope và điều kiện nghiệp vụ trước khi thực hiện thay đổi trạng thái phòng.
+
+### Kết quả kiểm thử ngày 15/12/2026
+
+- Auth Java Regression: 152/152 PASS.
+- Property Lifecycle Postman Regression: 20/20 assertions PASS.
+- Read Write Client Isolation: 7/7 assertions PASS.
+- Failures, Errors, Skipped: 0.
+
+Kiểm thử cấp token và cô lập scope đã hoàn thành. Nghiệm thu Occupy/Release, durable ACK, stale protection và restart recovery được thực hiện tại môi trường tích hợp Rental–Property.
+## 10. Workload Authentication cho Property Pricing
+
+Client `rental-property-pricing` được sử dụng để Rental Service đọc chính sách giá tại Property Service, phục vụ luồng xác nhận các khoản phí áp dụng cho hợp đồng thuê.
+
+| Thuộc tính | Giá trị |
+|---|---|
+| Client ID | `rental-property-pricing` |
+| Audience | `property-service` |
+| Scope | `property.pricing.read` |
+| Trạng thái mặc định | Disabled |
+
+API thuộc phạm vi tích hợp:
+
+`GET /internal/properties/{propertyId}/pricing?from=YYYY-MM-DD&to=YYYY-MM-DD`
+
+### Nguyên tắc phân quyền
+
+- Pricing client sử dụng credential độc lập.
+- Pricing client không được cấp quyền `property.rooms.read` hoặc `property.rooms.write`.
+- Lookup và Lifecycle client không được cấp quyền `property.pricing.read`.
+- Property Service chịu trách nhiệm xác minh Workload JWT và quyền truy cập endpoint.
+- Workload JWT không thay thế quyền nghiệp vụ của OWNER và STAFF.
+- API nội bộ không được công khai qua API Gateway.
+
+### Kết quả kiểm thử ngày 20/12/2026
+
+- Auth Java Regression: 160/160 PASS.
+- Property Pricing Postman Regression: 6 requests, 26/26 assertions PASS.
+- Failures, Errors, Skipped: 0.
+
+Kiểm thử cấp token và cô lập scope tại Auth Service đã hoàn thành. Kiểm thử xác thực tại Property Service và luồng Rental–Property–Billing được thực hiện trong giai đoạn tích hợp.
+
+## 11. Rental -> Property Occupancy History (pending integration acceptance)
+
+- Workload client: `rental-property-lookup`; audience: `property-service`.
+- Current shipped scope: `property.rooms.read`. Proposed additional read-only scope: `property.occupancy-history.read` (not registered in the shipped configuration). An already-enabled lookup client must not gain the new scope by deploying this preparation PR.
+- Keep `enabled: false` by default and the secret hash empty unless explicitly configured for an isolated test environment. No `property.rooms.write`, `property.pricing.read`, or wildcard scopes.
+- Rental #44 at `393186464077e24da692080127ed5b02e45bb0c8` includes a provisional client requesting `property.occupancy-history.read` for `GET /internal/properties/{propertyId}/occupancy-history?occurredAt=<UTC instant>`.
+- The proposed Property response includes `propertyId`, exact UTC `occurredAt` echo, `coverageFrom`, and `candidateOccupancies` with authoritative occupancy/contract/room/tenant identity and interval timestamps. This API is **not yet accepted as a final Property contract**.
+- Before enabling on QA: Thiện confirms the endpoint, response schema, coverage/error semantics, and Property SecurityConfig scope enforcement; Sáng confirms compatibility; Quân verifies Auth token `aud`/`sub`/`scope` and denies unrelated scopes.
+- End-to-end tests must include a valid historical lookup, missing/incomplete coverage (fail closed), wrong audience/scope, stale or inconsistent identity, and boundary timestamps. Keep Rental `RENTAL_PROPERTY_OCCUPANCY_HISTORY_CONTRACT_CONFIRMED=false` until acceptance.
+- This preparation contains documentation and regression tests only; it does not register the proposed new scope, implement Property API, change Rental business logic, authorize room writes, or grant CUSTOMER/TENANT roles. Register the new scope in a separate reviewed change after provider contract acceptance, then test the combined source set before enabling historical lookup.
