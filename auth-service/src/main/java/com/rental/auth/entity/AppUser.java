@@ -79,6 +79,7 @@ public class AppUser {
     public String getGoogleSub() { return googleSub; }
     public Role getRole() { return role; }
     public UserStatus getStatus() { return status; }
+    public long getRowVersion() { return rowVersion; }
     public long getTokenVersion() { return tokenVersion; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }

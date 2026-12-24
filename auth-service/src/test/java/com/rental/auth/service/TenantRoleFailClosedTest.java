@@ -28,6 +28,13 @@ class TenantRoleFailClosedTest {
         assertBlocked(Role.TENANT, Role.CUSTOMER);
     }
 
+    @Test
+    void manualConfirmationConfigurationCannotRestoreTheOldBypass() {
+        assertThrows(IllegalStateException.class, () -> new UserManagementService(
+                mock(UserRepository.class), mock(RoleChangeLogRepository.class),
+                mock(PasswordEncoder.class), mock(PasswordPolicy.class), new RolePolicy(), true));
+    }
+
     private void assertBlocked(Role current, Role requested) {
         var users = mock(UserRepository.class);
         var logs = mock(RoleChangeLogRepository.class);
