@@ -343,6 +343,73 @@ class PaymentAuthSecurityTest {
         verifyNoInteractions(context.getBean(com.rental.payment.service.ContractDepositTopupService.class));
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"CUSTOMER", "TENANT"})
+    void personalReceiptsUseAuthenticatedUuidDespiteForgedClientIdentity(String role) throws Exception {
+        active(role);
+        var receiptId = UUID.randomUUID();
+        var now = java.time.LocalDateTime.now();
+        var receipt = new DepositReceipt(receiptId, "DC-personal", UUID.randomUUID(), UUID.randomUUID(),
+                HOLD_ID, USER_ID, UUID.randomUUID(), 500000L,
+                com.rental.payment.entity.DepositPaymentMethod.CASH,
+                com.rental.payment.entity.DepositReceiptStatus.OWNER_VERIFIED, null, now, now);
+        when(repository.byCustomer(USER_ID)).thenReturn(java.util.List.of(receipt));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/deposit-receipts/me")
+                .param("customerId", UUID.randomUUID().toString()).param("userId", UUID.randomUUID().toString())
+                .header("X-User-Id", UUID.randomUUID().toString())
+                .header("Authorization", "Bearer test-user-token"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].receipt.id").value(receiptId.toString()))
+                .andExpect(jsonPath("$[0].receipt.customerId").value(USER_ID.toString()))
+                .andExpect(jsonPath("$[0].receipt.status").value("OWNER_VERIFIED"))
+                .andExpect(jsonPath("$[0].customerConfirmed").value(false));
+        verify(repository).byCustomer(USER_ID);
+        verify(repository).customerConfirmed(receiptId);
+        verifyNoMoreInteractions(repository);
+        verifyNoInteractions(holdVerifier);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"OWNER", "STAFF", "UNRECOGNIZED"})
+    void personalReceiptListRejectsUnrelatedRoles(String role) throws Exception {
+        active(role);
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/deposit-receipts/me")
+                .header("Authorization", "Bearer test-user-token"))
+                .andExpect(status().is(role.equals("UNRECOGNIZED") ? 503 : 403));
+        verifyNoInteractions(repository, holdVerifier);
+    }
+
+    @Test void personalReceiptListRequiresActiveBearer() throws Exception {
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/deposit-receipts/me"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/deposit-receipts/me")
+                .header("Authorization", "Bearer inactive-token")).andExpect(status().isUnauthorized());
+        verifyNoInteractions(repository, holdVerifier);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"CUSTOMER", "TENANT"})
+    void personalReaderCannotUseForeignDetailAuditOrCollectorReads(String role) throws Exception {
+        active(role);
+        for (String path : java.util.List.of("/api/deposit-receipts/" + HOLD_ID,
+                "/api/deposit-receipts/" + HOLD_ID + "/history",
+                "/api/deposit-receipts/" + HOLD_ID + "/rental-eligibility",
+                "/api/deposit-receipts?holdId=" + HOLD_ID)) {
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(path)
+                    .header("Authorization", "Bearer test-user-token")).andExpect(status().isForbidden());
+        }
+        verifyNoInteractions(repository, holdVerifier);
+    }
+
+    @Test void tenantReadPermissionDoesNotGrantAnyReceiptMutation() throws Exception {
+        active("TENANT");
+        for (String path : java.util.List.of("/api/deposit-receipts/" + HOLD_ID + "/customer-confirm",
+                "/api/deposit-receipts/" + HOLD_ID + "/verify", "/api/deposit-receipts", "/api/cash-handovers")) {
+            mvc.perform(post(path).header("Authorization", "Bearer test-user-token")
+                    .contentType("application/json").content("{}" )).andExpect(status().isForbidden());
+        }
+        verifyNoInteractions(repository, holdVerifier);
+    }
+
     @Configuration
     @EnableWebSecurity
     @EnableWebMvc
