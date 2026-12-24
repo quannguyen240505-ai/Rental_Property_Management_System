@@ -20,8 +20,14 @@ class PropertyGalleryMySqlIT {
     @Autowired RoomService rooms;
     @Autowired com.rental.property.repository.RoomRepository roomRepo;
     @BeforeEach void guard() {
-        String expected=System.getenv("GALLERY_TEST_DB");
-        assertNotNull(expected);assertTrue(expected.matches("rental_property_gallery_it_[0-9]{14}"));
+        String expected;
+        if ("true".equals(System.getenv("GITHUB_ACTIONS"))) {
+            expected = "rental_property_test_db";
+        } else {
+            expected = System.getenv("GALLERY_TEST_DB");
+            assertNotNull(expected);
+            assertTrue(expected.matches("rental_property_gallery_it_[0-9]{14}"));
+        }
         assertEquals(expected,jdbc.queryForObject("SELECT DATABASE()",String.class));
     }
     private CreatePropertyRequest propertyRequest(String name,List<GalleryPhoto> photos){return new CreatePropertyRequest(name,"Integration test only",null,null,photos);}
