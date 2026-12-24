@@ -79,7 +79,7 @@ class WorkloadClientRegistryTest {
 
 		var clients = Binder.get(environment).bind("app.workload", WorkloadProperties.class).get().clients();
 
-		assertThat(clients).hasSize(19).containsOnlyKeys("payment-checkout", "payment-reconciliation", "payment-outbox",
+		assertThat(clients).hasSize(20).containsOnlyKeys("auth-rental-role-verifier", "payment-checkout", "payment-reconciliation", "payment-outbox",
 				"property-rental-lookup", "rental-property-lookup", "property-owner-lookup", "billing-owner-lookup",
 				"gateway-introspection", "billing-introspection", "payment-introspection", "property-introspection",
 				"rental-introspection", "notification-introspection", "billing-settlement-rental",
@@ -90,6 +90,11 @@ class WorkloadClientRegistryTest {
 			assertThat(client.enabled()).isFalse();
 			assertThat(client.secretHash()).isEmpty();
 		});
+
+		assertThat(clients.get("auth-rental-role-verifier").audience()).isEqualTo("rental-service");
+		assertThat(clients.get("auth-rental-role-verifier").scopes()).containsExactly("rental.tenant-role.verify");
+		assertThat(clients.entrySet()).filteredOn(e -> !e.getKey().equals("auth-rental-role-verifier"))
+				.allSatisfy(e -> assertThat(e.getValue().scopes()).doesNotContain("rental.tenant-role.verify"));
 
 		// Kiem tra audience va scope cua cac client Settlement.
 		assertThat(clients.get("billing-settlement-rental").audience()).isEqualTo("rental-service");
