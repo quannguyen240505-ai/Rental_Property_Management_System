@@ -51,7 +51,7 @@ public class TenantRolePromotionService {
 
     /** No remote call while a local account transaction is open. */
     @Transactional(propagation = Propagation.NEVER)
-    public UserResponse promote(UUID actor, UUID target, RoleChangeRequest request, String key) {
+    public UserResponse promote(UUID actor, long actorTokenVersion, UUID target, RoleChangeRequest request, String key) {
         if (!enabled) throw conflict("RENTAL_INTEGRATION_REQUIRED");
         if (request.role() != Role.TENANT || request.reason() == null
                 || request.reason().isBlank() || request.reason().length() > 500) {
@@ -62,7 +62,7 @@ public class TenantRolePromotionService {
         String reason = request.reason().trim();
         Snapshot snapshot = read.execute(status -> {
             entityManager.clear();
-            AppUser owner = requireOwner(actor);
+            AppUser owner = requireOwner(actor, actorTokenVersion);
             AppUser user = find(target);
             UserResponse replay = replay(operation, actor, target, contract, reason, user);
             if (replay != null) return new Snapshot(0, 0, replay);
@@ -76,7 +76,7 @@ public class TenantRolePromotionService {
         return write.execute(status -> {
             // Avoid reusing an account cached by OpenEntityManagerInView or the read phase.
             entityManager.clear();
-            AppUser owner = requireOwner(actor);
+            AppUser owner = requireOwner(actor, actorTokenVersion);
             // Recheck initiating account and guard concurrent changes until commit.
             entityManager.lock(owner, LockModeType.OPTIMISTIC);
             if (owner.getRowVersion() != snapshot.ownerRevision()) throw conflict("ACCOUNT_CONCURRENT_UPDATE");
@@ -115,9 +115,10 @@ public class TenantRolePromotionService {
         return UserResponse.from(user);
     }
 
-    private AppUser requireOwner(UUID actor) {
+    private AppUser requireOwner(UUID actor, long actorTokenVersion) {
         AppUser owner = users.findById(actor).orElseThrow(TenantRolePromotionService::forbidden);
-        if (owner.getRole() != Role.OWNER || owner.getStatus() != UserStatus.ACTIVE) throw forbidden();
+        if (owner.getRole() != Role.OWNER || owner.getStatus() != UserStatus.ACTIVE
+                || owner.getTokenVersion() != actorTokenVersion) throw forbidden();
         return owner;
     }
 
