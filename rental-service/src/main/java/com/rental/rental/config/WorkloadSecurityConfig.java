@@ -1,4 +1,5 @@
 package com.rental.rental.config;
+import com.rental.rental.controller.InternalTenantRoleVerifierController;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Value;
@@ -116,6 +117,12 @@ public class WorkloadSecurityConfig {
                         AnonymousAuthenticationFilter.class)
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(
+                                HttpMethod.POST,
+                                InternalTenantRoleVerifierController.PATH)
+                        .access(requireCaller(
+                                "auth-rental-role-verifier",
+                                "rental.tenant-role.verify"))
+                        .requestMatchers(
                                 HttpMethod.GET,
                                 BASE + "/checkout-context")
                         .access(requireCaller(
@@ -192,10 +199,12 @@ public class WorkloadSecurityConfig {
             AuthenticationException exception
     ) throws IOException {
         if (exception instanceof AuthenticationServiceException) {
+            boolean tenantRoleVerification = request.getRequestURI()
+                    .equals(request.getContextPath() + InternalTenantRoleVerifierController.PATH);
             writeError(
                     response,
                     HttpStatus.SERVICE_UNAVAILABLE,
-                    "JWKS_UNAVAILABLE",
+                    tenantRoleVerification ? "SERVICE_UNAVAILABLE" : "JWKS_UNAVAILABLE",
                     "Workload verification is unavailable");
             return;
         }

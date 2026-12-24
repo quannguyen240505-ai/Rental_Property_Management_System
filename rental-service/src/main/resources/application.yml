@@ -18,6 +18,10 @@ spring:
   flyway:
     enabled: true
 
+rental:
+  tenant-role-verifier:
+    enabled: ${RENTAL_TENANT_ROLE_VERIFIER_ENABLED:false}
+
 management:
   endpoints:
     web:

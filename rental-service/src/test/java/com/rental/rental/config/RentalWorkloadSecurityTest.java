@@ -9,6 +9,10 @@ import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import com.sun.net.httpserver.HttpServer;
+import com.rental.rental.controller.InternalTenantRoleVerifierController;
+import com.rental.rental.service.TenantRoleVerifier;
+import com.rental.rental.service.TenantRoleVerifier.ReasonCode;
+import com.rental.rental.service.TenantRoleVerifier.Verification;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -16,8 +20,11 @@ import org.junit.jupiter.api.TestInstance;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.context.TestComponent;
 import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Bean;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockServletContext;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.web.FilterChainProxy;
@@ -37,6 +44,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
+import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -97,6 +105,13 @@ class RentalWorkloadSecurityTest {
     );
     private static final String RECIPIENT_CLIENT =
             "property-rental-lookup";
+    private static final String ROLE_VERIFIER = "auth-rental-role-verifier";
+    private static final String ROLE_SCOPE = "rental.tenant-role.verify";
+    private static final UUID TARGET = UUID.fromString("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+    private static final UUID CONTRACT = UUID.fromString("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");
+    private static final String ROLE_REQUEST = """
+            {"targetUserId":"%s","contractId":"%s"}
+            """.formatted(TARGET, CONTRACT);
     private static final Route RECIPIENT_ROUTE =
             new Route(
                     HttpMethod.GET,
@@ -139,8 +154,12 @@ class RentalWorkloadSecurityTest {
                         output.write(publicKeys);
                     }
                 });
+        jwksServer.createContext("/unavailable", exchange -> {
+            exchange.sendResponseHeaders(503, -1);
+            exchange.close();
+        });
         jwksServer.start();
-        context = startContext(true);
+        context = startContext(true, true);
         mvc = createMvc(context);
     }
     @AfterAll
@@ -375,6 +394,141 @@ class RentalWorkloadSecurityTest {
                         "rental.settlement.read"))
                 .andExpect(status().isForbidden());
     }
+
+    @Test
+    void tenantRoleVerificationReturnsTheDocumentedReadOnlyResponse() throws Exception {
+        TenantRoleVerifier verifier = context.getBean(TenantRoleVerifier.class);
+        UUID profile = UUID.randomUUID();
+        UUID activation = UUID.randomUUID();
+        UUID occupancy = UUID.randomUUID();
+        Instant verifiedAt = Instant.parse("2026-12-24T05:00:00.123456Z");
+        when(verifier.verify(TARGET, CONTRACT)).thenReturn(new Verification(true, TARGET, CONTRACT, profile, 9L,
+                activation, occupancy, verifiedAt, ReasonCode.ELIGIBLE));
+
+        verifyRole(mvc, token(ROLE_VERIFIER, ROLE_SCOPE), ROLE_REQUEST)
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.eligible").value(true))
+                .andExpect(jsonPath("$.targetUserId").value(TARGET.toString()))
+                .andExpect(jsonPath("$.contractId").value(CONTRACT.toString()))
+                .andExpect(jsonPath("$.tenantProfileId").value(profile.toString()))
+                .andExpect(jsonPath("$.activationOperationId").value(activation.toString()))
+                .andExpect(jsonPath("$.occupancyId").value(occupancy.toString()))
+                .andExpect(jsonPath("$.contractVersion").value(9))
+                .andExpect(jsonPath("$.verifiedAt").value(verifiedAt.toString()))
+                .andExpect(jsonPath("$.reasonCode").value("ELIGIBLE"));
+    }
+
+    @Test
+    void tenantRoleVerificationRejectsMissingUserAndWrongAudienceTokens() throws Exception {
+        var verifier = context.getBean(TenantRoleVerifier.class);
+        clearInvocations(verifier);
+        verifyRole(mvc, null, ROLE_REQUEST).andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+        String ordinaryUser = sign(key, "JWT", claims -> claims.put("role", "CUSTOMER"));
+        String wrongAudience = sign(key, "at+jwt", claims -> {
+            claims.put("aud", List.of("auth-service"));
+            claims.put("sub", ROLE_VERIFIER);
+            claims.put("client_id", ROLE_VERIFIER);
+            claims.put("scope", ROLE_SCOPE);
+        });
+        for (String jwt : List.of(ordinaryUser, wrongAudience, "malformed")) {
+            verifyRole(mvc, jwt, ROLE_REQUEST).andExpect(status().isUnauthorized());
+        }
+        verifyNoInteractions(verifier);
+    }
+
+    @Test
+    void tenantRoleVerificationRequiresBothCallerAndScopeAndGrantsNoOtherAccess() throws Exception {
+        var verifier = context.getBean(TenantRoleVerifier.class);
+        clearInvocations(verifier);
+        verifyRole(mvc, token(CLIENT, ROLE_SCOPE), ROLE_REQUEST).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        verifyRole(mvc, token(ROLE_VERIFIER, "rental.tenant-role.verify.extra"), ROLE_REQUEST)
+                .andExpect(status().isForbidden());
+        perform(mvc, RECIPIENT_ROUTE, token(ROLE_VERIFIER, RECIPIENT_ROUTE.scope()))
+                .andExpect(status().isForbidden());
+        for (Route route : ROUTES) {
+            perform(mvc, route, token(ROLE_VERIFIER, route.scope())).andExpect(status().isForbidden());
+        }
+        verifyNoInteractions(verifier);
+    }
+
+    @Test
+    void tenantRoleVerificationRejectsInvalidRequestBeforeReadingEvidence() throws Exception {
+        var verifier = context.getBean(TenantRoleVerifier.class);
+        clearInvocations(verifier);
+        String jwt = token(ROLE_VERIFIER, ROLE_SCOPE);
+        for (String invalid : List.of("", "{", "{}", ROLE_REQUEST.replace(TARGET.toString(), "1-1-1-1-1"),
+                ROLE_REQUEST.replace(CONTRACT.toString(), "not-a-uuid"))) {
+            verifyRole(mvc, jwt, invalid).andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+        }
+        verifyNoInteractions(verifier);
+    }
+
+    @Test
+    void tenantRoleVerificationReturnsStableNegativeConflictAndUnavailableCodes() throws Exception {
+        var verifier = context.getBean(TenantRoleVerifier.class);
+        reset(verifier);
+        String jwt = token(ROLE_VERIFIER, ROLE_SCOPE);
+        for (ReasonCode reason : List.of(ReasonCode.CONTRACT_NOT_FOUND, ReasonCode.CONTRACT_NOT_ACTIVE,
+                ReasonCode.TENANT_IDENTITY_MISMATCH, ReasonCode.ACTIVATION_NOT_CONFIRMED)) {
+            when(verifier.verify(TARGET, CONTRACT)).thenReturn(negative(reason));
+            verifyRole(mvc, jwt, ROLE_REQUEST).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.eligible").value(false))
+                    .andExpect(jsonPath("$.reasonCode").value(reason.name()))
+                    .andExpect(jsonPath("$.tenantProfileId").doesNotExist());
+        }
+        when(verifier.verify(TARGET, CONTRACT)).thenReturn(negative(ReasonCode.OCCUPANCY_EVIDENCE_CONFLICT));
+        verifyRole(mvc, jwt, ROLE_REQUEST).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("OCCUPANCY_EVIDENCE_CONFLICT"));
+        when(verifier.verify(TARGET, CONTRACT)).thenThrow(new DataAccessResourceFailureException("test detail"));
+        verifyRole(mvc, jwt, ROLE_REQUEST).andExpect(status().isServiceUnavailable())
+                .andExpect(content().json("{\"code\":\"SERVICE_UNAVAILABLE\"}"));
+        reset(verifier);
+    }
+
+    @Test
+    void tenantRoleVerificationDefaultsOffWithoutRemovingOtherWorkloadPermissions() throws Exception {
+        try (var disabled = startContext(true)) {
+            MockMvc client = createMvc(disabled);
+            verifyRole(client, token(ROLE_VERIFIER, ROLE_SCOPE), ROLE_REQUEST)
+                    .andExpect(status().isServiceUnavailable())
+                    .andExpect(jsonPath("$.code").value("SERVICE_UNAVAILABLE"));
+            perform(client, RECIPIENT_ROUTE, token(RECIPIENT_CLIENT, RECIPIENT_ROUTE.scope()))
+                    .andExpect(status().isOk());
+            verifyNoInteractions(disabled.getBean(TenantRoleVerifier.class));
+        }
+    }
+
+    @Test
+    void tenantRoleVerificationUsesServiceUnavailableWhenJwksCannotBeRead() throws Exception {
+        try (var outage = startContext(true, true, "/unavailable")) {
+            MockMvc client = createMvc(outage);
+            verifyRole(client, token(ROLE_VERIFIER, ROLE_SCOPE), ROLE_REQUEST)
+                    .andExpect(status().isServiceUnavailable())
+                    .andExpect(jsonPath("$.code").value("SERVICE_UNAVAILABLE"));
+            perform(client, RECIPIENT_ROUTE, token(RECIPIENT_CLIENT, RECIPIENT_ROUTE.scope()))
+                    .andExpect(status().isServiceUnavailable())
+                    .andExpect(jsonPath("$.code").value("JWKS_UNAVAILABLE"));
+            verifyNoInteractions(outage.getBean(TenantRoleVerifier.class));
+        }
+    }
+
+    private ResultActions verifyRole(MockMvc client, String token, String body) throws Exception {
+        var builder = request(HttpMethod.POST, InternalTenantRoleVerifierController.PATH)
+                .contentType(MediaType.APPLICATION_JSON).content(body);
+        if (token != null) {
+            builder.header("Authorization", "Bearer " + token);
+        }
+        return client.perform(builder);
+    }
+
+    private static Verification negative(ReasonCode reason) {
+        return new Verification(false, null, null, null, null, null, null, null, reason);
+    }
+
     private String token(
             String clientId,
             String scope
@@ -419,6 +573,14 @@ class RentalWorkloadSecurityTest {
     }
     private AnnotationConfigWebApplicationContext
             startContext(boolean enabled) {
+        return startContext(enabled, false);
+    }
+
+    private AnnotationConfigWebApplicationContext startContext(boolean enabled, boolean roleEnabled) {
+        return startContext(enabled, roleEnabled, "/oauth2/jwks");
+    }
+
+    private AnnotationConfigWebApplicationContext startContext(boolean enabled, boolean roleEnabled, String jwksPath) {
         var web =
                 new AnnotationConfigWebApplicationContext();
         web.setServletContext(
@@ -428,6 +590,9 @@ class RentalWorkloadSecurityTest {
         properties.put(
                 "rental.workload.internal-enabled",
                 enabled);
+        if (roleEnabled) {
+            properties.put("rental.tenant-role-verifier.enabled", true);
+        }
         if (enabled) {
             properties.put(
                     "rental.workload.issuer",
@@ -439,7 +604,7 @@ class RentalWorkloadSecurityTest {
                     "rental.workload.jwks-url",
                     "http://127.0.0.1:"
                             + jwksServer.getAddress().getPort()
-                            + "/oauth2/jwks");
+                            + jwksPath);
         }
         web.getEnvironment()
                 .getPropertySources()
@@ -479,9 +644,15 @@ class RentalWorkloadSecurityTest {
     @EnableWebSecurity
     @Import({
             WorkloadSecurityConfig.class,
+            InternalTenantRoleVerifierController.class,
             InternalFixture.class
     })
-    static class TestWebConfig {}
+    static class TestWebConfig {
+        @Bean
+        TenantRoleVerifier tenantRoleVerifier() {
+            return mock(TenantRoleVerifier.class);
+        }
+    }
     @RestController
     @TestComponent
     static class InternalFixture {
