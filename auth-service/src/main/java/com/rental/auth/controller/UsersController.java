@@ -14,6 +14,8 @@ import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -83,7 +85,11 @@ public class UsersController {
 			@RequestHeader(value = "Idempotency-Key", required = false) String operationKey) {
 		UUID actor = UUID.fromString(principal.getName());
 		if (request.role() == Role.TENANT && promotions.enabled()) {
-			return promotions.promote(actor, id, request, operationKey);
+			if (!(principal instanceof JwtAuthenticationToken jwt)
+					|| !(jwt.getToken().getClaim("tv") instanceof Number epoch)) {
+				throw new AccessDeniedException("Valid OWNER token required");
+			}
+			return promotions.promote(actor, epoch.longValue(), id, request, operationKey);
 		}
 		return users.setRole(actor, id, request);
 	}
