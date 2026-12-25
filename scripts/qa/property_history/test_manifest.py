@@ -226,6 +226,88 @@ class OfflineChecker(unittest.TestCase):
         r["occupancies"] = []
         self.assertEqual(m.check(p, r)["comparison"], "MATCHED_OBSERVATIONS")
 
+    # Property-side contract fixtures only, not the final raw Rental adapter.
+    # These exercise offline reconciliation, not the runtime recipient endpoint.
+    def test_release_exactly_at_coverage_start_retains_both_acks(self):
+        p, r = fixture()
+        p["coverageFrom"] = r["coverageFrom"] = REL
+        result = m.check(p, r)
+        self.assertEqual(result["comparison"], "MATCHED_OBSERVATIONS")
+        self.assertEqual(result["counts"]["propertyInScope"], 1)
+        self.assertEqual(result["counts"]["rentalInScope"], 1)
+        self.assertEqual(result["attestation"], "NOT_AUTHORIZED")
+
+    def test_release_one_microsecond_before_coverage_start_is_outside_comparison(self):
+        p, r = fixture()
+        p["coverageFrom"] = r["coverageFrom"] = "2026-01-02T05:00:00.123457Z"
+        r["occupancies"] = []
+        result = m.check(p, r)
+        self.assertEqual(result["comparison"], "MATCHED_OBSERVATIONS")
+        self.assertEqual(result["counts"]["propertyOccupancies"], 1)
+        self.assertEqual(result["counts"]["propertyInScope"], 0)
+        self.assertIn("historical_membership_completeness", result["mandatoryUnverified"])
+        self.assertEqual(result["attestation"], "NOT_AUTHORIZED")
+
+    def test_occupancy_started_before_coverage_and_continues_into_it(self):
+        p, r = fixture()
+        p["coverageFrom"] = r["coverageFrom"] = HAND
+        result = m.check(p, r)
+        self.assertEqual(result["counts"]["propertyInScope"], 1)
+        self.assertEqual(result["comparison"], "MATCHED_OBSERVATIONS")
+        r["occupancies"] = []
+        self.assert_finding(p, r, "MISSING_RENTAL_OCCUPANCY")
+
+    def test_orphan_ack_exactly_at_coverage_start_blocks(self):
+        p, r = fixture()
+        p["coverageFrom"] = r["coverageFrom"] = REL
+        p["operations"].append(dict(p["operations"][1], operationId=uid(20),
+                                    occupancyId=uid(21)))
+        self.assert_finding(p, r, "ORPHAN_OPERATION_IN_SCOPE")
+
+    def test_adjacent_new_tenant_preserves_historical_identity(self):
+        p, r = fixture()
+        # A second occupancy opens at the exact release instant of the first.
+        # Current room membership must not replace the first tenant evidence.
+        row = dict(p["occupancies"][0], occupancyId=uid(20), contractId=uid(21),
+                   tenantUserId=uid(22), holdId=uid(23), occupiedAt=REL, releasedAt=None)
+        p["occupancies"].append(row)
+        p["operations"].append(dict({k: row[k] for k in m.ID_FIELDS},
+                                    operationId=uid(24), operationType="OCCUPY",
+                                    roomStatus="OCCUPIED", appliedAt=REL))
+        p["currentRooms"][0]["status"] = "OCCUPIED"
+        r["occupancies"].append(dict(row, contractStatus="ACTIVE", activationStatus="ACKNOWLEDGED",
+                                    occupyOperationId=uid(24), releaseOperationId=None,
+                                    releaseStatus=None, hasCheckout=False, handedOverAt=None))
+        result = m.check(p, r)
+        self.assertEqual(result["comparison"], "MATCHED_OBSERVATIONS")
+        self.assertEqual(result["counts"]["propertyInScope"], 2)
+        r["occupancies"][0]["tenantUserId"] = uid(22)
+        self.assert_finding(p, r, "CROSS_SERVICE_IDENTITY_OR_TIME_MISMATCH")
+
+    def test_distinct_handover_and_release_preserved(self):
+        p, r = fixture()
+        self.assertLess(m.instant(HAND), m.instant(REL))
+        self.assertEqual(m.check(p, r)["comparison"], "MATCHED_OBSERVATIONS")
+        # Substituting handover for the durable release timestamp cannot match.
+        r["occupancies"][0]["releasedAt"] = HAND
+        self.assert_finding(p, r, "CROSS_SERVICE_IDENTITY_OR_TIME_MISMATCH")
+
+    def test_empty_with_legacy_blocker_cannot_match(self):
+        p, r = fixture()
+        p["occupancies"], p["operations"], r["occupancies"] = [], [], []
+        r["blockingFindings"] = ["UNRESOLVED_LEGACY_MEMBERSHIP"]
+        self.assert_finding(p, r, "RENTAL_REPORTED_BLOCKERS")
+
+    def test_awaiting_release_is_not_a_durable_ack(self):
+        p, r = fixture()
+        r["occupancies"][0]["releaseStatus"] = "AWAITING"
+        self.assert_finding(p, r, "UNSETTLED_RELEASE")
+
+    def test_two_distinct_ack_operations_for_same_occupancy_block(self):
+        p, r = fixture()
+        p["operations"].append(dict(p["operations"][0], operationId=uid(20)))
+        self.assert_finding(p, r, "ACK_CARDINALITY")
+
     def test_missing_legacy_handover(self):
         p, r = fixture()
         r["occupancies"][0]["handedOverAt"] = None
