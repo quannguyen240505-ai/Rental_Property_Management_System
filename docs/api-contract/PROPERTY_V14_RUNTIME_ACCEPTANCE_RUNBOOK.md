@@ -26,7 +26,7 @@ Sources: [BE #57](https://github.com/quannguyen240505-ai/Rental_Property_Managem
 
 ## 3. Finding: race first provisioning
 
-`RoomLifecycleService.lock(Command)` khóa coverage row FOR UPDATE rồi mới room mutex, transaction READ_COMMITTED. `PropertyOccupancyHistoryService.read` lấy coverage FOR SHARE là DB read đầu tiên trong REPEATABLE_READ. `PropertyOccupancySnapshotMySqlIT.coverageLockMakesReadWaitForInFlightLedgerWriteAndSeeCommittedSnapshot` tạo coverage row trước rồi kiểm tra concurrent writer/read. Nó chưa chứng minh race khi row không có.
+`RoomLifecycleService.lock(Command)` khóa room bằng findForUpdateById trước, kiểm tra property identity, rồi khóa coverage row FOR UPDATE, transaction READ_COMMITTED. `PropertyOccupancyHistoryService.read` lấy coverage FOR SHARE là DB read đầu tiên trong REPEATABLE_READ. `PropertyOccupancySnapshotMySqlIT.coverageLockMakesReadWaitForInFlightLedgerWriteAndSeeCommittedSnapshot` tạo coverage row trước rồi kiểm tra concurrent writer/read. Nó chưa chứng minh race khi row không có.
 
 Threat: writer T1 không thấy coverage row, đi qua bước khóa; operator T2 đọc manifest và provision VERIFIED; T1 commit sau khi evidence đã chốt. Không dùng kết quả SELECT rỗng, sleep, một nút disable UI, một node dừng, hoặc chỉ khóa row khi insert làm chứng minh freeze. Cơ chế khóa online tái sử dụng parent row ổn định chỉ là phương án tương lai cần review toàn bộ đường ghi; không implement ở PR này.
 
@@ -114,3 +114,70 @@ Lưu trên máy Thiện vào `F:\Rental_Workspace\Evidence\Property_V14_Runtime_
 - Quốc: CONSUMED Hold / Finance Completion acceptance riêng, bảo toàn Finance.
 - Cả team: go/no-go + rollback/revoke, evidence review. Mọi trạng thái live hiện tại NOT RUN. Không có SQL mutation hoặc code change thực hiện khi soạn runbook.
 
+
+## 9. Property writer inventory — source review appendix (2026-12-25)
+
+**Source baseline:** `cfb44e74f5d490c67a925cc68ff492652f70b1ad`. Reviewed 13 controller, 14 service, 6 repository, 16 notification Java files, entity lifecycle annotations, relevant DDL and workload/scheduler configuration. This is a source inventory, **not** proof of deployed writer inventory or fence success. At QA preflight re-diff against actual candidate SHA and verify all running instances/DB sessions/consumers. All fence observations below are TARGETED NOT RUN.
+
+Source paths below are relative to `property-service/src/main/java/com/rental/property/`. Line references are for the pinned SHA only.
+
+### 9.1 HTTP writer inventory — 19 mutation routes
+
+| ID | Endpoint(s) | Entry → service (source lines) | Impact | Freeze |
+|---|---|---|---|---|
+| W01 | POST /internal/rooms/{roomId}/occupy | InternalRoomLifecycleController:15–17 → RoomLifecycleService:114–162 | DIRECT: occupancy history insert, durable operation ACK insert, room OCCUPIED, approved Hold consumed if applicable. Atomic transaction. | Mandatory |
+| W02 | POST /internal/rooms/{roomId}/release | InternalRoomLifecycleController:19–21 → RoomLifecycleService:165–188 | DIRECT: released_at update, durable ACK insert, room AVAILABLE. Atomic transaction. | Mandatory |
+| W03 | POST /api/rooms | RoomController:27 → RoomService:39–101 | MEMBERSHIP: new room/property mapping, AVAILABLE, initially unpublished; optional gallery. | Mandatory |
+| W04 | PUT /api/rooms/{id} | RoomController:49 → RoomService:143–203 | RELATED: room mutex, metadata/price/photos; explicitly does not modify status/published/property (line 199). | Mandatory for QA freeze |
+| W05 | PATCH /api/rooms/{id}/publication | RoomPublicationController:26 → RoomService:206–234 | RELATED: published flag, availability guard under room mutex; not room membership or occupancy interval. | Mandatory for QA freeze |
+| W06 | POST /api/room-holds | RoomHoldController:43 → RoomHoldService:108–147 | RELATED: hold derived from COMPLETED viewing, sets room RESERVED_PENDING. | Mandatory |
+| W07 | POST /api/room-holds/{id}/approve | RoomHoldController:56 → RoomHoldService:150–171 | RELATED: hold APPROVED, room RESERVED, expiry guard. | Mandatory |
+| W08 | POST /api/room-holds/{id}/cancel | RoomHoldController:65 → RoomHoldService:174–204 | RELATED: closes pending/approved hold, room AVAILABLE; rejects finalized hold. | Mandatory |
+| W09 | POST /api/room-holds/{id}/expire | RoomHoldController:73 → RoomHoldService:174–209 | RELATED: close as expired only when eligible; room AVAILABLE. | Mandatory |
+| W10 | POST /api/properties | PropertyController:26 → PropertyService:27–34 | MEMBERSHIP UNIVERSE: new property identity, metadata/gallery. | Mandatory for QA freeze |
+| W11 | PUT /api/properties/{id} | PropertyController:34 → PropertyService:36–70 | RELATED: property row lock, metadata/gallery; no room reassignment in this method. | Mandatory for QA freeze |
+| W12 | POST /api/viewings | ViewingController:48 → ViewingService:72–94 | SIDE: viewing + outbox evidence, upstream of Hold. | Mandatory for QA freeze |
+| W13 | POST /api/viewings/{id}/claim | ViewingController:94 → ViewingService:128–163 | SIDE: staff assignment/claim state + outbox. | Mandatory for QA freeze |
+| W14 | PATCH /api/viewings/{id}/result | ViewingController:103 → ViewingService:165–202 | SIDE: COMPLETED/NO_SHOW + outbox; COMPLETED can enable Hold. | Mandatory for QA freeze |
+| W15 | POST /api/viewings/{id}/manager-cancel | ViewingController:114 → ViewingService:208–232 | SIDE: cancellation + outbox, no room status changes. | Mandatory for QA freeze |
+| W16 | POST /api/viewings/{id}/cancel | ViewingController:122 → ViewingService:234–248 | SIDE: customer cancellation + outbox. | Mandatory for QA freeze |
+| W17 | PUT /api/properties/{propertyId}/staff/{staffId} | StaffPropertyAssignmentController:26 → StaffPropertyAssignmentService:30–40 | SIDE: staff assignment affects access/management. | Mandatory for QA freeze |
+| W18 | DELETE /api/properties/{propertyId}/staff/{staffId} | StaffPropertyAssignmentController:34 → StaffPropertyAssignmentService:41–48 | SIDE: assignment removal, not property/room deletion. | Mandatory for QA freeze |
+| W19 | PUT /api/properties/{propertyId}/pricing | PricingPolicyController:31 → PricingPolicyService:40–72; PricingChangeOutbox:20–23 | SIDE: publish version, enqueue pricing intent with occurredAt. No occupancy write; must freeze to avoid new notification event during reconciliation. | Mandatory for QA freeze |
+
+Conservative maintenance window covers **all 19 mutation routes** and every direct caller, not only two ledger writers. This is intentionally broader than the completeness-critical set during the short QA window. It is not a proposal to expand permanent authorization or introduce a new feature. Verify API aliases, direct service ports and Gateway access; no bypass through an existing valid workload token. Read-only candidates (history, room IDs, internal pricing, contract/deposit eligibility, property/room/viewing lists) require separate auth and are allowed only for approved read/export tasks after verifying no state mutation; no assumption that every GET in the entire system is safe.
+
+### 9.2 Non-HTTP writers and deployment exclusions
+
+| ID | Source / path | Impact and required evidence |
+|---|---|---|
+| B01 | PricingOutboxScheduler:24,29; PricingOutboxSchedulingConfiguration:11–28 | Scheduled resolve/dispatch; PricingRecipientSnapshot.claim/complete/retry mutate pricing_change_outbox and pricing_notification_delivery, PricingDeliveryOutbox.claim/published/retry mutate delivery state. Verify property.notification.scheduler.enabled OFF and no active jobs or lease in-flight during fence. |
+| B02 | PricingRecipientWorkerConfiguration:9–12; PropertyRecipientLookupConfiguration; PricingPublishingConfiguration | Worker/transport beans may exist separately from scheduler: property.notification.recipients.enabled, recipients.worker-enabled, publisher.enabled. Explicit targeted invocation/direct caller also fenced; not just timer disabled. |
+| B03 | ViewingNotificationScheduler:10,24; ViewingNotificationOutbox | Viewing scheduler (property.notification.viewing.enabled) claim/bind/publish/retry changes outbox. Drain lease and block sends. |
+| B04 | PropertyGalleryService:19–32; ViewingActorLockService:21–32; PricingChangeOutbox:20–23 | Transactional helper DML, invoked from parent writer routes; no separate public endpoint identified. Ensure parent transactions finish. |
+| B05 | Flyway on startup; property application.yml (ddl-auto validate, Flyway enabled) | Deployment/migration/import/restore/seed can change state outside HTTP. No restarts, auto-restart or migration runs within fence; preserve migration checksums. |
+| B06 | DB admin/operator sessions, scheduled SQL/ETL/import/backup restore, other service DB users, scripts, CI/QA fixtures | Outside Property Java inventory: must be enumerated from actual QA deployment, credentials/roles and process/connection evidence. Do not assume absent. Block unauthorized writes, retain only approved read-only exporter and narrowly scoped attestation operator. No cross-service database access. |
+| B07 | Rental activation/checkout/release intents and retry/outbox workers; Finance completion prerequisite | External causal writers can call internal lifecycle; Sáng owns full Rental inventory and calls/queue/drain proof; Quốc handles Finance coordination. Property-only freeze cannot certify cross-service completeness. |
+
+Workload security source (`auth/PropertyWorkloadSecurityConfig.java:49–50,85–104`): WORKLOAD_PROPERTY_INTERNAL_ENABLED and WORKLOAD_PROPERTY_LIFECYCLE_ENABLED default false; lifecycle workload client rental-property-lifecycle with property.rooms.write, history rental-property-lookup with exact property.occupancy-history.read. Gate is not itself a transaction drain or proof all DB/admin writers stopped; changing flags at runtime is not authorized by this document. Do not log secrets. QA must verify actual resolved configuration on each instance without printing secret values.
+
+### 9.3 Historical membership findings — what source does and does not establish
+
+- RoomService.createRoom sets property, status AVAILABLE, published false (lines 86–97). RoomService.updateRoom:199 explicitly preserves status, published and property; setRoomPublished modifies only the flag. No Property/Room delete, move or archive endpoint was found among the 13 controllers at this SHA. Staff DELETE revokes assignment, not property/room.
+- Room entity has setProperty (Room.java:71); current source calls it during create. No entity lifecycle callback or cascade writer was identified in reviewed entity annotations. This is not proof that old releases, manual SQL, import, restore or another future version never changed membership. Current RoomRepository lookup is not historical membership proof.
+- V1__create_property_room_tables.sql:49–52: rooms.property_id FK to properties with ON DELETE RESTRICT. V12 ledger property_id and room_id are canonical text, not FK to current properties/rooms; historical occupancy can logically outlive current room membership. V14 coverage FK to property with ON DELETE RESTRICT. A current snapshot cannot certify missing historical rooms/legacy occupancy. Do not infer missing rows from current membership, publication or status.
+- V12 ledger unique active room, contract and hold constraints; lifecycle operation FK protects occupancy identity and restricts deletion, but does not attest historical completeness. No Java production path to insert VERIFIED coverage identified in reviewed source; test fixtures are not operational provisioning.
+- Current lifecycle lock order is **room mutex FIRST, then coverage FOR UPDATE** (RoomLifecycleService:61–69). On first provisioning, absent row means an earlier writer may already hold room lock and pass coverage query; row-only locking is not a global property fence. Existing snapshot test precreates row. No new lock algorithm proposed here; do not add a competing parent/coverage lock order without deadlock and full writer-path review.
+- CONSUMED evidence: OCCUPY calls consume on matching approved hold and transitions room OCCUPIED in same transaction (RoomLifecycleService:128–157); RoomHoldService.close only accepts pending/approved (182–185) and room contract eligibility is read-only using AVAILABLE/RESERVED and APPROVED hold guards. Frontend Finance CONSUMED handling remains Quốc coordination; no changes in this PR.
+
+### 9.4 Fence/drain targeted evidence extension (maps to existing P01–P05, not additional executed tests)
+
+| Step | Required QA evidence |
+|---|---|
+| Inventory before fence | Pin actual candidate hashes, all instance/process IDs, ingress routes/direct ports, DB QA schema/users + authorized writer sessions, consumers/retries and lease status. Per-owner mapping W01–W19/B01–B07; unknown owner or path = BLOCKED. |
+| Exercise fence | Valid synthetic write attempts through every route group (including direct internal lifecycle with authorized QA token when available, alternate instance and permitted external callers) must be rejected/not reach a transaction. Invalid auth alone is not proof. Do not execute real mutations as a fence probe. Verify worker cannot claim; ensure restart/deploy paused; DB-side permissions/connection evidence for non-HTTP writers. |
+| Drain | Drain already accepted writes and durable intents, not merely HTTP requests; track transaction IDs and disposition commit/rollback, leases and pending ACKs. Preserve evidence of last committed occupancy op, counts and checksum; recheck independently per service. STOP if any unresolved transaction or unexplained intent. |
+| Provision window | Keep fence from drain through both manifest snapshots, approval, atomic commit and recheck. Controlled single operator only; probe rejected concurrent write/duplicate operator with synthetic fixture, never deliberately race real data. No SQL seed in this runbook. |
+| Resume / revoke | Verify final fingerprints against certified manifest, reopen only proven writer groups; monitor temporal/ledger consistency, block unverified membership changes or revoke via approved procedure before they reopen. If ambiguity, maintain fence and fail closed. |
+
+**Findings awaiting review:** W/B inventory runtime mapping by Thiện/Sáng/Quân, actual membership provenance for legacy, explicit QA fence mechanism + operator provisioning/revocation approval, auth candidate, and all concurrent/live evidence. Source inventory review COMPLETE for listed Property Java packages at pinned SHA; operational inventory and all targeted tests remain BLOCKED/PENDING or NOT RUN. No change to runtime configuration, code or migration.
