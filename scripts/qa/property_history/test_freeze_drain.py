@@ -21,11 +21,11 @@ class FreezeDryRun(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.p, self.r = fixture()
-        self.d = dict(schemaVersion=1, qaRunId="qa-synthetic", propertyId=P,
+        self.d = dict(schemaVersion=f.DESCRIPTOR_VERSION, qaRunId="qa-synthetic", propertyId=P,
                       candidateShas={"Property": "a"*40, "Rental": "b"*40, "Auth": "c"*40},
                       coverageFrom=FROM, cutoverAt=CUT, fenceStartedAt=FENCE,
                       artifacts={}, inventory={}, phases={})
-        for service, ids in (("Property", sorted(f.PROPERTY_REQUIRED)), ("Rental", ["R01", "R02"])):
+        for service, ids in (("Property", sorted(f.PROPERTY_REQUIRED)), ("Rental", sorted(f.RENTAL_REQUIRED))):
             note = service + "-synthetic.txt"
             self.put(note, b"synthetic fixture; not runtime evidence")
             self.d["inventory"][service] = dict(writerIds=ids, reviewEvidence=[note])
@@ -71,6 +71,7 @@ class FreezeDryRun(unittest.TestCase):
         self.assertEqual(out["attestation"], "NOT_AUTHORIZED")
         self.assertEqual(out["liveE2E"], "NOT_AUTHORIZED")
         self.assertEqual(out["writerCounts"]["Property"], 26)
+        self.assertEqual(out["writerCounts"]["Rental"], 27)
 
     def test_missing_property_writer(self):
         self.d["inventory"]["Property"]["writerIds"].remove("W01")
@@ -79,6 +80,34 @@ class FreezeDryRun(unittest.TestCase):
     def test_missing_rental_inventory(self):
         del self.d["inventory"]["Rental"]
         self.blocked("INVENTORY_SERVICES")
+
+    def test_missing_rental_http_writer(self):
+        self.d["inventory"]["Rental"]["writerIds"].remove("H15")
+        self.blocked("RENTAL_INVENTORY_INCOMPLETE")
+
+    def test_missing_rental_internal_writer(self):
+        self.d["inventory"]["Rental"]["writerIds"].remove("B02")
+        self.blocked("RENTAL_INVENTORY_INCOMPLETE")
+
+    def test_rental_missing_ack_writer_observation(self):
+        del self.phase(svc="Rental")["writerObservations"]["B06"]
+        self.blocked("WRITER_COVERAGE")
+
+    def test_old_descriptor_version_refused(self):
+        self.d["schemaVersion"] = 1
+        self.blocked("VERSION")
+
+    def test_zero_db_transactions_with_http_in_flight_blocks(self):
+        self.phase(svc="Rental")["drainCounters"]["inFlightHttpRequestsOrResponses"] = 1
+        self.blocked("DRAIN_NOT_ZERO_OR_UNKNOWN")
+
+    def test_pending_ack_after_http_finishes_blocks(self):
+        self.phase(svc="Rental")["drainCounters"]["pendingAckHandlers"] = 1
+        self.blocked("DRAIN_NOT_ZERO_OR_UNKNOWN")
+
+    def test_unresolved_delivery_work_blocks(self):
+        self.phase()["drainCounters"]["unresolvedSnapshotOrDeliveryWork"] = 1
+        self.blocked("DRAIN_NOT_ZERO_OR_UNKNOWN")
 
     def test_missing_writer_observation(self):
         del self.phase()["writerObservations"]["B06"]
