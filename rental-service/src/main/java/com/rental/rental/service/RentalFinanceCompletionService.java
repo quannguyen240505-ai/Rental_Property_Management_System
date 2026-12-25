@@ -94,20 +94,27 @@ public class RentalFinanceCompletionService {
                         && checkout.getCreatedAt() != null,
                 "Checkout handover identity is invalid"
         );
-        LocalDate effectiveEnd =
-                Boolean.TRUE.equals(
-                        checkout.getUsedRoomOnCheckoutDate())
-                        ? checkout.getCheckoutDate().plusDays(1)
-                        : checkout.getCheckoutDate();
         require(
-                contract.getStartDate() != null
-                        && contract.getEndDate() != null
-                        && effectiveEnd.isAfter(contract.getStartDate())
-                        && !effectiveEnd.isAfter(contract.getEndDate())
-                        && !effectiveEnd.isAfter(
-                                LocalDate.now(
-                                        ZoneId.of("Asia/Ho_Chi_Minh"))),
+                contract.getStartDate() != null && contract.getEndDate() != null,
                 "Checkout is outside the eligible contract period"
+        );
+        LocalDate effectiveEnd = CheckoutBillingCutoff.effectiveEnd(
+                checkout.getCheckoutDate(),
+                checkout.getUsedRoomOnCheckoutDate(),
+                contract.getEndDate()
+        );
+        require(
+                effectiveEnd.isAfter(contract.getStartDate()),
+                "Checkout is outside the eligible contract period"
+        );
+        LocalDate todayInVietnam = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"));
+        require(
+                !checkout.getCheckoutDate().isAfter(todayInVietnam),
+                "Checkout date cannot be in the future"
+        );
+        require(
+                !effectiveEnd.isAfter(todayInVietnam),
+                "Checkout billing cutoff has not been reached"
         );
         var balance = balances.getBalance(contractId);
         require(
