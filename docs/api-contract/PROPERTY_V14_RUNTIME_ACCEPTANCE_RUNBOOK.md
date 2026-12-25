@@ -1,0 +1,116 @@
+# Property Occupancy History V14 — Runtime Acceptance Runbook
+**Bản đề xuất review | 2026-12-25 | Owner: Thiện (Property), Sáng (Rental)**
+
+**Trạng thái: PREPARATION ONLY — chưa chạy provisioning hoặc live E2E, chưa cấp VERIFIED, chưa duyệt production.** Đây là runbook độc lập để team review, không phải patch repository. Không chứa SQL seed hoặc thao tác trên DB chính. Chỉ dùng môi trường QA cô lập trên ổ F sau khi có approval.
+
+## 1. Checkpoint và bằng chứng
+
+| Thành phần | Checkpoint / bằng chứng | Trạng thái |
+|---|---|---|
+| Property BE #57 | reviewed HEAD `e5d2f74888286a6c7dfd3f1e059cf0af24309f6c`; merge `cfb44e74f5d490c67a925cc68ff492652f70b1ad` | Merged, source review |
+| Rental BE #44 | `0541ed71c883501597394e83ad382e8c1b751f7f`; merge `c0eafe77253b3639910751ded76afebc2a01535f` | Merged, source compatibility do Sáng báo cáo |
+| Backend CI #121 | 5/5 SUCCESS; Property 267 unit + 68 IT (17 history, 1 snapshot); Rental 463 unit + 137 IT (3 evidence, 4 checkout) | PASS trên checkpoint cũ; không cộng trùng test |
+| Auth workload scope | `property.occupancy-history.read` | Pending Quân, chưa cấp mặc định theo contract |
+| FE #30 | merge `4c4e58b1d919f1c487b8ff559ea5fec4a5a1b23e`; CI #76 611/611, 77/77 | Merged, không thay đổi FE |
+| First provisioning, reconciliation live, concurrent cross-service, live E2E | Chưa có evidence | NOT RUN |
+
+Sources: [BE #57](https://github.com/quannguyen240505-ai/Rental_Property_Management_System/pull/57); [CI #121](https://github.com/quannguyen240505-ai/Rental_Property_Management_System/actions/runs/51630996468); [BE #44](https://github.com/quannguyen240505-ai/Rental_Property_Management_System/pull/44); [V14 contract](https://github.com/quannguyen240505-ai/Rental_Property_Management_System/blob/cfb44e74f5d490c67a925cc68ff492652f70b1ad/docs/api-contract/PROPERTY_OCCUPANCY_HISTORY.md). Khi chạy QA phải ghi exact **candidate mới**, không coi checkpoint cũ là candidate runtime hiện tại; checkout future-date fix và Auth scope đang được thành viên phụ trách.
+
+## 2. Contract bất biến
+
+- GET /internal/properties/{propertyId}/occupancy-history?occurredAt={UTC_ISO_INSTANT}; canonical UUID và UTC Z. Không public/Gateway route. Client `rental-property-lookup`, audience `property-service`, exact scope `property.occupancy-history.read`. Gate mặc định OFF.
+- Property trả propertyId, occurredAt echo, coverageFrom inclusive, candidateOccupancies (occupancyId, contractId, propertyId, roomId, tenantUserId, occupiedAt, releasedAt nullable). Property interval [occupiedAt, releasedAt); timestamp từ durable ACK. Không dùng RELEASE appliedAt làm nghiệp vụ handedOverAt.
+- Rental xác minh contract/identity/activation ACK/checkout evidence, rồi áp dụng [occupiedAt, handedOverAt); xác định recipients cuối cùng. Retry cùng occurredAt; không current occupancy fallback, không partial recipients. RELEASE sau event có thể enrich releasedAt nhưng không thay đổi membership tại instant cũ. Không fallback checkoutDate cho legacy thiếu handedOverAt.
+- Property error contract: 400 invalid UUID/occurredAt (gồm future instant), 401 thiếu/invalid token, 403 wrong client/scope/method, 404 property không tồn tại, 409 thiếu/inconsistent/revoked coverage, 503 storage unavailable. Verified empty có thể 200; unverified empty không phải 200. Rental transport mapping kiểm tra riêng theo code, không giả định truyền nguyên mọi status.
+- V14: coverage table mặc định rỗng, primary key property_id, attestation_id unique, state VERIFIED/REVOKED, coverageFrom <= cutoverAt <= reconciledAt <= clock UTC. Không sửa V1–V13, Rental V1–V15 hoặc migration khác.
+
+## 3. Finding: race first provisioning
+
+`RoomLifecycleService.lock(Command)` khóa coverage row FOR UPDATE rồi mới room mutex, transaction READ_COMMITTED. `PropertyOccupancyHistoryService.read` lấy coverage FOR SHARE là DB read đầu tiên trong REPEATABLE_READ. `PropertyOccupancySnapshotMySqlIT.coverageLockMakesReadWaitForInFlightLedgerWriteAndSeeCommittedSnapshot` tạo coverage row trước rồi kiểm tra concurrent writer/read. Nó chưa chứng minh race khi row không có.
+
+Threat: writer T1 không thấy coverage row, đi qua bước khóa; operator T2 đọc manifest và provision VERIFIED; T1 commit sau khi evidence đã chốt. Không dùng kết quả SELECT rỗng, sleep, một nút disable UI, một node dừng, hoặc chỉ khóa row khi insert làm chứng minh freeze. Cơ chế khóa online tái sử dụng parent row ổn định chỉ là phương án tương lai cần review toàn bộ đường ghi; không implement ở PR này.
+
+## 4. Operational runbook — QA maintenance window, fail closed
+
+Mỗi bước phải có người thực hiện, UTC time, evidence path, result. Chỉ qua bước kế khi bước trước PASS. Nếu QA không có cách chứng minh điều kiện, STOP và ghi BLOCKED, không provision.
+
+| Bước | Thực hiện | Bằng chứng bắt buộc / exit criterion |
+|---|---|---|
+| 0. Preflight | Chốt exact SHA Property/Rental/Auth, MySQL QA port, schema names, process IDs, broker/vhost, test identities và scope property. Xác định tất cả đường ghi (API nội bộ, ingress/public, lifecycle OCCUPY/RELEASE, activation/checkout, room create/move/delete/archive nếu tồn tại, consumer/retry/outbox/scheduler, imports/admin/manual sessions). Owner từng service xác nhận danh mục. | QA riêng ổ F; KHÔNG port 3306, KHÔNG DB production; không dùng dữ liệu người thật. Gate/scheduler OFF; no real email. Nếu thiếu inventory thì BLOCKED. |
+| 1. Fence | Chặn tiếp nhận write mới ở mọi entry point của cả hai service; dừng hoặc cô lập tất cả writer instance/consumer/retry/admin writer, kể cả đường bypass gateway. Chỉ reader/export và operator được duyệt còn truy cập theo quyền tối thiểu. Duy trì fence suốt các bước 2–7; không bật scheduler để drain. | PID/instance/route inventory trước–sau; test request từ từng đường ghi bị từ chối hoặc không tới DB; không chỉ chứng minh UI disabled. Không cho phép một writer có thể khởi động lại tự động. |
+| 2. Drain | Cho transaction đã được nhận kết thúc/rollback có kiểm soát trước khi chốt cutover; kiểm tra session/transaction ở DB riêng của mỗi service bằng operator được phép. Đối soát durable intents/ACK/queue in-flight; xử lý có chứng cứ hoặc fail closed khi pending không giải thích được. | Không transaction ghi đang chạy, không writer session có thể ghi, không retry mới. Lặp kiểm tra sau fence; lưu evidence. Không rely trên số giây chờ. cutoverAt là UTC sau drain đã chứng minh. |
+| 3. Export | Property xuất manifest độc lập từ DB Property; Rental xuất độc lập từ DB Rental. Dùng read-only snapshot, cùng phạm vi property/time. Không truy vấn chéo DB hay sao chép credentials. Giữ fence. | Manifest metadata, SHA256, row counts, snapshot UTC, candidate SHA, range, owner. Hash chứng minh nguyên vẹn, không tự chứng minh completeness. |
+| 4. Reconcile | Đối soát hai chiều từng identity (mục 5), gồm lịch sử room membership và open/ended/legacy. Chọn coverageFrom có bằng chứng đầy đủ, không đơn giản lấy oldest ACK hoặc ngày migrate. Mọi gap, orphan, duplicate, overlap, timestamp sai => BLOCKED. | Báo cáo join, missing/extra/mismatch counts = 0 trong phạm vi certified; exception report có disposition rõ, không tự loại legacy chưa chứng minh. Verified empty phải có positive evidence không occupancy. |
+| 5. Approval | Thiện/ Sáng ký xác nhận manifest và completeness; Quân review approval cho fixture QA. Chốt attestation ID duy nhất, coverageFrom, cutoverAt, reconciledAt theo UTC, evidence hash và run ID ở hồ sơ ngoài DB. | Approval có thể truy vết. Recheck fence + drain + fingerprint ngay trước mutation. Không approval => STOP. |
+| 6. Provision | Chỉ operator Property được duyệt thực hiện atomic provisioning trong DB Property QA bằng cơ chế đã review; không cung cấp seed SQL trong runbook. Không overwrite attestation đang có; case duplicate/revoke/reverify cần workflow riêng. Nếu rollback/timeout/outcome ambiguous, giữ fence và kiểm tra trạng thái trước retry. | Một row đúng property/attestation, state VERIFIED, timestamp hợp lệ, manifest vẫn không đổi. Verified read/negative checks chỉ trong QA với token hợp lệ được duyệt; chưa có token thì chưa nghiệm thu. |
+| 7. Verify & resume | Xác minh coverage committed, final manifests không drift; kiểm tra snapshot concurrent trên row đã có. Chỉ resume đường lifecycle/membership đã chứng minh bảo toàn ledger; đường ghi không được cover phải tiếp tục chặn hoặc có quy trình revoke trước khi mở. | Fence release approval, post-resume invariant checks. Không tự động mở tất cả đường ghi sau khi tạo row. |
+| 8. Abort/revoke | Nếu phát hiện gap, scope drift, writer lọt qua, hoặc ambiguity: fail closed, giữ/chặn writer, báo team; nếu row đã VERIFIED thì dùng quy trình revoke được duyệt trước khi mở lại writer. Không xóa ledger/handover/history hoặc sửa migration để làm sạch evidence. | Incident record, trạng thái coverage cuối, không gửi partial notification. Không tự revert hoặc retry mutation không rõ kết quả. |
+
+Ghi chú: Nếu cần nghiệm thu source gate ON trong QA, phải có approval riêng của Quân, cô lập transport và fixture; staging control/scheduler vẫn OFF theo mặc định. Dùng explicit targeted invocation đã review thay vì bật scheduler hàng loạt. Sau test khôi phục QA gates về OFF. Runbook không phải lệnh chạy thực tế.
+
+## 5. Manifest contract đề xuất (chưa implement exporter)
+
+Metadata chung: schemaVersion, qaRunId, service, candidateSHA, propertyId, coverageFrom, cutoverAt, extractedAt UTC, evidence artifact SHA256, row count, source schema, owner. Dùng canonical UUID và Instant UTC Z (so sánh theo instant và microsecond precision thực tế, không so sánh chuỗi lexicographic). Sort ổn định, format chuẩn, tránh PII/secret.
+
+Property manifest:
+- Historical room membership theo property tại interval cần chứng minh, gồm phòng cũ/chuyển/xóa nếu có evidence. Current room list không đủ.
+- Occupancy history: occupancyId, contractId, propertyId, roomId, tenantUserId, occupiedAt, releasedAt nullable.
+- Durable operations: operation ID/type, occupancyId, contractId, propertyId, roomId, tenantUserId (RELEASE ACK nullable theo contract), room status, appliedAt.
+- Ledger completeness evidence: tất cả relevant writers, open occupancies/cutover state, orphan operations, overlaps, legacy gaps. Không tự dựng ACK missing.
+
+Rental manifest:
+- Contract identity/property/room/tenant Auth UUID, trạng thái contract và relevant activation/release intent/ACK metadata. Occupancy ID từ request/evidence có thẩm quyền.
+- Persisted OCCUPY ACK appliedAt, RELEASE ACK appliedAt nếu tồn tại; trạng thái pending/acknowledged có chứng cứ, phân biệt retry hợp lệ và gap.
+- Checkout/handedOverAt UTC microsecond, legacy null giữ nguyên. Business handover và release khác nhau; không suy diễn từ finance.
+- Completeness evidence của các contract có khả năng giao với certified interval, không chỉ contract hiện ACTIVE.
+
+Đối soát hai chiều: Property occupancy -> Rental contract/activation evidence, Rental eligible historical contract/intent -> corresponding Property occupancy/ACK, bao gồm closed history trong certified interval và open trước coverageFrom nhưng giao interval. So sánh đủ key, ACK cardinality/time, identity consistency, membership và interval/non-overlap theo room. Một row lệch hoặc thiếu có thể làm toàn property/interval không certify; không trả danh sách partial. Phân biệt valid empty bằng evidence về universe lịch sử và không có gaps. Không chia sẻ raw tenant identifiers ngoài team QA có quyền; không đưa manifest thật lên public PR.
+
+## 6. Test matrix — tất cả NOT RUN trừ baseline đã ghi mục 1
+
+| ID | Scenario | Expected evidence |
+|---|---|---|
+| P01 | Missing coverage row, writer request lọt trước provision (controlled latch; không dùng sleep để chứng minh) | Reproduce/observe race hoặc chứng minh fence ngăn; không tạo VERIFIED khi writer chưa drain |
+| P02 | Fence tất cả instances / retry / direct entry / room membership writer; thử request mới lúc đang reconcile | Mọi write bị chặn, manifest fingerprint không đổi, no bypass |
+| P03 | In-flight transaction commit hoặc rollback trong drain | Không chốt cutover trước transaction kết thúc; evidence phản ánh final state |
+| P04 | Hai operator provision đồng thời / duplicate attestation / retry ambiguous | Một attestation hợp lệ; operator thứ 2 bị reject/không ghi đè; không retry mù |
+| P05 | Membership move/delete/archive, legacy thiếu ACK / orphan / wrong UUID / overlap / duplicate ACK | Không certify hoặc 409 theo contract, không partial |
+| P06 | Revoked/missing coverage; future occurrence; storage unavailable | Property 409 / 400 / 503 tương ứng; Rental fail closed |
+| P07 | CoverageFrom -1 microsecond, đúng coverageFrom, +1 microsecond; occupiedAt và releasedAt boundary | Trước coverageFrom 409; inclusive boundary; [occupiedAt,releasedAt) candidate semantics |
+| P08 | Sau attestation, concurrent OCCUPY/RELEASE vs history read; kiểm tra row đã có, rollback | Snapshot coherent, reader không thấy partial, duplicate operation idempotent |
+| R01 | Cùng ngày 2 tenant; event trước/đúng/sau handedOverAt; RELEASE chạy sau handover | Rental recipient đúng theo [occupiedAt,handedOverAt), không nhầm late RELEASE |
+| R02 | Retry event cũ sau RELEASE / high precision UTC original occurredAt | Echo/time không đổi; historical recipient không đổi, không fallback current |
+| R03 | Legacy checkout null, missing/contradictory evidence | Rental fail closed, no partial notification |
+| R04 | Sáng checkout future-date fix (Vietnam local day) và contract/finance boundaries | Targeted QA của Sáng; không mở rộng scheduling; UTC handover thực tế |
+| A01 | Actual scope token đúng client/audience/exact scope | GET allowed trong QA sau approval; evidence claims không lưu token secret |
+| A02 | Wrong client/scope/audience, invalid token, wrong method | Unauthorized request rejected (kiểm tra status thực tế; Property contract 401/403) |
+| E01 | Pricing publication event với verified history, recipient lookup, outbox/delivery | Correlation eventId/occurredAt/recipient set/user inbox đúng; không gửi người thật |
+| E02 | Missing coverage/revoked/legacy/storage fail; retry policy | No partial recipients, không tạo delivery sai; failure + retry evidence |
+| E03 | Delivery replay duplicate event, correlation và session inbox | Idempotent theo contract; một logical notification, không gửi trùng |
+| E04 | Concurrent lifecycle và pricing event, retry sau handover/release | Source UTC timestamp và historical recipient đúng; không stale current occupancy |
+
+Fixture tối thiểu: hai tenant Auth UUID giả, một phòng với 2 occupancy liền nhau hoặc gap được chứng minh, một phòng khác đồng thời, một checkout giữa OCCUPY và RELEASE, property verified empty, property unverified/legacy, revoked coverage. Time values synthetic trong quá khứ; use exact candidate microsecond resolution. Không seed VERIFIED trên dữ liệu chưa reconcile, kể cả fixture. Existing test suite tạo test fixture là evidence test, không phải approved data provisioning.
+
+## 7. Evidence layout / acceptance gates
+
+Lưu trên máy Thiện vào `F:\Rental_Workspace\Evidence\Property_V14_Runtime_Acceptance_<runId>\` sau khi team chốt run. Không tạo checkout mới.
+
+- 00_checkpoint.txt: SHAs, baseline, DB port/schema, process/broker inventory (không password/token).
+- 01_freeze_drain.txt: fence evidence, all writer inventory, transaction/intent drain, UTC times.
+- 02_property_manifest.json + 03_rental_manifest.json (restricted access), SHA256.
+- 04_reconciliation.json: counts, per-key mismatch summary redacted, coverageFrom/cutover/reconciled, sign-off references.
+- 05_attestation_evidence.txt: ID, state before/after, approved operator, mutation outcome, fingerprint (không credentials).
+- 06_targeted_test_matrix.json: per case result PASS/FAIL/BLOCKED/NOT RUN, expected/actual, raw references.
+- 07_e2e_evidence.json: correlation IDs, redacted recipient evidence, transport/delivery, negative cases.
+- 08_release_decision.md: gates OFF verification, final DB scope, rollback/revoke state, review decision.
+
+**GO cho QA provisioning:** inventory reviewed + fence/drain proven + manifests complete + no mismatches + approvals. **GO cho QA live E2E:** additionally Auth candidate/CI and approved scoped token, Sáng candidate and checkout fix verified, QA gates/transport allowed for targeted run. **GO cho production:** KHÔNG thuộc runbook này; cần Quân/team approval riêng, proven long-term writer/membership invariants, operational revocation+monitoring, all matrix results and cross-service acceptance. Không tự merge, không chỉnh migration, không mở rộng Finance V5, không bật scheduler/feature gates chưa nghiệm thu.
+
+## 8. Ownership / next review
+
+- Thiện: Property writer inventory, first-provisioning fence proof, Property manifest/checker design, P01–P08.
+- Sáng: Rental writer inventory and manifest, checkout fix, R01–R04, phối hợp E01–E04.
+- Quân: Auth scope/CI, A01–A02, sign-off QA environment và procedure.
+- Quốc: CONSUMED Hold / Finance Completion acceptance riêng, bảo toàn Finance.
+- Cả team: go/no-go + rollback/revoke, evidence review. Mọi trạng thái live hiện tại NOT RUN. Không có SQL mutation hoặc code change thực hiện khi soạn runbook.
+
