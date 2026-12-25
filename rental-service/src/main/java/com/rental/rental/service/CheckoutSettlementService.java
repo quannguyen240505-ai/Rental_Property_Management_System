@@ -12,30 +12,49 @@ import com.rental.rental.repository.ContractDepositRepository;
 import com.rental.rental.repository.RentalContractRepository;
 import com.rental.rental.access.RentalContractAccessService;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.UUID;
 
 @Service
 public class CheckoutSettlementService {
+    private static final ZoneId VIETNAM = ZoneId.of("Asia/Ho_Chi_Minh");
+
     private final RentalContractRepository contractRepository;
     private final ContractDepositRepository depositRepository;
     private final CheckoutSettlementRepository settlementRepository;
     private final RentalContractAccessService contractAccessService;
 
+    private final Clock clock;
+
+    @Autowired
     public CheckoutSettlementService(
             RentalContractRepository contractRepository,
             ContractDepositRepository depositRepository,
             CheckoutSettlementRepository settlementRepository,
             RentalContractAccessService contractAccessService) {
+        this(contractRepository, depositRepository, settlementRepository, contractAccessService, Clock.systemUTC());
+    }
+
+    CheckoutSettlementService(
+            RentalContractRepository contractRepository,
+            ContractDepositRepository depositRepository,
+            CheckoutSettlementRepository settlementRepository,
+            RentalContractAccessService contractAccessService,
+            Clock clock) {
 
         this.contractRepository = contractRepository;
         this.depositRepository = depositRepository;
         this.settlementRepository = settlementRepository;
         this.contractAccessService = contractAccessService;
+        this.clock = clock;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -62,6 +81,12 @@ public class CheckoutSettlementService {
             throw new IllegalArgumentException("Checkout date cannot precede contract start date");
         }
 
+        Instant confirmedAt = clock.instant();
+        LocalDate todayInVietnam = LocalDate.ofInstant(confirmedAt, VIETNAM);
+        if (request.checkoutDate().isAfter(todayInVietnam)) {
+            throw new IllegalArgumentException("Checkout date cannot be in the future");
+        }
+
         // Rental records actual handover only. Finance owns all settlement amounts.
         if (settlementRepository.findByContract_Id(contractId).isPresent()) {
             throw new ContractConflictException("Checkout handover already confirmed");
@@ -71,7 +96,7 @@ public class CheckoutSettlementService {
         settlement.setCheckoutDate(request.checkoutDate());
         settlement.setUsedRoomOnCheckoutDate(request.usedRoomOnCheckoutDate());
         settlement.setNotes(request.notes());
-        settlement.confirmHandover(Instant.now());
+        settlement.confirmHandover(confirmedAt);
         // Financial columns deliberately remain NULL until owned by Finance.
         CheckoutSettlement saved = settlementRepository.saveAndFlush(settlement);
         return toResponse(saved);
