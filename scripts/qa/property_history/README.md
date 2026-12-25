@@ -104,3 +104,41 @@ Exit 0 means MATCHED_OBSERVATIONS only. Exit 2 means malformed/unsafe input, dis
 - Quân: review QA fence, scope/candidate/approval, separate atomic provisioning/revocation phase. No coverage write in this change.
 - Known limitations: no deployed writer inventory, no cross-service snapshot coordination, no historical membership completeness proof, no verified account privileges, no live MySQL/Windows CLI run, no live E2E. No automatic use of this report by any runtime service.
 
+
+## Phase 3: Offline freeze/drain evidence consistency review
+
+`freeze_drain.py` is a **read-only dry-run** of the evidence contract, not a fence implementation, DB observer, privilege audit, signing tool or runtime approval. It never starts/stops services, calls endpoints, connects to MySQL/RabbitMQ, creates coverage, revokes, or toggles a gate. Do not run live probes merely to populate the descriptor. Actual Property/Rental writer inventory and evidence capture require owner review and an approved isolated QA window.
+
+Run both synthetic suites (Python 3.10+, no services):
+
+```powershell
+py -3 -m unittest discover -s scripts/qa/property_history -p 'test_*.py' -v
+```
+
+Future offline review of an existing restricted F: evidence bundle:
+
+```powershell
+py -3 scripts/qa/property_history/freeze_drain.py --bundle 'F:\Rental_Workspace\Evidence\Property_V14_Runtime_Acceptance_<runId>' --descriptor descriptor.json
+```
+
+Descriptor v1 contract (all evidence files are flat, existing files in the bundle; no external paths; no actual secrets or personal data in review artifacts):
+
+| Field | Required content |
+|---|---|
+| schemaVersion, qaRunId, propertyId | 1; approved run ID; canonical synthetic fixture UUID |
+| candidateShas | Property, Rental, Auth keys with exact 40-hex reviewed SHAs; compare separately against deployment and CI |
+| coverageFrom, cutoverAt, fenceStartedAt | UTC Z, microsecond precision or less |
+| artifacts | Filename → SHA256 of exact bytes (64 lowercase hex); include all referenced files; maximum 256 files, 32 MiB each; descriptor not included |
+| inventory | Property and Rental entries, each with writerIds (unique IDs) and reviewEvidence (nonempty artifact filename array) |
+| phases | before and after; each contains observedAt and services (Property and Rental), as specified below |
+
+Property writer IDs must include W01–W19 and B01–B07 from BE #59, plus any discovered paths. Rental inventory IDs must be provided independently by Sáng, not inferred from Property. For each phase and service, provide:
+
+- writerObservations: object keyed by **every** inventory ID, each value containing outcome=BLOCKED_OR_ISOLATED and evidence (nonempty array of artifact filenames). Evidence must identify real instances, bypass paths, workers and authorization, not just a disabled UI or invalid auth test.
+- drainCounters: exactly activeWriteTransactions, writeCapableSessions, unresolvedIntents, inFlightJobs, activeLeases, unaccountedWriters. Each must be integer zero; missing/unknown is BLOCKED. These are owner-reported observations, not derived automatically from logs; drain evidence must support visibility and scope.
+- drainEvidence: nonempty array of filenames supporting that phase's counters and deployment observations; initial and final drain evidence filenames must be distinct per service. Retain DB session/transaction visibility, privilege scope, queue/lease/intent disposition, restart exclusion and writer inventory; do not log passwords/tokens.
+- manifest: filename of that service's independent schemaVersion 1 manifest. The before phase describes the first fence/drain observation **before cutover**, paired with the first snapshot **after cutover**. The after phase describes the final observation **after** both repeat snapshots. Keep the actual fence continuously in place throughout. Both initial exports must precede both repeat exports.
+
+The checker verifies descriptor metadata, observed time ordering, artifact byte digests, inventory coverage, zero reported counters, candidate/run/fixture binding, two successful independent reconciliation comparisons and unchanged projection fingerprints across repeated observations (all manifest fields except extractedAt; stable array ordering required). It rejects missing/mismatched artifacts, unexplained writers and reported pending work. An unchanged fingerprint cannot detect a write followed by a rollback/reversal or missing historical evidence; before/after counters cannot prove continuous exclusion. Hashes do not authenticate authors or validate the contents of operational logs. Review raw evidence and independent completeness/visibility with service owners. **An invented descriptor with matching synthetic hashes can pass consistency checking; it still cannot authorize anything.**
+
+Exit 0 = CONSISTENT_OBSERVATIONS only; exit 2 = BLOCKED. Output always leaves runtimeFence and attestation unverified/not authorized. No machine-generated approval or provisioning token. Synthetic tests include a matching bundle, missing writer, unknown/nonzero drain, altered artifacts, path escape, wrong candidate, mismatched/tampered projections, drift even when both comparisons match, invalid chronology and extra/unobserved writer. Real evidence capture, Windows execution, integrated runtime and live E2E remain NOT RUN. Atomic provisioning/revocation remain a separate review.
