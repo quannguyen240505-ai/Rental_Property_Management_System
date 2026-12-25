@@ -14,9 +14,13 @@ SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 NAME = re.compile(r"[A-Za-z0-9_-]{1,80}\.[A-Za-z0-9]{1,8}\Z")
 WRITER = re.compile(r"[A-Za-z0-9_-]{1,80}\Z")
 PROPERTY_REQUIRED = {f"W{i:02d}" for i in range(1, 20)} | {f"B{i:02d}" for i in range(1, 8)}
+RENTAL_REQUIRED = {f"H{i:02d}" for i in range(1, 16)} | {f"B{i:02d}" for i in range(1, 13)}
+DESCRIPTOR_VERSION = 2
 SERVICES = ("Property", "Rental")
 COUNTERS = ("activeWriteTransactions", "writeCapableSessions", "unresolvedIntents",
-            "inFlightJobs", "activeLeases", "unaccountedWriters")
+            "inFlightJobs", "activeLeases", "unaccountedWriters",
+            "inFlightHttpRequestsOrResponses", "pendingAckHandlers",
+            "unresolvedSnapshotOrDeliveryWork")
 MAX_ARTIFACTS = 256
 
 
@@ -49,7 +53,7 @@ def inspect(root, descriptor_name):
     m.require(d, ("schemaVersion", "qaRunId", "propertyId", "candidateShas",
                   "coverageFrom", "cutoverAt", "fenceStartedAt", "artifacts",
                   "inventory", "phases"), "DESCRIPTOR_FIELDS")
-    m.need(type(d["schemaVersion"]) is int and d["schemaVersion"] == 1, "VERSION")
+    m.need(type(d["schemaVersion"]) is int and d["schemaVersion"] == DESCRIPTOR_VERSION, "VERSION")
     m.need(isinstance(d["qaRunId"], str) and m.RUN_ID.fullmatch(d["qaRunId"]), "RUN_ID")
     m.uuid(d["propertyId"], "PROPERTY_ID")
     start, cut, fence = (m.instant(d[k], k) for k in ("coverageFrom", "cutoverAt", "fenceStartedAt"))
@@ -89,6 +93,8 @@ def inspect(root, descriptor_name):
         m.need(len(set(ids)) == len(ids), "DUPLICATE_WRITER")
         if service == "Property":
             m.need(PROPERTY_REQUIRED <= set(ids), "PROPERTY_INVENTORY_INCOMPLETE")
+        else:
+            m.need(RENTAL_REQUIRED <= set(ids), "RENTAL_INVENTORY_INCOMPLETE")
         inventories[service] = set(ids)
         refs(entry["reviewEvidence"])
 
@@ -155,6 +161,7 @@ def inspect(root, descriptor_name):
         "mandatoryUnverified": ["artifact_authenticity", "all_deployed_writer_inventory",
                                 "continuous_fence_and_drain", "no_transient_or_omitted_writes",
                                 "snapshot_provenance_and_membership_completeness",
+                                "inflight_transport_ack_and_delivery_disposition",
                                 "actual_auth_scope_and_integrated_ci", "operator_and_team_approval"],
     }
 
