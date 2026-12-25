@@ -179,6 +179,7 @@ class WorkloadOAuthEndpointTest {
             "payment-outbox, billing-service, billing.ledger.apply billing.ledger.ack.read",
             "property-rental-lookup, rental-service, rental.tenants.read",
             "rental-property-lookup, property-service, property.rooms.read",
+            "rental-property-lookup, property-service, property.occupancy-history.read",
             "property-owner-lookup, auth-service, auth.owner.read",
             "billing-owner-lookup, auth-service, auth.owner.read",
             "gateway-introspection, auth-service, auth.tokens.introspect",
@@ -573,7 +574,10 @@ class WorkloadOAuthEndpointTest {
             "rental-property-pricing, property.rooms.read",
             "rental-property-pricing, property.rooms.write",
             "rental-property-lookup, property.pricing.read",
-            "rental-property-lifecycle, property.pricing.read"
+            "rental-property-lifecycle, property.pricing.read",
+            "rental-property-lifecycle, property.occupancy-history.read",
+            "rental-property-pricing, property.occupancy-history.read",
+            "rental-property-lookup, property.rooms.write"
     })
     void rejectsCrossClientPropertyScopes(
             String client, String scope) throws Exception {
