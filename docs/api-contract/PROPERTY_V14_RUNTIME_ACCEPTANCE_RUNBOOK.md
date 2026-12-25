@@ -10,11 +10,12 @@
 | Property BE #57 | reviewed HEAD `e5d2f74888286a6c7dfd3f1e059cf0af24309f6c`; merge `cfb44e74f5d490c67a925cc68ff492652f70b1ad` | Merged, source review |
 | Rental BE #44 | `0541ed71c883501597394e83ad382e8c1b751f7f`; merge `c0eafe77253b3639910751ded76afebc2a01535f` | Merged, source compatibility do Sáng báo cáo |
 | Backend CI #121 | 5/5 SUCCESS; Property 267 unit + 68 IT (17 history, 1 snapshot); Rental 463 unit + 137 IT (3 evidence, 4 checkout) | PASS trên checkpoint cũ; không cộng trùng test |
-| Auth workload scope | `property.occupancy-history.read` | Pending Quân, chưa cấp mặc định theo contract |
+| Auth BE #58 | reviewed HEAD `44c3e17cc9c407ece920b555cd3f49437d40a735`; integrated dev `49035f1932ab2abe69e747f88f15623bfa754fd2`; [CI #127](https://github.com/quannguyen240505-ai/Rental_Property_Management_System/actions/runs/51751272453) 5/5 SUCCESS sau rerun | Merged, source/CI acceptance; runtime scope token NOT RUN, client mặc định disabled |
+| QA tooling BE #60 (draft) | `59b9ec7e4e2bb11b9411d117f9252a1c61a98858`; 64/64 synthetic Python tests (45 manifest + 19 freeze/drain) | Source review pending; offline consistency only; Windows/MySQL export và operational freeze/drain NOT RUN |
 | FE #30 | merge `4c4e58b1d919f1c487b8ff559ea5fec4a5a1b23e`; CI #76 611/611, 77/77 | Merged, không thay đổi FE |
 | First provisioning, reconciliation live, concurrent cross-service, live E2E | Chưa có evidence | NOT RUN |
 
-Sources: [BE #57](https://github.com/quannguyen240505-ai/Rental_Property_Management_System/pull/57); [CI #121](https://github.com/quannguyen240505-ai/Rental_Property_Management_System/actions/runs/51630996468); [BE #44](https://github.com/quannguyen240505-ai/Rental_Property_Management_System/pull/44); [V14 contract](https://github.com/quannguyen240505-ai/Rental_Property_Management_System/blob/cfb44e74f5d490c67a925cc68ff492652f70b1ad/docs/api-contract/PROPERTY_OCCUPANCY_HISTORY.md). Khi chạy QA phải ghi exact **candidate mới**, không coi checkpoint cũ là candidate runtime hiện tại; checkout future-date fix và Auth scope đang được thành viên phụ trách.
+Sources: [BE #57](https://github.com/quannguyen240505-ai/Rental_Property_Management_System/pull/57); [CI #121](https://github.com/quannguyen240505-ai/Rental_Property_Management_System/actions/runs/51630996468); [BE #44](https://github.com/quannguyen240505-ai/Rental_Property_Management_System/pull/44); [V14 contract](https://github.com/quannguyen240505-ai/Rental_Property_Management_System/blob/cfb44e74f5d490c67a925cc68ff492652f70b1ad/docs/api-contract/PROPERTY_OCCUPANCY_HISTORY.md). Khi chạy QA phải ghi exact **candidate mới**, không coi checkpoint cũ là candidate runtime hiện tại; checkout future-date fix đang được Sáng phụ trách; Auth source đã tích hợp, vẫn cần exact runtime deployment/claims evidence và approval riêng.
 
 ## 2. Contract bất biến
 
@@ -48,7 +49,7 @@ Mỗi bước phải có người thực hiện, UTC time, evidence path, result
 
 Ghi chú: Nếu cần nghiệm thu source gate ON trong QA, phải có approval riêng của Quân, cô lập transport và fixture; staging control/scheduler vẫn OFF theo mặc định. Dùng explicit targeted invocation đã review thay vì bật scheduler hàng loạt. Sau test khôi phục QA gates về OFF. Runbook không phải lệnh chạy thực tế.
 
-## 5. Manifest contract đề xuất (chưa implement exporter)
+## 5. Manifest contract đề xuất (QA exporter/checker draft ở BE #60)
 
 Metadata chung: schemaVersion, qaRunId, service, candidateSHA, propertyId, coverageFrom, cutoverAt, extractedAt UTC, evidence artifact SHA256, row count, source schema, owner. Dùng canonical UUID và Instant UTC Z (so sánh theo instant và microsecond precision thực tế, không so sánh chuỗi lexicographic). Sort ổn định, format chuẩn, tránh PII/secret.
 
@@ -180,4 +181,26 @@ Workload security source (`auth/PropertyWorkloadSecurityConfig.java:49–50,85�
 | Provision window | Keep fence from drain through both manifest snapshots, approval, atomic commit and recheck. Controlled single operator only; probe rejected concurrent write/duplicate operator with synthetic fixture, never deliberately race real data. No SQL seed in this runbook. |
 | Resume / revoke | Verify final fingerprints against certified manifest, reopen only proven writer groups; monitor temporal/ledger consistency, block unverified membership changes or revoke via approved procedure before they reopen. If ambiguity, maintain fence and fail closed. |
 
-**Findings awaiting review:** W/B inventory runtime mapping by Thiện/Sáng/Quân, actual membership provenance for legacy, explicit QA fence mechanism + operator provisioning/revocation approval, auth candidate, and all concurrent/live evidence. Source inventory review COMPLETE for listed Property Java packages at pinned SHA; operational inventory and all targeted tests remain BLOCKED/PENDING or NOT RUN. No change to runtime configuration, code or migration.
+**Findings awaiting review:** W/B inventory runtime mapping by Thiện/Sáng/Quân, actual membership provenance for legacy, explicit QA fence mechanism + operator provisioning/revocation approval, actual Auth runtime scope evidence (source merged, CI green), and all concurrent/live evidence. Source inventory review COMPLETE for listed Property Java packages at pinned SHA; operational inventory and all targeted tests remain BLOCKED/PENDING or NOT RUN. No change to runtime configuration, code or migration.
+
+## 10. Integrated Auth checkpoint and offline QA handoff — 2026-12-25
+
+**Source/CI checkpoint only.** [BE #58](https://github.com/quannguyen240505-ai/Rental_Property_Management_System/pull/58) merged to dev at `49035f1932ab2abe69e747f88f15623bfa754fd2`. [Backend CI #127](https://github.com/quannguyen240505-ai/Rental_Property_Management_System/actions/runs/51751272453) completed SUCCESS, all five jobs green (Build and Unit, Property/Rental/Payment/Billing MySQL). Initial attempt hit Maven Central HTTP 429 in Property job; rerun completed successfully. Diff from BE #57 merge covers five Auth/contract files, no SQL migration or Property/Rental implementation changes. This is not a deployed runtime checkpoint.
+
+- In integrated Auth application.yml, `rental-property-lookup` allows `property.rooms.read` and `property.occupancy-history.read` with audience `property-service`. `WORKLOAD_AUTH_RENTAL_PROPERTY_LOOKUP_ENABLED` defaults false. Registry/OAuth tests cover scope/client separation. Auth registry can allow both scopes, but the history caller MUST request just the exact history scope expected by Property's history authorization; do not infer that a combined-scope token is accepted for history. No token minted or client enabled for this handoff.
+- A01/A02 remain NOT RUN. Once Quân separately approves isolated QA, record actual deployed SHAs, resolved nonsecret flags, redacted client/audience/scope claims and actual endpoint outcomes. No token contents, secret hashes, passwords or production credentials in evidence. Reject wrong client/audience, missing and combined scope at the history boundary as specified by Property contract; do not equate Auth issuance with endpoint authorization.
+- [BE #60](https://github.com/quannguyen240505-ai/Rental_Property_Management_System/pull/60) is the proposed tool implementation, not a replacement for this runbook: `scripts/qa/property_history/manifest.py`, `freeze_drain.py`, tests and README. The checkpoint above passed 64 synthetic Python tests on Linux; real export, independently assessed Rental inventory/projection, deployed writer capture and live QA remain pending. The draft may need syncing and re-review against current dev before acceptance.
+
+### Checklist for handoff before a runtime go/no-go (read-only preparation)
+
+| Gate | Owner | Current evidence / outstanding |
+|---|---|---|
+| Auth source integrated and CI | Quân | PASS #127 at integrated SHA; actual runtime claims still NOT RUN |
+| Property writer source inventory / tooling | Thiện | W01–W19/B01–B07 inventoried at original SHA; 64 synthetic tests; review pending; re-diff against final candidate |
+| Rental inventory and projection | Sáng | Independent writer IDs, actual activation/release ACK and checkout evidence, historical membership completeness; findings pending |
+| Freeze/drain operational evidence | Thiện + Sáng | NOT RUN: actual deployment instance/credentials-scope inventory, continuous no-writer fence, transaction/session/queue/lease/intent observation, controlled restart exclusion |
+| Reconciliation | Thiện + Sáng | NOT RUN: independent initial and repeat read-only manifests, same fixture/run/cutover, both cross-service comparisons and unchanged projection fingerprints |
+| Atomic provisioning/revocation design and execution | Quân + service owners | Separate review and explicit approval required; no mutation authorized |
+| Targeted E2E / runtime decision | Team | NOT RUN; approved isolated fixture, Auth/checkout/Finance prerequisites and controlled transport only |
+
+The offline descriptor checker validates provided evidence references/digests, observed chronology, inventory coverage, reported zero drain counters and repeated reconciliation/fingerprints. It cannot establish artifact authenticity, transaction visibility, no transient writes, historical membership completeness or continuous fence. Even `CONSISTENT_OBSERVATIONS` leaves `runtimeFence=NOT_VERIFIED` and `attestation=NOT_AUTHORIZED`. Do not use an offline success result as mutation approval. No live probes, coverage seeding, DB changes, gate/scheduler changes or production deployment have been performed or authorized by this appendix.
