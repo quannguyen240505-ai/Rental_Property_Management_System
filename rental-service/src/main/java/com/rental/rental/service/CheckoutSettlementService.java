@@ -86,6 +86,9 @@ public class CheckoutSettlementService {
         if (request.checkoutDate().isAfter(todayInVietnam)) {
             throw new IllegalArgumentException("Checkout date cannot be in the future");
         }
+        if (request.checkoutDate().equals(contract.getStartDate()) && !request.usedRoomOnCheckoutDate()) {
+            throw new IllegalArgumentException("Use contract cancellation when checking out on the start date without room usage");
+        }
 
         // Rental records actual handover only. Finance owns all settlement amounts.
         if (settlementRepository.findByContract_Id(contractId).isPresent()) {
