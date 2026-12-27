@@ -107,8 +107,8 @@ public class ContractBillingContextService {
                 if (usedOnCheckoutDate == null) {
                     throw missing("Checkout day usage is unknown");
                 }
-                LocalDate checkoutEndExclusive = usedOnCheckoutDate
-                        ? checkoutDate.plusDays(1) : checkoutDate;
+                LocalDate checkoutEndExclusive = CheckoutBillingCutoff.effectiveEnd(
+                        checkoutDate, usedOnCheckoutDate, contract.getEndDate());
                 billableUntil = min(billableUntil, checkoutEndExclusive);
             }
         }

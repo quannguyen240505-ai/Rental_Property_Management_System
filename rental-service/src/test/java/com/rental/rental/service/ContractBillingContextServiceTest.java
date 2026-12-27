@@ -7,6 +7,8 @@ import com.rental.rental.repository.*;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
@@ -229,7 +231,10 @@ class ContractBillingContextServiceTest {
         assertEquals(LocalDate.of(2026, 2, 28), result.occupants().get(1).occupiedFrom());
     }
     private ContractBillingContextResponse earlyCheckoutContext(Boolean used, LocalDate date) {
-        RentalContract c = contract();
+        return checkoutContext(contract(), used, date);
+    }
+
+    private ContractBillingContextResponse checkoutContext(RentalContract c, Boolean used, LocalDate date) {
         c.setStatus(ContractStatus.ENDED);
         when(contracts.findById(contractId)).thenReturn(Optional.of(c));
         when(rooms.verifiedPropertyId(roomId)).thenReturn(propertyId);
@@ -275,6 +280,19 @@ class ContractBillingContextServiceTest {
         var error = assertThrows(ResponseStatusException.class,
                 () -> earlyCheckoutContext(null, LocalDate.of(2026, 2, 10)));
         assertEquals(409, error.getStatusCode().value());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"2026-02-20, false", "2026-02-20, true", "2026-02-21, false", "2026-02-21, true"})
+    void capsBillingAtContractEndEvenWhenCheckoutRecordsALaterEffectiveEnd(LocalDate date, boolean used) {
+        RentalContract contract = contract();
+        LocalDate end = LocalDate.of(2026, 2, 20);
+        contract.setEndDate(end);
+
+        var context = checkoutContext(contract, used, date);
+
+        assertEquals(end, context.billableUntilExclusive());
+        assertEquals(end, context.occupants().get(0).occupiedToExclusive());
     }
 
     @Test

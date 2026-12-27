@@ -13,7 +13,7 @@ Workload:
 - Method: GET only
 - Existing internal workload gate remains unchanged.
 
-Auth dev does not grant the historical scope by default.
+Auth registers the historical scope for rental-property-lookup only. The workload client remains disabled by default; runtime acceptance and verified coverage are required before enabling historical lookup.
 Real token issuance requires coordinated approval and QA.
 
 ## Response

@@ -117,9 +117,9 @@ class WorkloadClientRegistryTest {
 		assertThat(clients.get("rental-payment-settlement").scopes()).containsExactly("payment.settlements.read");
 
 		assertThat(clients.get("rental-property-lookup").audience()).isEqualTo("property-service");
-		assertThat(clients.get("rental-property-lookup").scopes()).containsExactly("property.rooms.read");
-		assertThat(clients.values()).allSatisfy(client ->
-				assertThat(client.scopes()).doesNotContain("property.occupancy-history.read"));
+		assertThat(clients.get("rental-property-lookup").scopes()).containsExactlyInAnyOrder("property.rooms.read", "property.occupancy-history.read");
+		assertThat(clients.entrySet()).filteredOn(e -> !e.getKey().equals("rental-property-lookup")).allSatisfy(e ->
+				assertThat(e.getValue().scopes()).doesNotContain("property.occupancy-history.read"));
 		assertThat(clients.get("rental-property-lookup").scopes()).doesNotContain(
 				"property.rooms.write", "property.pricing.read");
 
@@ -133,7 +133,7 @@ class WorkloadClientRegistryTest {
 
 
 	@Test
-	void existingEnabledLookupCannotRequestUnregisteredHistoryScope() throws IOException {
+	void existingEnabledLookupCanRequestRegisteredHistoryScope() throws IOException {
 		String secret = "test-only-existing-room-lookup";
 		var environment = new MockEnvironment();
 		new YamlPropertySourceLoader().load("auth defaults", new ClassPathResource("application.yml"))
@@ -145,14 +145,12 @@ class WorkloadClientRegistryTest {
 						client.audience(), client.scopes())));
 		assertThat(enabled.authorize("rental-property-lookup", secret, "property-service",
 				"property.rooms.read").scope()).isEqualTo("property.rooms.read");
-		var error = assertThrows(OAuth2AuthenticationException.class,
-				() -> enabled.authorize("rental-property-lookup", secret, "property-service",
-						"property.occupancy-history.read"));
-		assertThat(error.getError().getErrorCode()).isEqualTo("invalid_scope");
+		assertThat(enabled.authorize("rental-property-lookup", secret, "property-service",
+				"property.occupancy-history.read").scope()).isEqualTo("property.occupancy-history.read");
 	}
 
 	@Test
-	void proposedOccupancyHistoryScopeIsLimitedToTheRentalPropertyLookupClient() {
+	void registeredOccupancyHistoryScopeIsLimitedToTheRentalPropertyLookupClient() {
 		String secret = "test-only-rental-property-lookup";
 		String hash = new BCryptPasswordEncoder(12).encode(secret);
 		var scoped = new WorkloadClientRegistry(Map.of(
