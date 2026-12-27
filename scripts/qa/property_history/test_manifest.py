@@ -425,14 +425,14 @@ class EntryPoint(unittest.TestCase):
             pp.write_text(json.dumps(p), encoding="utf-8")
             rp.write_text(json.dumps(r), encoding="utf-8")
             with patch.object(m.subprocess, "run") as run, contextlib.redirect_stdout(io.StringIO()) as out:
-                status = m.main(["check", "--property", str(pp), "--rental", str(rp)])
+                status = m.main(["check", "--diagnostic", "--property", str(pp), "--rental", str(rp)])
                 run.assert_not_called()
             return status, json.loads(out.getvalue())
 
     def test_check_cli_matching_offline(self):
         status, result = self.run_check(*fixture())
         self.assertEqual(status, 0)
-        self.assertEqual(result["comparison"], "MATCHED_OBSERVATIONS")
+        self.assertEqual(result["comparison"], "DIAGNOSTIC_MATCHED_OBSERVATIONS")
         self.assertEqual(result["attestation"], "NOT_AUTHORIZED")
         self.assertEqual(len(result["inputSha256"]["property"]), 64)
 
@@ -443,6 +443,233 @@ class EntryPoint(unittest.TestCase):
         self.assertEqual(status, 2)
         self.assertIn("MISSING_RENTAL_OCCUPANCY", result["findings"])
         self.assertNotIn(T, json.dumps(result))
+
+
+# Synthetic review adapter. No trusted runtime anchor is created here. Tests
+# exercise the checker against independent immutable archive bytes supplied by
+# the caller, and deliberately synthetic review anchors.
+def review_fixture(archive_bytes, case_number, *, action="CHECK", phase="single", suffix="", after_coverage=None, after_times=None, negative=True, drift=False):
+    import io, zipfile
+    from collections import Counter
+    with zipfile.ZipFile(io.BytesIO(archive_bytes)) as z:
+        base=next(n.rsplit('/',1)[0] for n in z.namelist() if n.startswith(f"fixtures/{case_number:02d}-") and n.endswith("/synthetic-raw.json"))
+        source_bytes=z.read(base+"/synthetic-raw.json")
+        original=m.decode(source_bytes); raw=copy.deepcopy(original)
+        source_trace=m.decode(z.read("synthetic-record-trace.json"))[raw["metadata"]["caseId"]]
+        p=m.decode(z.read(base+"/property-observation.json"));r=m.decode(z.read(base+"/expected-rental.json"))
+        mapping={"version":m.MAPPING_VERSION,"csvSha256":m.sha256(z.read("RENTAL-MAPPING.csv")),"fieldInventorySha256":m.sha256(z.read("synthetic-field-inventory.json")),"transformationSpecSha256":m.sha256(z.read("TRANSFORMATION-SPEC.md"))}
+        clean_orphan = case_number==18 and not negative
+        if clean_orphan:
+            raw["tables"]["Rental"]["checkout_settlements"].pop()
+            r,_=m.derive_rental(raw)
+        if drift:
+            raw["tables"]["Property"]["rooms"][0]["status"]="RESERVED"
+            p["currentRooms"][0]["status"]="RESERVED"
+        if after_times:
+            raw["metadata"]["serviceSnapshots"]=after_times
+            p["extractedAt"]=after_times["Property"];r["extractedAt"]=after_times["Rental"]
+        if after_coverage:
+            p["coverageRows"]=[after_coverage]
+            cols=("property_id","coverage_from","cutover_at","reconciled_at","attestation_id","state")
+            raw["tables"]["Property"]["property_occupancy_coverage"]=[dict(zip(cols,[after_coverage[k] for k in ("propertyId","coverageFrom","cutoverAt","reconciledAt","attestationId","state")]))]
+        meta=raw["metadata"];context={k:meta[k] for k in ("caseId","qaRunId","propertyId","coverageFrom","cutoverAt","serviceSnapshots")}
+        context.update(action=action,phase=phase,descriptorVersion={"CHECK":1,"FREEZE_DRAIN":3,"FIRST_PROVISION":2}[action],sourceCandidates=dict.fromkeys(("Property","Rental"),meta["candidateSha"]),checkerCandidateSha="c"*40,rawProfile="SYNTHETIC_FIRST_AFTER_V1" if after_coverage else "SYNTHETIC_RAW_V1")
+        payloads={}
+        def put(name,data):
+            name=suffix+name;payloads[name]=data;return dict(name=name,sha256=m.sha256(data))
+        raw_bytes=m.canonical_bytes(raw) if after_times or after_coverage or clean_orphan or drift else source_bytes
+        raw_ref=put("raw.json",raw_bytes);p_ref=put("property.json",m.canonical_bytes(p));r_ref=put("rental.json",m.canonical_bytes(r));proof=put("scope.txt",b"synthetic test review only; no independent runtime census")
+        if not after_times and not after_coverage and not clean_orphan and not drift:
+            assert p_ref['sha256']==m.sha256(z.read(base+"/property-observation.json"))
+            assert r_ref['sha256']==m.sha256(z.read(base+"/expected-rental.json"))
+        occurrences=m.validate_raw(raw,context);_,findings=m.derive_rental(raw)
+        try:links=m.linked_candidates(raw,p,r,occurrences) if not findings else {}
+        except m.Invalid:links={}
+        orig={row["recordPointer"]:row for row in source_trace["records"]};trace=[];decisions=[]
+        for ptr,(service,table,index,pk,row) in occurrences.items():
+            prior=orig.get(ptr);prior=prior if prior and prior["rawRecordSha256"]==m.sha256(m.canonical_bytes(row)) else None;old_disposition=prior["disposition"] if prior else None;old_record=prior["recordDisposition"] if prior else None
+            record_findings=sorted(k for k,v in findings.items() if ptr in v)
+            target=links.get(ptr,[])
+            if record_findings: disposition,reason="BLOCKED_RETAIN_RAW","DERIVED_FINDING"
+            elif service=="Property" and table in ("properties","rooms") and (not target or old_record=="RETAIN_RAW_SCOPE_OR_UNRESOLVED"):
+                disposition,reason="SCOPE_INPUT_RETAIN_RAW","SYNTHETIC_SCOPE_INPUT";decisions.append(dict(recordPointer=ptr,classification="SCOPE_INPUT",reasonCode=reason,proofRefs=[proof]))
+            elif target:disposition,reason="LINKED_RETAIN_RAW","FULL_TUPLE_LINKED"
+            else:
+                # For F17/F18 the early digest/omission failure must precede trace
+                # validation. Incomplete trace in this negative harness is allowed
+                # only as a shape-valid submitted object, never as acceptance.
+                disposition,reason="SCOPE_INPUT_RETAIN_RAW","UNVERIFIED_NEGATIVE_FIXTURE"
+            trace.append(dict(service=service,table=table,ordinal=index,recordPointer=ptr,primaryKeyColumn=pk,primaryKey=row[pk],rawRecordSha256=m.sha256(m.canonical_bytes(row)),sourceDisposition=old_disposition,sourceRecordDisposition=old_record,recordDisposition=disposition,reasonCode=reason,links=target,recordFindings=record_findings))
+        counts=dict(rawRecordCount=len(occurrences),traceRecordCount=len(occurrences),rawByTable={service:{table:len(rows) for table,rows in tables.items()} for service,tables in raw["tables"].items()},propertyOccupancyCount=len(p["occupancies"]),propertyOperationCount=len(p["operations"]),propertyCurrentRoomCount=len(p["currentRooms"]),propertyCoverageCount=len(p["coverageRows"]),projectionRowCount=len(r["occupancies"]))
+        common=dict(schemaVersion=1,synthetic=True,normalizedSchemaVersion=1,context=context,mapping=mapping,raw=raw_ref,propertyObservation=p_ref)
+        source=dict(archiveSha256=m.ARCHIVE_SHA,sourceMemberPath=base+"/synthetic-raw.json",sourceMemberSha256=m.sha256(source_bytes),derivative=dict(parentRawSha256=m.sha256(source_bytes),recipeId="synthetic-recheck") if after_times or after_coverage or clean_orphan or drift else None)
+        anchor=dict(common,kind="BE60_REVIEW_ANCHOR",scope=dict(model="SYNTHETIC_PROVEN_EMPTY" if meta["scopeEvidence"]["verifiedEmptyModel"] else "SYNTHETIC_FIXTURE_SCOPE",metadataScopeSha256=m.sha256(m.canonical_bytes(meta["scopeEvidence"])),proofRefs=[proof],decisions=decisions),sourceEvidence=source)
+        anchor_ref=put("anchor.json",m.canonical_bytes(anchor))
+        binding=dict(common,kind="BE60_PROVENANCE_BINDING",reviewAnchor=anchor_ref,rentalProjection=r_ref,rentalFreezeFingerprint=m.fingerprint(r),counts=counts,recordTrace=trace,findings=[dict(code=k,sourcePointers=v) for k,v in findings.items()])
+        if case_number==17 and negative:
+            supplied=m.decode(z.read(base+"/submitted-provenance.json"));binding["raw"]=dict(raw_ref,sha256=supplied["rawBytesSha256"])
+        elif case_number==18 and negative:
+            submitted=z.read(base+"/submitted-rental.json");binding["rentalProjection"]=put("rental.json",submitted);binding["rentalFreezeFingerprint"]=m.fingerprint(m.decode(submitted))
+        name=put("binding.json",m.canonical_bytes(binding))["name"]
+        return payloads,name,anchor_ref["sha256"],context,binding
+
+
+class ProvenanceReviewTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import os
+        path=os.environ.get("BE60_REVIEW_ARCHIVE")
+        if not path:raise unittest.SkipTest("Exact external review archive not supplied; archive regression NOT RUN")
+        cls.archive=Path(path).read_bytes()
+        if m.sha256(cls.archive)!=m.ARCHIVE_SHA:raise AssertionError("wrong review archive")
+
+    def validate(self, case, mutate=None):
+        files,name,anchor,ctx,binding=review_fixture(self.archive,case)
+        if mutate:mutate(files,binding)
+        files[name]=m.canonical_bytes(binding)
+        return m.validate_reconciliation_bundle(files.__getitem__,name,anchor,"c"*40,self.archive,ctx)
+
+    def test_r01_fixture17_digest(self):
+        with self.assertRaisesRegex(m.Invalid,"^RAW_SHA256_MISMATCH$"):self.validate(17)
+
+    def test_r02_fixture18_omission(self):
+        with self.assertRaisesRegex(m.Invalid,"^ANOMALY_NOT_CARRIED_FORWARD:ORPHAN_RENTAL_CHECKOUT$"):self.validate(18)
+
+    def test_r05_raw_bytes_changed(self):
+        with self.assertRaisesRegex(m.Invalid,"^RAW_SHA256_MISMATCH$"):
+            self.validate(1,lambda files,b:files.__setitem__(b['raw']['name'],files[b['raw']['name']]+b'\n'))
+
+    def test_r06_projection_bytes_changed(self):
+        with self.assertRaisesRegex(m.Invalid,"^PROJECTION_SHA256_MISMATCH$"):
+            self.validate(1,lambda files,b:files.__setitem__(b['rentalProjection']['name'],files[b['rentalProjection']['name']]+b'\n'))
+
+    def test_r09_wrong_fingerprint(self):
+        with self.assertRaisesRegex(m.Invalid,"^FINGERPRINT_MISMATCH$"):
+            self.validate(1,lambda files,b:b.__setitem__('rentalFreezeFingerprint','0'*64))
+
+    def test_r09_wrong_count(self):
+        with self.assertRaisesRegex(m.Invalid,"^COUNTS_MISMATCH$"):
+            self.validate(1,lambda files,b:b['counts'].__setitem__('projectionRowCount',999))
+
+    def test_r14_clean_first_two(self):
+        for case in (1,2):
+            with self.subTest(case=case):self.assertEqual(self.validate(case)[3]['comparison'],'MATCHED_OBSERVATIONS')
+
+    def test_r16_empty_proof(self):
+        self.assertEqual(self.validate(8)[3]['comparison'],'MATCHED_OBSERVATIONS')
+
+    def run_cli(self,case,mutate=None):
+        files,name,anchor,ctx,binding=review_fixture(self.archive,case)
+        if mutate:mutate(files,binding)
+        files[name]=m.canonical_bytes(binding)
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            for key,value in files.items():(root/key).write_bytes(value)
+            archive=root/"review.zip";archive.write_bytes(self.archive)
+            args=["check","--bundle",temp,"--binding",name,"--anchor-sha256",anchor,"--checker-candidate","c"*40,"--review-archive",str(archive)]
+            out,err=io.StringIO(),io.StringIO()
+            with contextlib.redirect_stdout(out),contextlib.redirect_stderr(err):code=m.main(args)
+            return code,out.getvalue(),err.getvalue()
+
+    def test_r01_r02_actual_cli_exit(self):
+        for case,reason in ((17,"RAW_SHA256_MISMATCH"),(18,"ANOMALY_NOT_CARRIED_FORWARD:ORPHAN_RENTAL_CHECKOUT")):
+            with self.subTest(case=case):
+                code,out,err=self.run_cli(case);self.assertEqual(code,2);self.assertEqual(out,"");self.assertIn(reason,err)
+
+    def test_r01_r02_corrected_controls(self):
+        import zipfile,io
+        files,name,pin,ctx,b=review_fixture(self.archive,17,negative=False)
+        self.assertEqual(m.validate_reconciliation_bundle(files.__getitem__,name,pin,"c"*40,self.archive,ctx)[3]["comparison"],"MATCHED_OBSERVATIONS")
+        def restore(files,b):
+            with zipfile.ZipFile(io.BytesIO(self.archive)) as z:
+                expected=z.read("fixtures/18-projection-omits-anomaly/expected-rental.json")
+            files[b["rentalProjection"]["name"]]=expected;b["rentalProjection"]["sha256"]=m.sha256(expected);b["rentalFreezeFingerprint"]=m.fingerprint(m.decode(expected))
+        with self.assertRaisesRegex(m.Invalid,"^RENTAL_REPORTED_BLOCKERS:ORPHAN_RENTAL_CHECKOUT$"):
+            self.validate(18,restore)
+
+
+    def test_r03_missing_raw(self):
+        with self.assertRaisesRegex(m.Invalid,"BINDING_SCHEMA"):
+            self.validate(1,lambda files,b:b.pop("raw"))
+        code,out,err=self.run_cli(1,lambda files,b:files.pop(b["raw"]["name"]));self.assertEqual(code,2);self.assertEqual(out,"")
+
+    def test_r04_missing_independent_pin(self):
+        files,name,pin,ctx,b=review_fixture(self.archive,1)
+        with self.assertRaisesRegex(m.Invalid,"TRUSTED_ANCHOR_REQUIRED"):
+            m.validate_reconciliation_bundle(files.__getitem__,name,None,"c"*40,self.archive,ctx)
+        with contextlib.redirect_stderr(io.StringIO()):self.assertEqual(m.main(["check","--property","unused","--rental","unused"]),2)
+
+    def test_r07_rehash_cannot_self_authorize(self):
+        def mutate(files,b):
+            raw=m.decode(files[b["raw"]["name"]]);raw["tables"]["Rental"]["checkout_settlements"].pop()
+            files[b["raw"]["name"]]=m.canonical_bytes(raw);b["raw"]["sha256"]=m.sha256(files[b["raw"]["name"]])
+            anchor=m.decode(files[b["reviewAnchor"]["name"]]);anchor["raw"]=b["raw"]
+            files[b["reviewAnchor"]["name"]]=m.canonical_bytes(anchor);b["reviewAnchor"]["sha256"]=m.sha256(files[b["reviewAnchor"]["name"]])
+        with self.assertRaisesRegex(m.Invalid,"TRUSTED_ANCHOR_MISMATCH"):self.validate(18,mutate)
+
+    def test_r08_duplicate_trace_replaces_ordinal(self):
+        def mutate(files,b):b["recordTrace"][0]=copy.deepcopy(b["recordTrace"][1])
+        with self.assertRaisesRegex(m.Invalid,"RAW_TRACE_MULTIPLICITY"):self.validate(1,mutate)
+
+    def test_r09_schema_type_and_property_digest(self):
+        mutations=[(lambda f,b:b["counts"].__setitem__("rawRecordCount",True),"BINDING_SCHEMA"),(lambda f,b:b.__setitem__("unexpected",True),"BINDING_SCHEMA"),(lambda f,b:b["propertyObservation"].__setitem__("sha256","0"*64),"ANCHOR_BINDING_MISMATCH")]
+        for mutation,code in mutations:
+            with self.subTest(code=code),self.assertRaisesRegex(m.Invalid,code):self.validate(1,mutation)
+
+    def test_r10_dangling_and_wrong_link(self):
+        for pointer in ("/occupancies/999","/operations/0"):
+            def mutate(files,b):
+                trace=next(x for x in b["recordTrace"] if any(l["view"]=="Rental" for l in x["links"]))
+                link=next(l for l in trace["links"] if l["view"]=="Rental");link["pointer"]=pointer
+            with self.subTest(pointer=pointer),self.assertRaisesRegex(m.Invalid,"TRACE_LINK_MISMATCH"):self.validate(1,mutate)
+        with self.assertRaisesRegex(m.Invalid,"RAW_TRACE_IDENTITY"):
+            self.validate(1,lambda f,b:b["recordTrace"][0].__setitem__("rawRecordSha256","0"*64))
+        def wrong_existing(files,b):
+            link=next(l for t in b["recordTrace"] for l in t["links"] if l["view"]=="Rental" and l["pointer"]=="/occupancies/0")
+            link["pointer"]="/occupancies/1"
+        with self.assertRaisesRegex(m.Invalid,"TRACE_LINK_MISMATCH"):self.validate(7,wrong_existing)
+
+    def test_r11_unresolved_cannot_be_out_of_scope(self):
+        def mutate(files,b):
+            trace=next(t for t in b["recordTrace"] if t["sourceRecordDisposition"]=="RETAIN_RAW_SCOPE_OR_UNRESOLVED")
+            trace["recordDisposition"]="OUTSIDE_COMPARISON_RETAIN_RAW"
+        with self.assertRaisesRegex(m.Invalid,"RECORD_DISPOSITION_MISMATCH"):self.validate(1,mutate)
+
+    def test_r12_pinned_schema_mapping_and_versions(self):
+        for key,value in (("schemaVersion",2),("normalizedSchemaVersion",2),("mapping",{})):
+            with self.subTest(key=key),self.assertRaisesRegex(m.Invalid,"BINDING_SCHEMA"):
+                self.validate(1,lambda f,b:b.__setitem__(key,value))
+
+    def test_r13_context_pins(self):
+        files,name,pin,ctx,b=review_fixture(self.archive,1)
+        for key,value in (("qaRunId","wrong"),("propertyId","00000000-0000-0000-0000-000000000099"),("coverageFrom","2026-11-02T00:00:00.000001Z"),("phase","after"),("serviceSnapshots",{}),("sourceCandidates",{})):
+            with self.subTest(key=key),self.assertRaisesRegex(m.Invalid,"CONTEXT_BINDING_MISMATCH"):
+                m.validate_reconciliation_bundle(files.__getitem__,name,pin,"c"*40,self.archive,dict(ctx,**{key:value}))
+        with self.assertRaisesRegex(m.Invalid,"CONTEXT_BINDING_MISMATCH"):
+            m.validate_reconciliation_bundle(files.__getitem__,name,pin,"d"*40,self.archive,ctx)
+
+    def test_r15_empty_and_unresolved(self):
+        for case,reason in ((9,"UNPROVEN_EMPTY_MEMBERSHIP"),(10,"OCCUPY_ACK_NOT_RECONCILED"),(11,"UNKNOWN_OCCUPY_OUTCOME"),(13,"LEGACY_HANDOVER_UNKNOWN")):
+            with self.subTest(case=case),self.assertRaisesRegex(m.Invalid,reason):self.validate(case)
+
+    def test_r32_original_twenty_fixtures_projection_and_gate(self):
+        import zipfile,io
+        with zipfile.ZipFile(io.BytesIO(self.archive)) as z:
+            index=m.decode(z.read("fixtures/index.json"))["cases"]
+            for i,case in enumerate(index,1):
+                root="fixtures/"+case["caseId"]+"/"
+                view,_=m.derive_rental(m.decode(z.read(root+"synthetic-raw.json")))
+                self.assertEqual(m.canonical_bytes(view),z.read(root+"expected-rental.json"))
+                with self.subTest(case=i):
+                    if case["expectedCheckerExit"]==0 and i not in (17,18):self.assertEqual(self.validate(i)[3]["comparison"],"MATCHED_OBSERVATIONS")
+                    else:
+                        with self.assertRaises(m.Invalid):self.validate(i)
+
+    def test_r33_bad_json_and_unsafe_path(self):
+        for raw in (b'{"x":1,"x":2}',b'{"x":NaN}',b'\xff',b'{'):
+            with self.subTest(raw=raw),self.assertRaises(m.Invalid):m.decode(raw)
+        with tempfile.TemporaryDirectory() as temp:
+            with self.assertRaisesRegex(m.Invalid,"ARTIFACT_NAME"):m.artifact_reader(temp)("../escape.json")
 
 
 if __name__ == "__main__":

@@ -88,14 +88,14 @@ Projection requirements:
 ## Offline checker
 
 ```powershell
-py -3 scripts/qa/property_history/manifest.py check `
+py -3 scripts/qa/property_history/manifest.py check --diagnostic `
   --property 'F:\Rental_Workspace\Evidence\Property_V14_Runtime_Acceptance\property.json' `
   --rental 'F:\Rental_Workspace\Evidence\Property_V14_Runtime_Acceptance\rental.json'
 ```
 
 No DB or network connection. Compares metadata, identity, both occupancy sets, ACK cardinality/identity/timestamp, microseconds, operation IDs, room status/open occupancy, duplicate IDs, overlap, existing coverage, checkout evidence, post-cutover writes and reported blockers. Matching JSON copies may still hide identical omissions. Any legacy gap, unknown membership or incomplete evidence remains outside automatic approval.
 
-Exit 0 means MATCHED_OBSERVATIONS only. Exit 2 means malformed/unsafe input, discrepancy, or export failure. Report lists code/count and input SHA256, not raw identities. Every successful comparison includes attestation=NOT_AUTHORIZED and mandatoryUnverified: historical membership completeness, all writer fence/drain, snapshot provenance/no drift, candidate/operator approval. No output is a token or authorization to provision, including an empty matched manifest.
+Legacy diagnostic exit 0 means DIAGNOSTIC_MATCHED_OBSERVATIONS only; acceptance=NOT_ACCEPTED. Exit 2 means malformed/unsafe input, discrepancy, or export failure. Report lists code/count and input SHA256, not raw identities. Every successful comparison includes attestation=NOT_AUTHORIZED and mandatoryUnverified: historical membership completeness, all writer fence/drain, snapshot provenance/no drift, candidate/operator approval. No output is a token or authorization to provision, including an empty matched manifest.
 
 ## Review/testing
 
@@ -115,22 +115,22 @@ Run both synthetic suites (Python 3.10+, no services):
 py -3 -m unittest discover -s scripts/qa/property_history -p 'test_*.py' -v
 ```
 
-Future offline review of an existing restricted F: evidence bundle:
+Legacy diagnostic only (v2 descriptor; no acceptance):
 
 ```powershell
-py -3 scripts/qa/property_history/freeze_drain.py --bundle 'F:\Rental_Workspace\Evidence\Property_V14_Runtime_Acceptance_<runId>' --descriptor descriptor.json
+py -3 scripts/qa/property_history/freeze_drain.py --bundle 'F:\Rental_Workspace\Evidence\Property_V14_Runtime_Acceptance_<runId>' --descriptor descriptor.json --diagnostic
 ```
 
-Descriptor v2 contract (supersedes v1; reject old descriptors) (all evidence files are flat, existing files in the bundle; no external paths; no actual secrets or personal data in review artifacts):
+Descriptor v3 contract (v2 is diagnostic only) (all evidence files are flat, existing files in the bundle; no external paths; no actual secrets or personal data in review artifacts):
 
 | Field | Required content |
 |---|---|
-| schemaVersion, qaRunId, propertyId | 2; approved run ID; canonical synthetic fixture UUID |
+| schemaVersion, qaRunId, propertyId | 3; approved run ID; canonical synthetic fixture UUID |
 | candidateShas | Property, Rental, Auth keys with exact 40-hex reviewed SHAs; compare separately against deployment and CI |
 | coverageFrom, cutoverAt, fenceStartedAt | UTC Z, microsecond precision or less |
 | artifacts | Filename → SHA256 of exact bytes (64 lowercase hex); include all referenced files; maximum 256 files, 32 MiB each; descriptor not included |
 | inventory | Property and Rental entries, each with writerIds (unique IDs) and reviewEvidence (nonempty artifact filename array) |
-| phases | before and after; each contains observedAt and services (Property and Rental), as specified below |
+| phases | before and after; each contains observedAt, binding (flat artifact filename), and services (Property and Rental), as specified below |
 
 Property writer IDs must include W01–W19 and B01–B07 from BE #59, plus any discovered paths. Rental inventory IDs must be provided independently by Sáng and include H01–H15 and B01–B12 from his reviewed BE #59 findings, plus newly discovered paths. IDs are service-qualified (Property B01 is not Rental B01). For each phase and service, provide:
 
@@ -148,17 +148,17 @@ Exit 0 = CONSISTENT_OBSERVATIONS only; exit 2 = BLOCKED. Output always leaves ru
 `postcondition.py` is a **separate read-only checker** for captured before/after artifacts, not an implementation of first provision or revoke. It does not connect to MySQL, read real data unless explicitly pointed to existing files, create a coverage row, change state, verify authorization, or grant permission to run a mutation. Do not execute runtime operations to obtain examples. BE #61 remains a separate design review.
 
 The expected transition descriptor contains exactly:
-- schemaVersion = 1, action = FIRST_PROVISION or REVOKE, qaRunId, canonical propertyId, attemptedAt (reported UTC Z instant between initial and final observations).
+- schemaVersion = 2 for FIRST_PROVISION; 1 for independent REVOKE, action = FIRST_PROVISION or REVOKE, qaRunId, canonical propertyId, attemptedAt (reported UTC Z instant between initial and final observations).
 - expectedCoverage = exact intended final six-field V14 row: propertyId, coverageFrom, cutoverAt, reconciledAt, attestationId (canonical UUID), state. FIRST_PROVISION requires VERIFIED; REVOKE requires REVOKED and unchanged original ID and timestamps.
 - beforeSha256 = exact raw-byte SHA256 map keyed by propertyBefore and (only for FIRST_PROVISION) rentalBefore. Digest binding is not a signature or approval. Descriptor and snapshots must come from independently reviewed, restricted evidence.
 
-Future offline invocation only after approved evidence capture; placeholders are existing file paths, not actual runtime commands:
+Legacy FIRST_PROVISION diagnostic only; descriptor v1 (placeholders are existing file paths):
 
 ```powershell
-py -3 scripts/qa/property_history/postcondition.py --expected '<expected-transition.json>' --property-before '<property-before.json>' --property-after '<property-after.json>' --rental-before '<rental-before.json>' --rental-after '<rental-after.json>'
+py -3 scripts/qa/property_history/postcondition.py --diagnostic --expected '<expected-transition.json>' --property-before '<property-before.json>' --property-after '<property-after.json>' --rental-before '<rental-before.json>' --rental-after '<rental-after.json>'
 ```
 
-For REVOKE omit both Rental arguments: only the Property coverage transition and unchanged Property projection are checked; downstream safety must be separately reviewed. An existing inconsistent business ledger is not in itself a reason for this observation checker to require successful reconciliation before revocation. A malformed or missing original coverage row may block this checker; that is not an instruction to delay a safety incident response. Maintain the approved fence and escalate. No support for re-attestation, missing-row revoke, or claiming a new transition when already revoked.
+For REVOKE use its v1 descriptor, omit --diagnostic and both Rental arguments: only the Property coverage transition and unchanged Property projection are checked; downstream safety must be separately reviewed. An existing inconsistent business ledger is not in itself a reason for this observation checker to require successful reconciliation before revocation. A malformed or missing original coverage row may block this checker; that is not an instruction to delay a safety incident response. Maintain the approved fence and escalate. No support for re-attestation, missing-row revoke, or claiming a new transition when already revoked.
 
 First provision checks the original empty coverage and clean initial reconciliation, exact intended final row, unchanged complete **observed** Property/Rental projections (conservative exact order/representation), and final reconciliation with only the separately verified expected coverage delta removed for purposes of business projection comparison. It does not weaken the existing first-provision checker or suppress ledger fields. Revocation checks the exact original VERIFIED row and same row REVOKED, plus unchanged Property observed business snapshot. Both actions validate the QA Property target, same run and identity, initial artifact hashes, UTC observation ordering and exact coverage boundaries. No assumption that snapshot metadata proves actual DB provenance.
 
@@ -166,8 +166,45 @@ Exit 0 = EXPECTED_TRANSITION_OBSERVED only; exit 2 = BLOCKED. Output always decl
 
 ## Rental review alignment (Sáng, BE #59 comment 8060691503)
 
-Source review inventory: Rental H01–H15/B01–B12, Property W01–W19/B01–B07. Descriptor v2 explicitly requires both inventories and additional drain counters. A DB-only drain is insufficient: Rental activation can persist PENDING before outbound client checks, H15 Finance Completion persists RELEASE intent independent of scheduler, and local ACK can arrive after Property commit. Both owners must demonstrate disposition across those boundaries. Recipient lookup returned before revoke can still reach snapshot complete while the lease is valid; fence/drain or approved isolation of delivery work is required. Offline checks neither enforce nor prove those controls.
+Source review inventory: Rental H01–H15/B01–B12, Property W01–W19/B01–B07. Descriptor v3 explicitly requires both inventories and additional drain counters. A DB-only drain is insufficient: Rental activation can persist PENDING before outbound client checks, H15 Finance Completion persists RELEASE intent independent of scheduler, and local ACK can arrive after Property commit. Both owners must demonstrate disposition across those boundaries. Recipient lookup returned before revoke can still reach snapshot complete while the lease is valid; fence/drain or approved isolation of delivery work is required. Offline checks neither enforce nor prove those controls.
 
-The Rental raw manifest specification is **not** a drop-in replacement for the current v1 normalized projection accepted by this checker. Raw evidence proposed by Sáng has service=rental-service, contracts, activations, checkouts, financeCompletions, releases, historicalMembershipEvidence, exceptions/completeness and provenance metadata. Keep that independent original artifact and digest; a separately reviewed deterministic projection into service=Rental / occupancies / blockingFindings is needed. Do not just rename service, discard exceptions, infer property from the current room or create synthetic ACKs. The normalized occupancy and operation IDs/times must come from durable evidence; checkout date is local billing date, handedOverAt is UTC actual handover. PENDING/AWAITING with uncertain outcome, legacy, unmapped scope and incomplete verified-empty evidence remain blockers until disposition is reviewed. The current precheck deliberately rejects unresolved pending even where runtime resolver can read a valid PENDING case. No raw-to-projection adapter, real Rental export, independent historical universe proof, QA3307/3308 live test or production mutation is delivered by this update.
+The Rental raw manifest specification is **not** a drop-in replacement for the current v1 normalized projection accepted by this checker. Raw evidence proposed by Sáng has service=rental-service, contracts, activations, checkouts, financeCompletions, releases, historicalMembershipEvidence, exceptions/completeness and provenance metadata. Keep that independent original artifact and digest; a separately reviewed deterministic projection into service=Rental / occupancies / blockingFindings is needed. Do not just rename service, discard exceptions, infer property from the current room or create synthetic ACKs. The normalized occupancy and operation IDs/times must come from durable evidence; checkout date is local billing date, handedOverAt is UTC actual handover. PENDING/AWAITING with uncertain outcome, legacy, unmapped scope and incomplete verified-empty evidence remain blockers until disposition is reviewed. The current precheck deliberately rejects unresolved pending even where runtime resolver can read a valid PENDING case. The adapter added below handles only the reviewed synthetic raw envelope. No real Rental export, independent historical universe proof, QA3307/3308 live test or production mutation is delivered by this update.
 
 Sáng's checkout BE #62 fixes future local dates while preserving actual UTC handover; still requires review, merge and integrated candidate CI. Verify Rental ACK JDBC Timestamp round-trip independently against Property UTC microseconds; checkout unit/timezone tests do not prove this. P01/P03/E02 latch and positive empty-proof scenarios remain NOT RUN.
+
+
+## BE #60 synthetic provenance acceptance (contract v0.2)
+
+This is an **offline synthetic-only** checker. No production schema/exporter, historical census, actual UTC DB round-trip, runtime fence/drain, role promotion, Finance integration acceptance, VERIFIED provisioning or live E2E is established by this code. All positive results are observation-only. The read-only Property exporter above is unchanged.
+
+Binding schema v1 is the approved `BE60_Provenance_Binding_v1_Proposal.schema.json` (SHA256 `c83c7832dcdb5720efcef8920d5ca52a6d46690a942e472581ab2cbd163eebfa`). Exact schema definitions and observed synthetic inventory are embedded as data in `manifest.py` for the stdlib checker, not a new repository file. Normalized v1 and mapping `rental-v14-projection-review-v1` are unchanged. The reviewed CSV, field inventory, transformation specification and source members are checked against the exact original handoff ZIP (SHA256 `7b56c256b7854189662588445ec76cc5fb59d93af7bab7de72efe15a660de6c7`); it is not copied into Git. The archive is supplied by the reviewer outside the source tree. Test-created anchors are explicitly simulated; they are not reviewer authorization or runtime census evidence.
+
+The independent review owner supplies expected anchor SHA256 and expected checker candidate out of band, not from the submitted binding or descriptor. The `BE60_REVIEW_ANCHOR` document binds context, raw and Property bytes, scope decisions/proof refs, mapping pins and original archive/member or derivative parent. `BE60_PROVENANCE_BINDING` binds the same context/pins plus projected bytes, fingerprint, all counts, trace and findings. `--anchor-sha256` is the external expected digest; do not calculate it from an untrusted submitted anchor to make a failed run pass. SHA256 pins compare exact bytes; they are not a signature or authentication mechanism. Independent reviewer distribution and approvals remain operational responsibilities.
+
+The shared validator reads bounded files once, rejects unknown shape/invalid types, checks raw digest before raw decode, verifies archive/member and mapping, reconstructs both views, compares exact Rental bytes and fingerprint, then checks multiplicity, source labels, per-occurrence raw key/digest, exact independently reconstructed link graph, causal/identity and scope decision proof refs. No unknown/outside-conversion is inferred: current synthetic scope-only support is deliberately limited to Property property/room census with reviewed proof; all other unresolved/unmapped scope decisions block. `FULL_TUPLE_LINKED` denotes the exact reconstructed graph link, not a runtime attestation. Blocked finding codes are preserved; F17 = `RAW_SHA256_MISMATCH`; F18 = `ANOMALY_NOT_CARRIED_FORWARD:ORPHAN_RENTAL_CHECKOUT` even after projection rehash. Both exit 2, with no success report. An unchanged rejected projection may still preserve correct underlying findings.
+
+Synthetic CLI acceptance (Linux example; placeholders are independently reviewed values):
+
+```sh
+python3 -B scripts/qa/property_history/manifest.py check --bundle '<bundle>' --binding binding.json --anchor-sha256 '<trusted-anchor-sha256>' --checker-candidate '<reviewed-checker-sha>' --review-archive '<original-handoff-zip>'
+```
+
+Freeze v3 uses independent before/after binding artifacts in the descriptor registry (including scope proof artifacts). The independent trusted pins are not in that registry:
+
+```sh
+python3 -B scripts/qa/property_history/freeze_drain.py --bundle '<bundle>' --descriptor descriptor.json --before-anchor-sha256 '<trusted-before-sha>' --after-anchor-sha256 '<trusted-after-sha>' --checker-candidate '<reviewed-checker-sha>' --review-archive '<original-handoff-zip>'
+```
+
+First-provision v2 adds `beforeBinding` (name/sha256) to the exact expected descriptor. Independently sealed after receipt v1 contains exactly schemaVersion, action=FIRST_PROVISION_AFTER_RECEIPT, expectedDescriptorSha256, afterBinding (name/sha256), afterSha256 (propertyAfter/rentalAfter). Seal after capture, distribute its exact digest independently and bind exact before intent, after artifacts, run/property/window/candidate and phase. The after coverage row is validated against the expected row before the derived business-only view excludes it. Stale/cross-context receipts and phase reuse are rejected; identical offline reruns can be reproduced because this stateless checker does not maintain a consumed-receipt registry. Do not treat this as runtime anti-replay or commit authorization. REVOKE remains independent v1 observation.
+
+```sh
+python3 -B scripts/qa/property_history/postcondition.py --bundle '<bundle>' --expected expected.json --expected-sha256 '<trusted-expected-sha>' --after-receipt receipt.json --after-receipt-sha256 '<trusted-after-receipt-sha>' --before-anchor-sha256 '<trusted-before-anchor-sha>' --after-anchor-sha256 '<trusted-after-anchor-sha>' --checker-candidate '<reviewed-checker-sha>' --review-archive '<original-handoff-zip>'
+```
+
+Regression command, using the exact original external synthetic review ZIP:
+
+```sh
+BE60_REVIEW_ARCHIVE='<original-handoff-zip>' python3 -B -m unittest discover -s scripts/qa/property_history -p 'test_*.py' -v
+```
+
+Without `BE60_REVIEW_ARCHIVE`, the archive-dependent scenario classes are reported skipped, not PASS. The existing root `scripts/qa` CI discovery does not discover these nested tests. Full nested CI requires an approved workflow change and an authorized way to supply the pinned archive to CI. Neither is smuggled into the seven-file change. Local synthetic results do not stand in for that CI evidence, targeted Rental–Billing compatibility or live E2E.

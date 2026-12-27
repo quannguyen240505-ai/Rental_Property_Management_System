@@ -21,7 +21,7 @@ class FreezeDryRun(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.p, self.r = fixture()
-        self.d = dict(schemaVersion=f.DESCRIPTOR_VERSION, qaRunId="qa-synthetic", propertyId=P,
+        self.d = dict(schemaVersion=2, qaRunId="qa-synthetic", propertyId=P,
                       candidateShas={"Property": "a"*40, "Rental": "b"*40, "Auth": "c"*40},
                       coverageFrom=FROM, cutoverAt=CUT, fenceStartedAt=FENCE,
                       artifacts={}, inventory={}, phases={})
@@ -54,7 +54,7 @@ class FreezeDryRun(unittest.TestCase):
 
     def run_check(self):
         (self.root / "descriptor.json").write_text(json.dumps(self.d), encoding="utf-8")
-        return f.inspect(self.root, "descriptor.json")
+        return f.inspect(self.root, "descriptor.json", diagnostic=True)
 
     def phase(self, when="after", svc="Property"):
         return self.d["phases"][when]["services"][svc]
@@ -65,7 +65,7 @@ class FreezeDryRun(unittest.TestCase):
 
     def test_consistent_is_never_authorization(self):
         out = self.run_check()
-        self.assertEqual(out["result"], "CONSISTENT_OBSERVATIONS")
+        self.assertEqual(out["result"], "DIAGNOSTIC_CONSISTENT_OBSERVATIONS")
         self.assertEqual(out["runtimeFence"], "NOT_VERIFIED")
         self.assertEqual(out["drain"], "NOT_VERIFIED")
         self.assertEqual(out["attestation"], "NOT_AUTHORIZED")
@@ -183,6 +183,70 @@ class FreezeDryRun(unittest.TestCase):
     def test_extra_writer_requires_observation(self):
         self.d["inventory"]["Property"]["writerIds"].append("W-new")
         self.blocked("WRITER_COVERAGE")
+
+
+class BoundFreezeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import os
+        from test_manifest import m
+        path=os.environ.get("BE60_REVIEW_ARCHIVE")
+        if not path:raise unittest.SkipTest("Exact external review archive not supplied")
+        cls.archive=Path(path).read_bytes()
+
+    def bundle(self,case=1,negative_phase=None,drift=False):
+        from test_manifest import review_fixture
+        temp=tempfile.TemporaryDirectory();self.addCleanup(temp.cleanup);root=Path(temp.name)
+        files={};anchors={};phases={};inventory={}
+        def put(name,raw):files[name]=raw
+        for service,ids in (("Property",f.PROPERTY_REQUIRED),("Rental",f.RENTAL_REQUIRED)):
+            note=service+"-inventory.txt";put(note,b"synthetic inventory");inventory[service]=dict(writerIds=sorted(ids),reviewEvidence=[note])
+        for phase in ("before","after"):
+            times={"Property":"2026-11-03T00:03:00.000000Z","Rental":"2026-11-03T00:04:00.000000Z"} if phase=="after" else None
+            part,bname,pin,ctx,binding=review_fixture(self.archive,case,action="FREEZE_DRAIN",phase=phase,suffix=phase+"-",after_times=times,negative=(phase==negative_phase),drift=drift and phase=="after")
+            files.update(part);anchors[phase]=pin;services={}
+            for service,role in (("Property","propertyObservation"),("Rental","rentalProjection")):
+                note=phase+"-"+service+"-drain.txt";put(note,b"synthetic drain")
+                services[service]=dict(writerObservations={i:dict(outcome="BLOCKED_OR_ISOLATED",evidence=[note]) for i in inventory[service]["writerIds"]},drainCounters=dict.fromkeys(f.COUNTERS,0),drainEvidence=[note],manifest=binding[role]["name"])
+            phases[phase]=dict(observedAt="2026-11-02T23:59:00.000000Z" if phase=="before" else "2026-11-03T00:05:00.000000Z",services=services,binding=bname)
+        d=dict(schemaVersion=3,qaRunId=ctx["qaRunId"],propertyId=ctx["propertyId"],candidateShas=dict(ctx["sourceCandidates"],Auth="c"*40),coverageFrom=ctx["coverageFrom"],cutoverAt=ctx["cutoverAt"],fenceStartedAt="2026-11-02T23:50:00.000000Z",inventory=inventory,phases=phases,artifacts={k:f.digest(v) for k,v in files.items()})
+        for k,v in files.items():(root/k).write_bytes(v)
+        (root/"descriptor.json").write_bytes(m.canonical_bytes(d))
+        return root,anchors,d
+
+    def run_case(self,case=1,phase=None):
+        root,anchors,_=self.bundle(case,phase)
+        return f.inspect(root,"descriptor.json",trusted_anchors=anchors,checker_sha="c"*40,archive_bytes=self.archive)
+
+    def test_r17_before_raw_mismatch(self):
+        with self.assertRaisesRegex(m.Invalid,"^RAW_SHA256_MISMATCH$"):self.run_case(17,"before")
+
+    def test_r18_after_raw_mismatch(self):
+        with self.assertRaisesRegex(m.Invalid,"^RAW_SHA256_MISMATCH$"):self.run_case(17,"after")
+
+    def test_r19_before_omission(self):
+        with self.assertRaisesRegex(m.Invalid,"^ANOMALY_NOT_CARRIED_FORWARD:ORPHAN_RENTAL_CHECKOUT$"):self.run_case(18,"before")
+
+    def test_r20_after_omission(self):
+        with self.assertRaisesRegex(m.Invalid,"^ANOMALY_NOT_CARRIED_FORWARD:ORPHAN_RENTAL_CHECKOUT$"):self.run_case(18,"after")
+
+    def test_r21_missing_phase_anchor(self):
+        root,anchors,_=self.bundle();del anchors["before"]
+        with self.assertRaisesRegex(m.Invalid,"TRUSTED_PHASE_ANCHORS_REQUIRED"):f.inspect(root,"descriptor.json",trusted_anchors=anchors,checker_sha="c"*40,archive_bytes=self.archive)
+
+    def test_r22_bound_phases(self):
+        self.assertEqual(self.run_case()["result"],"CONSISTENT_OBSERVATIONS")
+
+    def test_r23_individually_valid_but_manifest_drift(self):
+        root,anchors,_=self.bundle(drift=True)
+        with self.assertRaisesRegex(m.Invalid,"^MANIFEST_DRIFT$"):
+            f.inspect(root,"descriptor.json",trusted_anchors=anchors,checker_sha="c"*40,archive_bytes=self.archive)
+
+    def test_r33_malformed_phase_binding(self):
+        root,anchors,d=self.bundle();name=d["phases"]["after"]["binding"]
+        bad=b'{"x":0,"x":1}';(root/name).write_bytes(bad);d["artifacts"][name]=f.digest(bad);(root/"descriptor.json").write_bytes(m.canonical_bytes(d))
+        with self.assertRaisesRegex(m.Invalid,"DUPLICATE_JSON_KEY"):
+            f.inspect(root,"descriptor.json",trusted_anchors=anchors,checker_sha="c"*40,archive_bytes=self.archive)
 
 
 if __name__ == "__main__":

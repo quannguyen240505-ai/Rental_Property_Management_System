@@ -38,7 +38,7 @@ class TransitionTests(unittest.TestCase):
         self.expected["beforeSha256"] = {k: h for k, (_, h) in self.pack().items() if k.endswith("Before")}
 
     def check(self):
-        return pc.check_transition(self.expected, self.pack())
+        return pc.check_transition(self.expected, self.pack(), diagnostic=self.expected["action"]=="FIRST_PROVISION")
 
     def blocked(self, code):
         with self.assertRaisesRegex(m.Invalid, code):
@@ -56,7 +56,7 @@ class TransitionTests(unittest.TestCase):
 
     def test_provision_observed_never_authorization(self):
         out = self.check()
-        self.assertEqual(out["result"], "EXPECTED_TRANSITION_OBSERVED")
+        self.assertEqual(out["result"], "DIAGNOSTIC_EXPECTED_TRANSITION_OBSERVED")
         for k in ("runtimeFence", "commitProvenance", "deliverySafety"):
             self.assertEqual(out[k], "NOT_VERIFIED")
         self.assertEqual(out["attestation"], "NOT_AUTHORIZED")
@@ -178,7 +178,7 @@ class TransitionTests(unittest.TestCase):
             before = {f.name: f.read_bytes() for f in root.iterdir()}
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
-                rc = pc.main(["--expected", str(descriptor),
+                rc = pc.main(["--diagnostic", "--expected", str(descriptor),
                               "--property-before", str(pairs["propertyBefore"]),
                               "--property-after", str(pairs["propertyAfter"]),
                               "--rental-before", str(pairs["rentalBefore"]),
@@ -199,6 +199,60 @@ class TransitionTests(unittest.TestCase):
     def test_run_mismatch(self):
         self.docs["rentalAfter"]["qaRunId"] = "different"
         self.blocked("RUN_PROPERTY_BINDING")
+
+
+class BoundTransitionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import os
+        path=os.environ.get("BE60_REVIEW_ARCHIVE")
+        if not path:raise unittest.SkipTest("Exact external review archive not supplied")
+        cls.archive=Path(path).read_bytes()
+
+    def bundle(self,case=1,negative_phase=None):
+        from test_manifest import review_fixture
+        before,bname,bpin,ctx,binding=review_fixture(self.archive,case,action="FIRST_PROVISION",phase="before",suffix="before-",negative=negative_phase=="before")
+        row=dict(propertyId=ctx["propertyId"],coverageFrom=ctx["coverageFrom"],cutoverAt=ctx["cutoverAt"],reconciledAt="2026-11-03T00:02:00.000000Z",attestationId=uid(500),state="VERIFIED")
+        after,aname,apin,_,abinding=review_fixture(self.archive,case,action="FIRST_PROVISION",phase="after",suffix="after-",after_coverage=row,after_times={"Property":"2026-11-03T00:04:00.000000Z","Rental":"2026-11-03T00:05:00.000000Z"},negative=negative_phase=="after")
+        files=dict(before,**after)
+        expected=dict(schemaVersion=2,action="FIRST_PROVISION",qaRunId=ctx["qaRunId"],propertyId=ctx["propertyId"],attemptedAt="2026-11-03T00:03:00.000000Z",expectedCoverage=row,beforeSha256=dict(propertyBefore=binding["propertyObservation"]["sha256"],rentalBefore=binding["rentalProjection"]["sha256"]),beforeBinding=dict(name=bname,sha256=digest(before[bname])))
+        files["expected.json"]=m.canonical_bytes(expected);eh=digest(files["expected.json"])
+        receipt=dict(schemaVersion=1,action="FIRST_PROVISION_AFTER_RECEIPT",expectedDescriptorSha256=eh,afterBinding=dict(name=aname,sha256=digest(after[aname])),afterSha256=dict(propertyAfter=abinding["propertyObservation"]["sha256"],rentalAfter=abinding["rentalProjection"]["sha256"]))
+        files["receipt.json"]=m.canonical_bytes(receipt)
+        return files,eh,digest(files["receipt.json"]),bpin,apin
+
+    def run_case(self,case=1,phase=None):
+        files,eh,ah,bpin,apin=self.bundle(case,phase)
+        return pc.inspect_first_provision(files.__getitem__,"expected.json","receipt.json",eh,ah,bpin,apin,"c"*40,self.archive)
+
+    def test_r24_before_raw_mismatch(self):
+        with self.assertRaisesRegex(m.Invalid,"^RAW_SHA256_MISMATCH$"):self.run_case(17,"before")
+
+    def test_r25_after_raw_mismatch(self):
+        with self.assertRaisesRegex(m.Invalid,"^RAW_SHA256_MISMATCH$"):self.run_case(17,"after")
+
+    def test_r26_before_omission(self):
+        with self.assertRaisesRegex(m.Invalid,"^ANOMALY_NOT_CARRIED_FORWARD:ORPHAN_RENTAL_CHECKOUT$"):self.run_case(18,"before")
+
+    def test_r27_after_omission(self):
+        with self.assertRaisesRegex(m.Invalid,"^ANOMALY_NOT_CARRIED_FORWARD:ORPHAN_RENTAL_CHECKOUT$"):self.run_case(18,"after")
+
+    def test_r28_legacy_not_accepted(self):
+        p,r=fixture()
+        with self.assertRaisesRegex(m.Invalid,"PROVENANCE_REQUIRED"):pc.check_transition(dict(action="FIRST_PROVISION"),{})
+
+    def test_r29_bound_transition(self):
+        out=self.run_case();self.assertEqual(out["result"],"EXPECTED_TRANSITION_OBSERVED");self.assertEqual(out["attestation"],"NOT_AUTHORIZED")
+
+    def test_r29_stale_receipt_digest(self):
+        files,eh,ah,bpin,apin=self.bundle();receipt=m.decode(files["receipt.json"]);receipt["expectedDescriptorSha256"]="0"*64;files["receipt.json"]=m.canonical_bytes(receipt)
+        with self.assertRaisesRegex(m.Invalid,"AFTER_RECEIPT_BINDING"):
+            pc.inspect_first_provision(files.__getitem__,"expected.json","receipt.json",eh,digest(files["receipt.json"]),bpin,apin,"c"*40,self.archive)
+
+    def test_r33_malformed_after_receipt(self):
+        files,eh,ah,bpin,apin=self.bundle();files["receipt.json"]=b'{"x":NaN}'
+        with self.assertRaisesRegex(m.Invalid,"INVALID_JSON_CONSTANT"):
+            pc.inspect_first_provision(files.__getitem__,"expected.json","receipt.json",eh,digest(files["receipt.json"]),bpin,apin,"c"*40,self.archive)
 
 
 if __name__ == "__main__":

@@ -40,7 +40,7 @@ def history_fingerprint(doc):
     return fingerprint({k: v for k, v in doc.items() if k != "coverageRows"})
 
 
-def check_transition(expected, snapshots):
+def _check_transition(expected, snapshots):
     """snapshots maps role to (loaded JSON, SHA256 of original bytes).
     This checks observations, not provenance or commit authorization.
     """
@@ -108,22 +108,80 @@ def check_transition(expected, snapshots):
                                      "continuous_fence_no_transient_writes", "downstream_delivery_and_resume"])
 
 
+def check_transition(expected, snapshots, *, diagnostic=False):
+    """Legacy normalized comparison may diagnose, never accept FIRST_PROVISION."""
+    m.need(expected.get("action") == "REVOKE" or diagnostic, "PROVENANCE_REQUIRED")
+    result=_check_transition(expected,snapshots)
+    if expected.get("action")=="FIRST_PROVISION":
+        result["result"]="DIAGNOSTIC_EXPECTED_TRANSITION_OBSERVED"
+        result["mode"]="LEGACY_DIAGNOSTIC_ONLY"
+    return result
+
+
+def inspect_first_provision(read,expected_name,receipt_name,expected_sha,receipt_sha,
+                            before_anchor,after_anchor,checker_sha,archive_bytes):
+    """Offline observation with independently pinned before intent and after seal."""
+    m.need(all(isinstance(x,str) and SHA256.fullmatch(x) for x in (expected_sha,receipt_sha,before_anchor,after_anchor)) and before_anchor!=after_anchor,"INDEPENDENT_PINS_REQUIRED")
+    expected=m.decode(m.bound_bytes(read,dict(name=expected_name,sha256=expected_sha),"EXPECTED_DESCRIPTOR_DIGEST"))
+    m.exact(expected,("schemaVersion","action","qaRunId","propertyId","attemptedAt","expectedCoverage","beforeSha256","beforeBinding"),"EXPECTED_FIELDS")
+    m.need(type(expected["schemaVersion"]) is int and expected["schemaVersion"]==2 and expected["action"]=="FIRST_PROVISION","EXPECTED_VERSION")
+    receipt=m.decode(m.bound_bytes(read,dict(name=receipt_name,sha256=receipt_sha),"AFTER_RECEIPT_DIGEST"))
+    m.exact(receipt,("schemaVersion","action","expectedDescriptorSha256","afterBinding","afterSha256"),"AFTER_RECEIPT_FIELDS")
+    m.need(type(receipt["schemaVersion"]) is int and receipt["schemaVersion"]==1 and receipt["action"]=="FIRST_PROVISION_AFTER_RECEIPT" and receipt["expectedDescriptorSha256"]==expected_sha,"AFTER_RECEIPT_BINDING")
+    m.exact(expected["beforeSha256"],("propertyBefore","rentalBefore"),"BEFORE_BINDINGS")
+    m.exact(receipt["afterSha256"],("propertyAfter","rentalAfter"),"AFTER_BINDINGS")
+    common=dict(action="FIRST_PROVISION",descriptorVersion=2,qaRunId=expected["qaRunId"],propertyId=expected["propertyId"],coverageFrom=expected["expectedCoverage"]["coverageFrom"],cutoverAt=expected["expectedCoverage"]["cutoverAt"])
+    results={};snapshots={};names=set((expected_name,receipt_name))
+    for phase,ref,anchor,hashes in (("before",expected["beforeBinding"],before_anchor,expected["beforeSha256"]),("after",receipt["afterBinding"],after_anchor,receipt["afterSha256"])):
+        m.bound_bytes(read,ref,"PHASE_BINDING_DIGEST")
+        prop,rental,binding,_=m.validate_reconciliation_bundle(read,ref["name"],anchor,checker_sha,archive_bytes,dict(common,phase=phase),expected_coverage=expected["expectedCoverage"] if phase=="after" else None)
+        current={ref["name"],*[binding[k]["name"] for k in ("reviewAnchor","raw","propertyObservation","rentalProjection")]}
+        m.need(names.isdisjoint(current),"PHASE_ARTIFACT_REUSED");names.update(current)
+        suffix=phase.title()
+        for service,doc,role in (("property",prop,"propertyObservation"),("rental",rental,"rentalProjection")):
+            h=binding[role]["sha256"]
+            m.need(hashes[service+suffix]==h,"PHASE_SNAPSHOT_DIGEST")
+            snapshots[service+suffix]=(doc,h)
+        results[phase]=binding["context"]
+    ignore={"phase","serviceSnapshots","rawProfile"}
+    m.need({k:v for k,v in results["before"].items() if k not in ignore}=={k:v for k,v in results["after"].items() if k not in ignore},"AFTER_CONTEXT_MISMATCH")
+    # Reuse the established observed-transition checks after both original
+    # snapshots (including the after coverage row) passed provenance validation.
+    legacy={k:v for k,v in expected.items() if k!="beforeBinding"};legacy["schemaVersion"]=1
+    out=_check_transition(legacy,snapshots)
+    out.update(expectedSha256=expected_sha,afterReceiptSha256=receipt_sha,mode="OFFLINE_SYNTHETIC_BOUND_TRANSITION")
+    return out
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--expected", required=True)
-    parser.add_argument("--property-before", required=True)
-    parser.add_argument("--property-after", required=True)
+    parser.add_argument("--property-before")
+    parser.add_argument("--property-after")
     parser.add_argument("--rental-before")
     parser.add_argument("--rental-after")
+    parser.add_argument("--diagnostic",action="store_true")
+    parser.add_argument("--bundle")
+    parser.add_argument("--after-receipt")
+    parser.add_argument("--expected-sha256")
+    parser.add_argument("--after-receipt-sha256")
+    parser.add_argument("--before-anchor-sha256")
+    parser.add_argument("--after-anchor-sha256")
+    parser.add_argument("--checker-candidate")
+    parser.add_argument("--review-archive")
     args = parser.parse_args(argv)
     try:
+        if args.bundle:
+            m.need(not args.diagnostic and not any((args.property_before,args.property_after,args.rental_before,args.rental_after)) and args.review_archive,"BOUND_TRANSITION_ARGUMENTS")
+            result=inspect_first_provision(m.artifact_reader(args.bundle),args.expected,args.after_receipt,args.expected_sha256,args.after_receipt_sha256,args.before_anchor_sha256,args.after_anchor_sha256,args.checker_candidate,m.bounded_read(args.review_archive))
+            print(json.dumps(result,indent=2,sort_keys=True));return 0
         expected, expected_hash = m.load_manifest(args.expected)
         snapshots = {}
         for role, arg in (("propertyBefore", args.property_before), ("propertyAfter", args.property_after),
                           ("rentalBefore", args.rental_before), ("rentalAfter", args.rental_after)):
             if arg is not None:
                 snapshots[role] = m.load_manifest(arg)
-        result = check_transition(expected, snapshots)
+        result = check_transition(expected, snapshots,diagnostic=args.diagnostic)
         result["expectedSha256"] = expected_hash
         print(json.dumps(result, indent=2, sort_keys=True))
         return 0
