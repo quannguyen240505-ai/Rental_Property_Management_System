@@ -52,6 +52,13 @@ jobs:
       - name: Verify QA harness guards (offline)
         run: python3 -B -m unittest discover -s scripts/qa -p 'test_*.py'
 
+      - name: Verify nested Property history QA suite (offline)
+        run: |
+          python3 -B -m unittest discover -s scripts/qa/property_history -p 'test_*.py' -v
+          if [ -z "${BE60_REVIEW_ARCHIVE:-}" ]; then
+            echo "::warning::Pinned external review archive not supplied; archive-dependent regression NOT RUN. This is not full BE60 acceptance."
+          fi
+
       - name: Set up JDK 25
         uses: actions/setup-java@v6
         with:
