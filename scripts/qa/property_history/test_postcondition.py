@@ -189,6 +189,18 @@ class TransitionTests(unittest.TestCase):
             self.assertNotIn(self.row["attestationId"], out.getvalue())
             self.assertEqual(before, {f.name: f.read_bytes() for f in root.iterdir()})
 
+    def test_cli_non_object_descriptor_blocks(self):
+        for value in ([], None, 42, "REVOKE"):
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as tmp:
+                descriptor = Path(tmp) / "expected.json"
+                descriptor.write_text(json.dumps(value), encoding="utf-8")
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    rc = pc.main(["--expected", str(descriptor)])
+                self.assertEqual(rc, 2)
+                self.assertEqual(out.getvalue(), "")
+                self.assertEqual(json.loads(err.getvalue())["finding"], "EXPECTED_FIELDS")
+
     def test_cli_missing_file_blocks(self):
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()) as out:
             missing = str(Path(tmp) / "missing.json")
