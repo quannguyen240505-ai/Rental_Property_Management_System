@@ -514,6 +514,42 @@ def review_fixture(archive_bytes, case_number, *, action="CHECK", phase="single"
         return payloads,name,anchor_ref["sha256"],context,binding
 
 
+class FinanceClockObservationTests(unittest.TestCase):
+    def test_linked_release_accepts_clock_skew_but_not_wrong_identity(self):
+        full = dict(property_id="p", room_id="r", contract_id="c",
+                    occupancy_id="o", tenant_user_id="t", hold_id=None)
+        release_full = {k:v for k,v in full.items() if k not in ("tenant_user_id","hold_id")}
+        sql = "2026-11-03 00:00:00.000000"
+        utc = "2026-11-03T00:00:00.000000Z"
+        ack = dict(ackId="ack", contractId="c", operationId="f",
+                   settlementId="s", status="COMPLETED",
+                   committedAt="2026-11-03T00:00:00.000001Z")
+        rows = [
+            ("rental_property_activation_intents", dict(full, operation_id="a", status="ACKNOWLEDGED", contract_version=1, created_at=sql)),
+            ("rental_contracts", dict(id="c", room_id="r", hold_id=None, tenant_profile_id="tp", status="ENDED", version=2)),
+            ("tenant_profiles", dict(id="tp", user_id="t")),
+            ("room_occupancy_history", dict(full, occupied_at=utc, released_at=utc)),
+            ("room_lifecycle_operations", dict(full, operation_id="a", operation_type="OCCUPY", applied_at=utc, room_status="OCCUPIED")),
+            ("checkout_settlements", dict(id="x", contract_id="c", handed_over_at=sql)),
+            ("rental_property_release_intents", dict(release_full, operation_id="rel", finance_operation_id="f", status="ACKNOWLEDGED", created_at=sql, acknowledged_at=sql)),
+            ("room_lifecycle_operations", dict(release_full, operation_id="rel", operation_type="RELEASE", tenant_user_id=None, hold_id=None, applied_at=utc, room_status="AVAILABLE")),
+            ("rental_finance_operations", dict(operation_id="f", contract_id="c", operation_type="FINANCE_COMPLETION", settlement_id="s", ack_id="ack", ack_payload=ack, committed_at=sql)),
+            ("rental_finance_completions", dict(operation_id="f", contract_id="c", checkout_id="x", settlement_id="s", completed_at=sql)),
+        ]
+        occurrences = {str(i): ("synthetic", table, i, "", row) for i,(table,row) in enumerate(rows)}
+        p = dict(currentRooms=[], coverageRows=[], occupancies=[], operations=[])
+        r = dict(occupancies=[dict(propertyId="p", roomId="r", contractId="c", occupancyId="o", tenantUserId="t", holdId=None, occupyOperationId="a", releaseOperationId="rel", occupiedAt=utc, releasedAt=utc, handedOverAt=utc, hasCheckout=True, releaseStatus="ACKNOWLEDGED")])
+        raw = dict(metadata=dict(propertyId="p"))
+        self.assertEqual(len(m.linked_candidates(raw,p,r,occurrences)), len(rows))
+        ack["operationId"] = "wrong"
+        with self.assertRaisesRegex(m.Invalid, "FINANCE_ACK_IDENTITY"):
+            m.linked_candidates(raw,p,r,occurrences)
+        ack["operationId"] = "f"
+        ack["committedAt"] = "invalid"
+        with self.assertRaises(m.Invalid):
+            m.linked_candidates(raw,p,r,occurrences)
+
+
 class ProvenanceReviewTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
