@@ -110,6 +110,7 @@ def _check_transition(expected, snapshots):
 
 def check_transition(expected, snapshots, *, diagnostic=False):
     """Legacy normalized comparison may diagnose, never accept FIRST_PROVISION."""
+    m.need(isinstance(expected, dict), "EXPECTED_FIELDS")
     m.need(expected.get("action") == "REVOKE" or diagnostic, "PROVENANCE_REQUIRED")
     result=_check_transition(expected,snapshots)
     if expected.get("action")=="FIRST_PROVISION":
