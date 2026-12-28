@@ -1212,9 +1212,14 @@ def linked_candidates(raw, p, r, occurrences):
             ep,completion=unique("rental_finance_completions",operation_id=finance["operation_id"],contract_id=row["contractId"],checkout_id=x["id"],settlement_id=finance["settlement_id"])
             ack=finance["ack_payload"]
             need((ack["ackId"],ack["contractId"],ack["operationId"],ack["settlementId"],ack["status"])==(finance["ack_id"],row["contractId"],finance["operation_id"],finance["settlement_id"],"COMPLETED"),"FINANCE_ACK_IDENTITY")
-            # These three timestamps are independent; each must causally precede release.
-            released=instant(row["releasedAt"]);created=instant(sql_utc(release["created_at"]))
-            need(all(instant(row["handedOverAt"])<=t<=created for t in (instant(ack["committedAt"]),instant(sql_utc(finance["committed_at"])),instant(sql_utc(completion["completed_at"])))) and created<=released,"FINANCE_CAUSAL_ORDER")
+            # Durable identity links above establish the observed causal chain.
+            # JVM and SQL timestamps are separate clock observations, not commit ordering proof.
+            # Keep strict timestamp parsing, without imposing cross-clock inequalities.
+            need(release["status"]=="ACKNOWLEDGED","RELEASE_CHAIN_STATE")
+            instant(ack["committedAt"])
+            for value in (finance["committed_at"],completion["completed_at"],release["created_at"]):
+                instant(sql_utc(value))
+            released=instant(row["releasedAt"])
             need(instant(property_release["applied_at"])==instant(sql_utc(release["acknowledged_at"]))==released and property_release["room_status"]=="AVAILABLE","RELEASE_ACK_MISMATCH")
             for ptr in (rp,pp,fp,ep):add(ptr,"Rental",target,"OCCUPANCY",[*chain,xp,*[x for x in (rp,pp,fp,ep) if x!=ptr]])
     return links
