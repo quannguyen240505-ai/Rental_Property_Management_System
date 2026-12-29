@@ -515,7 +515,7 @@ def review_fixture(archive_bytes, case_number, *, action="CHECK", phase="single"
 
 
 class FinanceClockObservationTests(unittest.TestCase):
-    def test_linked_release_accepts_clock_skew_but_not_wrong_identity(self):
+    def linked_fixture(self):
         full = dict(property_id="p", room_id="r", contract_id="c",
                     occupancy_id="o", tenant_user_id="t", hold_id=None)
         release_full = {k:v for k,v in full.items() if k not in ("tenant_user_id","hold_id")}
@@ -540,6 +540,10 @@ class FinanceClockObservationTests(unittest.TestCase):
         p = dict(currentRooms=[], coverageRows=[], occupancies=[], operations=[])
         r = dict(occupancies=[dict(propertyId="p", roomId="r", contractId="c", occupancyId="o", tenantUserId="t", holdId=None, occupyOperationId="a", releaseOperationId="rel", occupiedAt=utc, releasedAt=utc, handedOverAt=utc, hasCheckout=True, releaseStatus="ACKNOWLEDGED")])
         raw = dict(metadata=dict(propertyId="p"))
+        return raw, p, r, occurrences, rows, ack
+
+    def test_linked_release_accepts_clock_skew_but_not_wrong_identity(self):
+        raw, p, r, occurrences, rows, ack = self.linked_fixture()
         self.assertEqual(len(m.linked_candidates(raw,p,r,occurrences)), len(rows))
         ack["operationId"] = "wrong"
         with self.assertRaisesRegex(m.Invalid, "FINANCE_ACK_IDENTITY"):
@@ -548,6 +552,42 @@ class FinanceClockObservationTests(unittest.TestCase):
         ack["committedAt"] = "invalid"
         with self.assertRaises(m.Invalid):
             m.linked_candidates(raw,p,r,occurrences)
+
+    def test_activation_created_at_clock_skew_does_not_override_durable_ack(self):
+        for created in ("2026-11-02 23:59:59.999999", "2026-11-03 00:00:00.000000",
+                        "2026-11-03 00:00:00.000001"):
+            with self.subTest(created=created):
+                raw, p, r, occurrences, rows, _ = self.linked_fixture()
+                rows[0][1]["created_at"] = created
+                self.assertEqual(len(m.linked_candidates(raw,p,r,occurrences)), len(rows))
+
+    def test_activation_created_at_malformed_still_blocks(self):
+        for created in (None, "invalid", "2026-11-03 00:00:00.0000001"):
+            with self.subTest(created=created), self.assertRaises(m.Invalid):
+                raw, p, r, occurrences, rows, _ = self.linked_fixture()
+                rows[0][1]["created_at"] = created
+                m.linked_candidates(raw,p,r,occurrences)
+
+    def test_activation_clock_skew_does_not_relax_ack_or_version(self):
+        for field, value, table_index, code in (
+                ("applied_at", "2026-11-03T00:00:00.000001Z", 4, "OCCUPY_ACK_MISMATCH"),
+                ("contract_version", 3, 0, "ACTIVATION_VERSION_OR_STATE"),
+                ("status", "PENDING", 0, "ACTIVATION_VERSION_OR_STATE")):
+            with self.subTest(field=field), self.assertRaisesRegex(m.Invalid, code):
+                raw, p, r, occurrences, rows, _ = self.linked_fixture()
+                rows[0][1]["created_at"] = "2026-11-03 00:00:00.000001"
+                rows[table_index][1][field] = value
+                m.linked_candidates(raw,p,r,occurrences)
+
+    def test_historical_handover_interval_retains_microsecond_guard(self):
+        for handed in ("2026-01-02T01:00:00.123455Z", "2026-01-02T05:00:00.123457Z"):
+            with self.subTest(handed=handed):
+                p, r = fixture()
+                r["occupancies"][0]["handedOverAt"] = handed
+                report = m.check(p,r)
+                self.assertEqual(report["comparison"], "MISMATCH")
+                self.assertIn("INVALID_HANDOVER_INTERVAL", report["findings"])
+
 
 
 class ProvenanceReviewTests(unittest.TestCase):
@@ -564,6 +604,23 @@ class ProvenanceReviewTests(unittest.TestCase):
         if mutate:mutate(files,binding)
         files[name]=m.canonical_bytes(binding)
         return m.validate_reconciliation_bundle(files.__getitem__,name,anchor,"c"*40,self.archive,ctx)
+
+    def test_raw_historical_handover_inversion_still_has_finding(self):
+        import zipfile
+        from datetime import timedelta
+        with zipfile.ZipFile(io.BytesIO(self.archive)) as z:
+            raw = m.decode(z.read("fixtures/01-occupy-release/synthetic-raw.json"))
+        rental = raw["tables"]["Rental"]
+        for table, delta in (("rental_property_activation_intents", -1),
+                             ("rental_property_release_intents", 1)):
+            with self.subTest(table=table):
+                sample = copy.deepcopy(raw)
+                at = m.instant(m.sql_utc(rental[table][0]["acknowledged_at"]))
+                handed = (at+timedelta(microseconds=delta)).replace(tzinfo=None)
+                sample["tables"]["Rental"]["checkout_settlements"][0]["handed_over_at"] = handed.isoformat(sep=" ",timespec="microseconds")
+                _, findings = m.derive_rental(sample)
+                self.assertIn("INVALID_TIME_ORDER", findings)
+                self.assertIn("/tables/Rental/checkout_settlements/0", findings["INVALID_TIME_ORDER"])
 
     def test_r01_fixture17_digest(self):
         with self.assertRaisesRegex(m.Invalid,"^RAW_SHA256_MISMATCH$"):self.validate(17)

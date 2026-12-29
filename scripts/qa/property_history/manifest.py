@@ -1188,7 +1188,11 @@ def linked_candidates(raw, p, r, occurrences):
         cp,c=unique("rental_contracts",id=row["contractId"],room_id=row["roomId"],hold_id=row["holdId"])
         tp,t=unique("tenant_profiles",id=c["tenant_profile_id"],user_id=row["tenantUserId"])
         need(a["status"]=="ACKNOWLEDGED" and c["status"] in ("ACTIVE","ENDED") and 0<=a["contract_version"]<=c["version"],"ACTIVATION_VERSION_OR_STATE")
-        need(instant(sql_utc(a["created_at"]))<=instant(row["occupiedAt"]),"ACTIVATION_TIME_ORDER")
+        # Rental SQL created_at and the Property JVM OCCUPY ACK are independent
+        # clock observations, not a causal ordering proof. Validate both values;
+        # the full operation identity and durable ledger/ACK below establish the link.
+        instant(sql_utc(a["created_at"]), "ACTIVATION_CREATED_AT")
+        instant(row["occupiedAt"])
         need(row["propertyId"]==raw["metadata"]["propertyId"],"RAW_PROPERTY_SCOPE")
         lp,l=unique("room_occupancy_history",**full)
         op,o=unique("room_lifecycle_operations",operation_id=row["occupyOperationId"],operation_type="OCCUPY",**full)
