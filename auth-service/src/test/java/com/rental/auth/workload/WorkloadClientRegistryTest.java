@@ -79,12 +79,12 @@ class WorkloadClientRegistryTest {
 
 		var clients = Binder.get(environment).bind("app.workload", WorkloadProperties.class).get().clients();
 
-		assertThat(clients).hasSize(20).containsOnlyKeys("auth-rental-role-verifier", "payment-checkout", "payment-reconciliation", "payment-outbox",
+		assertThat(clients).containsOnlyKeys("auth-rental-role-verifier", "payment-checkout", "payment-reconciliation", "payment-outbox",
 				"property-rental-lookup", "rental-property-lookup", "property-owner-lookup", "billing-owner-lookup",
 				"gateway-introspection", "billing-introspection", "payment-introspection", "property-introspection",
 				"rental-introspection", "notification-introspection", "billing-settlement-rental",
 				"billing-settlement-payment", "rental-billing-settlement", "rental-payment-settlement",
-				"rental-property-lifecycle", "rental-property-pricing");
+				"rental-property-lifecycle", "rental-property-pricing", "property-payment-hold-approval");
 
 		assertThat(clients.values()).allSatisfy(client -> {
 			assertThat(client.enabled()).isFalse();
@@ -95,6 +95,12 @@ class WorkloadClientRegistryTest {
 		assertThat(clients.get("auth-rental-role-verifier").scopes()).containsExactly("rental.tenant-role.verify");
 		assertThat(clients.entrySet()).filteredOn(e -> !e.getKey().equals("auth-rental-role-verifier"))
 				.allSatisfy(e -> assertThat(e.getValue().scopes()).doesNotContain("rental.tenant-role.verify"));
+
+		var holdApproval = clients.get("property-payment-hold-approval");
+		assertThat(holdApproval.audience()).isEqualTo("payment-service");
+		assertThat(holdApproval.scopes()).containsExactly("payment.room-hold-deposits.read");
+		assertThat(clients.entrySet()).filteredOn(e -> !e.getKey().equals("property-payment-hold-approval"))
+				.allSatisfy(e -> assertThat(e.getValue().scopes()).doesNotContain("payment.room-hold-deposits.read"));
 
 		// Kiem tra audience va scope cua cac client Settlement.
 		assertThat(clients.get("billing-settlement-rental").audience()).isEqualTo("rental-service");

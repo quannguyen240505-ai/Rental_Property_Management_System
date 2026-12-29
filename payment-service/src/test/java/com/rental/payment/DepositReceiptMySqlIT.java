@@ -8,6 +8,9 @@ import com.rental.payment.repository.DepositReceiptRepository;
 import com.rental.payment.repository.CashHandoverRepository;
 import com.rental.payment.service.CashHandoverService;
 import com.rental.payment.service.DepositReceiptService;
+import com.rental.payment.service.SettlementDepositEvidenceService;
+import com.rental.payment.service.SettlementDepositEvidenceService.HoldReason;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.*;
 import org.springframework.aop.support.AopUtils;
@@ -187,10 +190,127 @@ class DepositReceiptMySqlIT {
         }
     }
 
+    @Test void holdApprovalReadsVerifiedCashAndReconciledCustodyWithoutSideEffects() {
+        var evidence = context.getBean(SettlementDepositEvidenceService.class);
+        var owner = actor(UUID.randomUUID(), "OWNER");
+        var missing = assertThrows(ResponseStatusException.class, () -> evidence.forHoldApproval(hold));
+        assertEquals(404, missing.getStatusCode().value());
+        assertEquals("HOLD_DEPOSIT_NOT_FOUND", missing.getReason());
+        assertEquals(0L, countReceipts());
+
+        var receipt = service.create(request(1L), staff);
+        assertEquals(HoldReason.RECEIPT_NOT_OWNER_VERIFIED, assertApprovalEligibility(evidence, false).reasonCode());
+        service.verifyOwner(receipt.id(), owner);
+        assertEquals(HoldReason.CUSTOMER_CONFIRMATION_REQUIRED, assertApprovalEligibility(evidence, false).reasonCode());
+        service.confirmCustomer(receipt.id(), actor(receipt.customerId(), "CUSTOMER"));
+        assertEquals(HoldReason.CASH_HANDOVER_REQUIRED, assertApprovalEligibility(evidence, false).reasonCode());
+        handoverId = handovers.create(List.of(receipt.id()), staff).handover().id();
+        assertEquals(HoldReason.CASH_HANDOVER_NOT_RECONCILED, assertApprovalEligibility(evidence, false).reasonCode());
+        handovers.reconcile(handoverId, owner);
+        var result = assertApprovalEligibility(evidence, true);
+        assertEquals(HoldReason.ELIGIBLE, result.reasonCode());
+        assertEquals(receipt.id(), result.receiptId());
+        assertEquals(receipt.receiptReference(), result.receiptReference());
+        assertEquals(receipt.holdId(), result.holdId());
+        assertEquals(receipt.propertyId(), result.propertyId());
+        assertEquals(receipt.roomId(), result.roomId());
+        assertEquals(receipt.customerId(), result.customerId());
+        assertEquals(1L, result.amount());
+
+        for (String status : List.of("CANCELLED", "TRANSFERRED")) {
+            jdbc.update("UPDATE deposit_receipts SET status = ? WHERE id = ?", status, receipt.id().toString());
+            assertEquals(HoldReason.RECEIPT_NOT_USABLE, assertApprovalEligibility(evidence, false).reasonCode());
+        }
+    }
+
+    @Test void holdApprovalRejectsUnprovenInvalidOrAllocatedReceipts() {
+        var evidence = context.getBean(SettlementDepositEvidenceService.class);
+        var owner = actor(UUID.randomUUID(), "OWNER");
+        var receipt = service.create(new CreateDepositReceiptRequest(
+                hold, 1L, DepositPaymentMethod.BANK_TRANSFER, null), owner);
+        String id = receipt.id().toString();
+        jdbc.update("UPDATE deposit_receipts SET status = 'OWNER_VERIFIED' WHERE id = ?", id);
+        assertEquals(HoldReason.RECEIPT_NOT_OWNER_VERIFIED, assertApprovalEligibility(evidence, false).reasonCode());
+        jdbc.update("""
+                UPDATE deposit_receipts SET owner_verified_by = ?, owner_verified_at = UTC_TIMESTAMP()
+                WHERE id = ?
+                """, owner.getName(), id);
+        assertEquals(HoldReason.ELIGIBLE, assertApprovalEligibility(evidence, true).reasonCode());
+
+        jdbc.update("UPDATE deposit_receipts SET amount = 0 WHERE id = ?", id);
+        assertEquals(HoldReason.RECEIPT_NOT_USABLE, assertApprovalEligibility(evidence, false).reasonCode());
+        jdbc.update("UPDATE deposit_receipts SET amount = 1, collected_as = NULL WHERE id = ?", id);
+        assertEquals(HoldReason.UNKNOWN_COLLECTOR_ROLE, assertApprovalEligibility(evidence, false).reasonCode());
+        jdbc.update("UPDATE deposit_receipts SET collected_as = 'OWNER' WHERE id = ?", id);
+        jdbc.update("""
+                INSERT INTO deposit_allocations (id, receipt_id, contract_id, amount, applied_by)
+                VALUES (?, ?, ?, 1, ?)
+                """, UUID.randomUUID().toString(), id, UUID.randomUUID().toString(), owner.getName());
+        try {
+            assertEquals(HoldReason.RECEIPT_NOT_USABLE, assertApprovalEligibility(evidence, false).reasonCode());
+        } finally {
+            jdbc.update("DELETE FROM deposit_allocations WHERE receipt_id = ?", id);
+        }
+    }
+
+    @Test void ownerCashNeedsCustomerConfirmationButNoStaffHandover() {
+        var evidence = context.getBean(SettlementDepositEvidenceService.class);
+        var owner = actor(UUID.randomUUID(), "OWNER");
+        var receipt = service.create(request(1L), owner);
+        service.verifyOwner(receipt.id(), owner);
+        assertEquals(HoldReason.CUSTOMER_CONFIRMATION_REQUIRED, assertApprovalEligibility(evidence, false).reasonCode());
+        service.confirmCustomer(receipt.id(), actor(receipt.customerId(), "CUSTOMER"));
+        assertEquals(HoldReason.ELIGIBLE, assertApprovalEligibility(evidence, true).reasonCode());
+    }
+
+    @Test void holdApprovalSeesCommittedCancellationOnNextEvidenceRead() throws Exception {
+        var evidence = context.getBean(SettlementDepositEvidenceService.class);
+        var owner = actor(UUID.randomUUID(), "OWNER");
+        var receipt = service.create(request(1L), owner);
+        service.confirmCustomer(receipt.id(), actor(receipt.customerId(), "CUSTOMER"));
+        service.verifyOwner(receipt.id(), owner);
+
+        var transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+        var executor = Executors.newSingleThreadExecutor();
+        var changed = new CountDownLatch(1);
+        var mayCommit = new CountDownLatch(1);
+        try {
+            var cancel = executor.submit(() -> transactions.executeWithoutResult(status -> {
+                jdbc.update("UPDATE deposit_receipts SET status = 'CANCELLED' WHERE id = ?",
+                        receipt.id().toString());
+                changed.countDown();
+                try {
+                    if (!mayCommit.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("Timed out waiting to commit");
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(ex);
+                }
+            }));
+            assertTrue(changed.await(10, TimeUnit.SECONDS));
+            assertApprovalEligibility(evidence, true);
+            mayCommit.countDown();
+            cancel.get(10, TimeUnit.SECONDS);
+            assertApprovalEligibility(evidence, false);
+        } finally {
+            mayCommit.countDown();
+            executor.shutdownNow();
+            assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS));
+        }
+    }
+
+    private SettlementDepositEvidenceService.HoldApprovalEvidence assertApprovalEligibility(
+            SettlementDepositEvidenceService evidence, boolean eligible) {
+        var before = personalReadSnapshot();
+        var result = evidence.forHoldApproval(hold);
+        assertEquals(eligible, result.eligible());
+        assertEquals(before, personalReadSnapshot());
+        return result;
+    }
+
     private java.util.Map<String, Object> personalReadSnapshot() {
         var snapshot = new java.util.LinkedHashMap<String, Object>();
         for (String table : List.of("deposit_receipts", "deposit_receipt_audit_logs", "deposit_receipt_hold_locks",
-                "cash_handovers", "cash_handover_items")) {
+                "cash_handovers", "cash_handover_items", "deposit_allocations")) {
             snapshot.put(table, jdbc.queryForList("SELECT * FROM " + table + " ORDER BY 1"));
         }
         return snapshot;
@@ -325,6 +445,9 @@ class DepositReceiptMySqlIT {
         @Bean DataSource dataSource() { return source; }
         @Bean PlatformTransactionManager transactionManager(DataSource ds) { return new DataSourceTransactionManager(ds); }
         @Bean DepositReceiptRepository repository(DataSource ds) { return new DepositReceiptRepository(new JdbcTemplate(ds)); }
+        @Bean SettlementDepositEvidenceService settlementDeposits(DataSource ds) {
+            return new SettlementDepositEvidenceService(new JdbcTemplate(ds));
+        }
         @Bean DepositHoldVerifier verifier() { return mock(DepositHoldVerifier.class); }
         @Bean CashHandoverRepository handoverRepository(DataSource ds) {
             return new CashHandoverRepository(new JdbcTemplate(ds));

@@ -2,6 +2,8 @@ package com.rental.property.service;
 
 import com.rental.property.dto.request.CreateRoomHoldRequest;
 import com.rental.property.dto.response.RoomHoldResponse;
+import com.rental.property.dto.response.ApprovalReadinessResponse;
+import com.rental.property.dto.response.ApprovalReadinessResponse.Reason;
 import com.rental.property.dto.response.DepositEligibilityResponse;
 import com.rental.property.entity.Room;
 import com.rental.property.entity.RoomHold;
@@ -9,6 +11,7 @@ import com.rental.property.entity.RoomHoldStatus;
 import com.rental.property.entity.RoomStatus;
 import com.rental.property.entity.ViewingAppointment;
 import com.rental.property.entity.ViewingStatus;
+import com.rental.property.integration.RoomHoldDepositClient;
 import com.rental.property.repository.RoomHoldRepository;
 import com.rental.property.repository.RoomRepository;
 import com.rental.property.repository.ViewingAppointmentRepository;
@@ -37,20 +40,22 @@ public class RoomHoldService {
     private final RoomHoldRepository holds;
     private final RoomRepository rooms;
     private final ViewingAppointmentRepository viewings;
+    private final RoomHoldDepositClient deposits;
     private final Clock clock;
 
     @Autowired
     public RoomHoldService(RoomHoldRepository holds, RoomRepository rooms,
-                           ViewingAppointmentRepository viewings) {
-        this(holds, rooms, viewings, Clock.system(ZoneId.of("Asia/Ho_Chi_Minh")));
+                           ViewingAppointmentRepository viewings, RoomHoldDepositClient deposits) {
+        this(holds, rooms, viewings, deposits, Clock.system(HOLD_TIME_ZONE));
     }
 
     // Package-private for deterministic tests.
     RoomHoldService(RoomHoldRepository holds, RoomRepository rooms,
-                    ViewingAppointmentRepository viewings, Clock clock) {
+                    ViewingAppointmentRepository viewings, RoomHoldDepositClient deposits, Clock clock) {
         this.holds = holds;
         this.rooms = rooms;
         this.viewings = viewings;
+        this.deposits = deposits;
         this.clock = clock;
     }
 
@@ -146,7 +151,6 @@ public class RoomHoldService {
         }
     }
 
-    // Manual OWNER attestation; no claim of automatic payment verification.
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public RoomHoldResponse approve(UUID id, UUID ownerId, String verificationReference) {
         String proof = reference(verificationReference, "verificationReference");
@@ -155,19 +159,62 @@ public class RoomHoldService {
                 new ResponseStatusException(HttpStatus.NOT_FOUND, "Room hold not found"));
         Room room = lockRoom(roomId);
         RoomHold hold = lockHold(id);
-        if (hold.getStatus() != RoomHoldStatus.PENDING_VERIFICATION
-                || room.getStatus() != RoomStatus.RESERVED_PENDING) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Hold not pending");
+        var readiness = evaluateApproval(hold, room);
+        if (!readiness.eligible()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, readiness.reasonCode().name());
         }
+        if (!proof.equals(readiness.verificationReference())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, Reason.RECEIPT_HOLD_MISMATCH.name());
+        }
+
         LocalDateTime current = now();
         if (!current.isBefore(hold.getExpiresAt())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Hold expired");
+            throw new ResponseStatusException(HttpStatus.CONFLICT, Reason.HOLD_EXPIRED.name());
         }
-        hold.approve(ownerId, proof, current);
-        room.setStatus(RoomStatus.RESERVED);
+        hold.approve(ownerId, readiness.verificationReference(), current);
+        // Flush the hold before marking the room dirty. Both flushes share this transaction.
         holds.saveAndFlush(hold);
+        room.setStatus(RoomStatus.RESERVED);
         rooms.saveAndFlush(room);
         return map(hold);
+    }
+
+    @Transactional(readOnly = true)
+    public ApprovalReadinessResponse approvalReadiness(UUID id) {
+        RoomHold hold = getEntity(id);
+        return evaluateApproval(hold, hold.getRoom());
+    }
+
+    private ApprovalReadinessResponse evaluateApproval(RoomHold hold, Room room) {
+        Reason blocker = approvalBlocker(hold, room);
+        if (blocker != null) return readiness(hold, room, blocker, null);
+
+        // Payment reads its own receipt/custody data without calling back into Property.
+        var evidence = deposits.read(hold.getId());
+        if (!now().isBefore(hold.getExpiresAt())) return readiness(hold, room, Reason.HOLD_EXPIRED, null);
+        if (evidence.isEmpty()) return readiness(hold, room, Reason.RECEIPT_NOT_FOUND, null);
+
+        var receipt = evidence.get();
+        if (!hold.getId().equals(receipt.holdId()) || !room.getId().equals(receipt.roomId())
+                || !room.getProperty().getId().equals(receipt.propertyId())
+                || !hold.getCustomerId().equals(receipt.customerId())) {
+            return readiness(hold, room, Reason.RECEIPT_HOLD_MISMATCH, null);
+        }
+        return readiness(hold, room, receipt.reasonCode(), receipt.eligible() ? receipt.receiptReference() : null);
+    }
+
+    private Reason approvalBlocker(RoomHold hold, Room room) {
+        if (hold.getStatus() == RoomHoldStatus.EXPIRED) return Reason.HOLD_EXPIRED;
+        if (hold.getStatus() != RoomHoldStatus.PENDING_VERIFICATION) return Reason.HOLD_NOT_APPROVABLE;
+        if (!now().isBefore(hold.getExpiresAt())) return Reason.HOLD_EXPIRED;
+        if (room.getStatus() != RoomStatus.RESERVED_PENDING) return Reason.ROOM_NOT_RESERVED_PENDING;
+        return null;
+    }
+
+    private ApprovalReadinessResponse readiness(RoomHold hold, Room room, Reason reason, String reference) {
+        return new ApprovalReadinessResponse(hold.getId(), room.getId(),
+                hold.getExpiresAt().atZone(HOLD_TIME_ZONE).toOffsetDateTime(),
+                reason == Reason.ELIGIBLE, reason, reference);
     }
 
     // The resolution reference documents how the deposit was handled BEFORE reopening.

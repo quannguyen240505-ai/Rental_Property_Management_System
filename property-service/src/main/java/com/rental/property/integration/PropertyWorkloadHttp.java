@@ -1,4 +1,4 @@
-package com.rental.property.notification;
+package com.rental.property.integration;
 
 import java.io.ByteArrayOutputStream;
 import java.net.URI;
@@ -17,12 +17,12 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 /** Bounded internal HTTP transport. Never follow redirects or expose upstream bodies in errors. */
-final class PropertyRecipientHttp {
-    static final Duration TIMEOUT = Duration.ofSeconds(5);
+public final class PropertyWorkloadHttp {
+    public static final Duration TIMEOUT = Duration.ofSeconds(5);
     private final HttpClient http = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(3)).followRedirects(HttpClient.Redirect.NEVER).build();
 
-    static URI baseUri(String value) {
+    public static URI baseUri(String value) {
         try {
             URI uri = URI.create(value);
             String host = uri.getHost();
@@ -35,15 +35,15 @@ final class PropertyRecipientHttp {
             }
             return uri;
         } catch (RuntimeException ex) {
-            throw new IllegalArgumentException("Invalid recipient service base URL");
+            throw new IllegalArgumentException("Invalid workload service base URL");
         }
     }
 
-    record Reply(int status, String body) {
+    public record Reply(int status, String body) {
         @Override public String toString() { return "Reply[status=" + status + "]"; }
     }
 
-    Reply send(HttpRequest request, int maxBytes) {
+    public Reply send(HttpRequest request, int maxBytes) {
         var future = http.sendAsync(request, ignored -> new LimitedBody(maxBytes));
         try {
             var response = future.get(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
@@ -58,8 +58,8 @@ final class PropertyRecipientHttp {
         }
     }
 
-    static final class Failure extends RuntimeException {
-        Failure(String code) { super(code); }
+    public static final class Failure extends RuntimeException {
+        public Failure(String code) { super(code); }
     }
 
     private static final class LimitedBody implements HttpResponse.BodySubscriber<byte[]> {

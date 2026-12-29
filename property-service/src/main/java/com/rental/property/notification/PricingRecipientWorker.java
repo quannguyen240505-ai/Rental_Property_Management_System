@@ -1,5 +1,6 @@
 package com.rental.property.notification;
 
+import com.rental.property.integration.PropertyWorkloadHttp;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -29,7 +30,7 @@ final class PricingRecipientWorker {
             // Resolve tenants for the original publication, even after a delayed retry.
             // OWNER lookup is intentionally not part of this recipient policy.
             recipients = lookup.tenants(claim.propertyId(), claim.occurredAt());
-        } catch (PropertyRecipientHttp.Failure failure) {
+        } catch (PropertyWorkloadHttp.Failure failure) {
             // On interruption, leave the claim recoverable by lease expiry; do not start more I/O.
             if (Thread.currentThread().isInterrupted()) throw failure;
             var kind = "INVALID_RESPONSE".equals(failure.getMessage())

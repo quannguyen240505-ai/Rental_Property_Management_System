@@ -1,10 +1,16 @@
 package com.rental.property.service;
 
 import com.rental.property.dto.request.CreateRoomHoldRequest;
+import com.rental.property.dto.response.ApprovalReadinessResponse.Reason;
 import com.rental.property.entity.*;
 import com.rental.property.repository.*;
+import com.rental.property.integration.RoomHoldDepositClient;
+import com.rental.property.integration.RoomHoldDepositClient.Receipt;
+import com.rental.property.integration.RoomHoldDepositClient.Status;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -20,6 +26,7 @@ class RoomHoldServiceTest {
     private final RoomHoldRepository holds = mock(RoomHoldRepository.class);
     private final RoomRepository rooms = mock(RoomRepository.class);
     private final ViewingAppointmentRepository viewings = mock(ViewingAppointmentRepository.class);
+    private final RoomHoldDepositClient deposits = mock(RoomHoldDepositClient.class);
     private final Clock clock = Clock.fixed(Instant.parse("2026-11-23T02:00:00Z"), ZoneId.of("Asia/Ho_Chi_Minh"));
     private final UUID roomId = UUID.randomUUID();
     private final UUID viewingId = UUID.randomUUID();
@@ -33,8 +40,8 @@ class RoomHoldServiceTest {
 
     @BeforeEach
     void setup() {
-        reset(holds, rooms, viewings, property, room, viewing);
-        service = new RoomHoldService(holds, rooms, viewings, clock);
+        reset(holds, rooms, viewings, property, room, viewing, deposits);
+        service = new RoomHoldService(holds, rooms, viewings, deposits, clock);
         when(room.getId()).thenReturn(roomId);
         when(room.getProperty()).thenReturn(property);
         when(property.getId()).thenReturn(UUID.randomUUID());
@@ -196,32 +203,143 @@ private RoomHold mockEligibilityHold(UUID holdId, RoomHoldStatus status, LocalDa
         status(409, () -> service.create(request(),staffId,true));
     }
 
-    @Test void ownerApprovesOnlyPendingNonExpiredHold() {
-        UUID id=UUID.randomUUID();
-        RoomHold h=mock(RoomHold.class);
-        when(h.getRoom()).thenReturn(room);
-        when(h.getViewing()).thenReturn(viewing);
-        when(h.getStatus()).thenReturn(RoomHoldStatus.PENDING_VERIFICATION);
-        when(h.getExpiresAt()).thenReturn(inHour());
+    private static final String PROOF = "DC-test-approved-receipt";
+
+    private RoomHold approvalFixture(UUID id, RoomHoldStatus status, RoomStatus roomStatus) {
+        RoomHold hold = mock(RoomHold.class);
+        when(hold.getId()).thenReturn(id);
+        when(hold.getRoom()).thenReturn(room);
+        when(hold.getViewing()).thenReturn(viewing);
+        when(hold.getStatus()).thenReturn(status);
+        when(hold.getExpiresAt()).thenReturn(inHour());
+        when(hold.getCustomerId()).thenReturn(customerId);
         when(holds.findRoomIdById(id)).thenReturn(Optional.of(roomId));
-        when(holds.findForUpdate(id)).thenReturn(Optional.of(h));
-        when(room.getStatus()).thenReturn(RoomStatus.RESERVED_PENDING);
-        service.approve(id,ownerId,"OWNER-VERIFIED-RECEIPT");
-        verify(h).approve(eq(ownerId),eq("OWNER-VERIFIED-RECEIPT"),any(LocalDateTime.class));
-        verify(room).setStatus(RoomStatus.RESERVED);
+        when(holds.findForUpdate(id)).thenReturn(Optional.of(hold));
+        when(holds.findById(id)).thenReturn(Optional.of(hold));
+        when(room.getStatus()).thenReturn(roomStatus);
+        return hold;
     }
 
-    @Test void cannotApproveExpiredHold() {
-        UUID id=UUID.randomUUID();
-        RoomHold h=mock(RoomHold.class);
-        when(h.getRoom()).thenReturn(room);
-        when(h.getStatus()).thenReturn(RoomHoldStatus.PENDING_VERIFICATION);
-        when(h.getExpiresAt()).thenReturn(inHour().minusHours(2));
-        when(holds.findRoomIdById(id)).thenReturn(Optional.of(roomId));
-        when(holds.findForUpdate(id)).thenReturn(Optional.of(h));
-        when(room.getStatus()).thenReturn(RoomStatus.RESERVED_PENDING);
-        status(409, () -> service.approve(id,ownerId,"VERIFIED"));
-        verify(room,never()).setStatus(RoomStatus.RESERVED);
+    private Receipt eligible(UUID id) {
+        return new Receipt(UUID.randomUUID(), PROOF, id, property.getId(), roomId, customerId,
+                1L, Status.OWNER_VERIFIED, true, Reason.ELIGIBLE);
+    }
+
+    private void assertNoApproval(RoomHold hold) {
+        verify(hold, never()).approve(any(), any(), any());
+        verify(room, never()).setStatus(any());
+        verify(holds, never()).saveAndFlush(any());
+        verify(rooms, never()).saveAndFlush(any());
+    }
+
+    @Test void ownerApprovesWithMatchingPaymentEvidence() {
+        UUID id = UUID.randomUUID();
+        RoomHold hold = approvalFixture(id, RoomHoldStatus.PENDING_VERIFICATION, RoomStatus.RESERVED_PENDING);
+        Receipt receipt = eligible(id);
+        when(deposits.read(id)).thenReturn(Optional.of(receipt));
+        service.approve(id, ownerId, " " + PROOF + " ");
+        var calls = inOrder(deposits, hold, room, holds, rooms);
+        calls.verify(deposits).read(id);
+        calls.verify(hold).approve(eq(ownerId), eq(PROOF), any(LocalDateTime.class));
+        calls.verify(holds).saveAndFlush(hold);
+        calls.verify(room).setStatus(RoomStatus.RESERVED);
+        calls.verify(rooms).saveAndFlush(room);
+    }
+
+    @Test void missingProofRejectedWithoutReadingPayment() {
+        UUID id = UUID.randomUUID();
+        RoomHold hold = approvalFixture(id, RoomHoldStatus.PENDING_VERIFICATION, RoomStatus.RESERVED_PENDING);
+        status(400, () -> service.approve(id, ownerId, null));
+        status(400, () -> service.approve(id, ownerId, " "));
+        verifyNoInteractions(deposits);
+        assertNoApproval(hold);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"reference", "hold", "property", "room", "customer"})
+    void rejectsEachDepositIdentityMismatch(String field) {
+        UUID id = UUID.randomUUID();
+        RoomHold hold = approvalFixture(id, RoomHoldStatus.PENDING_VERIFICATION, RoomStatus.RESERVED_PENDING);
+        Receipt match = eligible(id);
+        UUID wrong = UUID.randomUUID();
+        var evidence = new Receipt(match.receiptId(), field.equals("reference") ? "other" : PROOF,
+                field.equals("hold") ? wrong : id, field.equals("property") ? wrong : match.propertyId(),
+                field.equals("room") ? wrong : roomId, field.equals("customer") ? wrong : customerId,
+                match.amount(), match.status(), true, Reason.ELIGIBLE);
+        when(deposits.read(id)).thenReturn(Optional.of(evidence));
+        status(409, () -> service.approve(id, ownerId, PROOF));
+        assertNoApproval(hold);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"REPORTED", "CANCELLED", "TRANSFERRED", "OWNER_VERIFIED"})
+    void rejectsIneligiblePaymentEvidence(String receiptStatus) {
+        UUID id = UUID.randomUUID();
+        RoomHold hold = approvalFixture(id, RoomHoldStatus.PENDING_VERIFICATION, RoomStatus.RESERVED_PENDING);
+        Receipt match = eligible(id);
+        when(deposits.read(id)).thenReturn(Optional.of(new Receipt(match.receiptId(), PROOF, id, match.propertyId(),
+                roomId, customerId, match.amount(), Status.valueOf(receiptStatus), false, Reason.RECEIPT_NOT_USABLE)));
+        status(409, () -> service.approve(id, ownerId, PROOF));
+        assertNoApproval(hold);
+    }
+
+    @Test void cannotApproveExpiredHoldOrOneThatExpiresDuringVerification() {
+        UUID id = UUID.randomUUID();
+        RoomHold hold = approvalFixture(id, RoomHoldStatus.PENDING_VERIFICATION, RoomStatus.RESERVED_PENDING);
+        when(hold.getExpiresAt()).thenReturn(inHour().minusHours(2));
+        status(409, () -> service.approve(id, ownerId, PROOF));
+        verifyNoInteractions(deposits);
+        when(hold.getExpiresAt()).thenReturn(inHour(), inHour().minusHours(2));
+        Receipt receipt = eligible(id);
+        when(deposits.read(id)).thenReturn(Optional.of(receipt));
+        status(409, () -> service.approve(id, ownerId, PROOF));
+        verify(deposits).read(id);
+        assertNoApproval(hold);
+    }
+
+    @Test void rejectsFinalizedHoldAndMismatchedRoomStatusBeforePayment() {
+        UUID id = UUID.randomUUID();
+        RoomHold hold = approvalFixture(id, RoomHoldStatus.APPROVED, RoomStatus.RESERVED);
+        status(409, () -> service.approve(id, ownerId, PROOF));
+        when(hold.getStatus()).thenReturn(RoomHoldStatus.PENDING_VERIFICATION);
+        status(409, () -> service.approve(id, ownerId, PROOF));
+        verifyNoInteractions(deposits);
+        assertNoApproval(hold);
+    }
+
+    @Test void readinessUsesReadQueriesAndHidesReferenceOnMismatchAndMissingReceipt() {
+        UUID id = UUID.randomUUID();
+        RoomHold hold = approvalFixture(id, RoomHoldStatus.PENDING_VERIFICATION, RoomStatus.RESERVED_PENDING);
+        Receipt receipt = eligible(id);
+        when(deposits.read(id)).thenReturn(Optional.of(receipt));
+        var ready = service.approvalReadiness(id);
+        assertTrue(ready.eligible());
+        assertEquals(Reason.ELIGIBLE, ready.reasonCode());
+        assertEquals(PROOF, ready.verificationReference());
+        assertEquals(ZoneOffset.ofHours(7), ready.expiresAt().getOffset());
+        when(deposits.read(id)).thenReturn(Optional.of(new Receipt(receipt.receiptId(), PROOF, id,
+                receipt.propertyId(), roomId, UUID.randomUUID(), 1L, Status.OWNER_VERIFIED, true, Reason.ELIGIBLE)));
+        assertEquals(Reason.RECEIPT_HOLD_MISMATCH, service.approvalReadiness(id).reasonCode());
+        when(deposits.read(id)).thenReturn(Optional.empty());
+        var missing = service.approvalReadiness(id);
+        assertFalse(missing.eligible());
+        assertEquals(Reason.RECEIPT_NOT_FOUND, missing.reasonCode());
+        assertNull(missing.verificationReference());
+        verify(holds, never()).findForUpdate(any());
+        verify(rooms, never()).findForUpdateById(any());
+        assertNoApproval(hold);
+    }
+
+    @Test void readinessChecksLocalStateWithoutCallingPayment() {
+        UUID id = UUID.randomUUID();
+        RoomHold hold = approvalFixture(id, RoomHoldStatus.APPROVED, RoomStatus.RESERVED);
+        assertEquals(Reason.HOLD_NOT_APPROVABLE, service.approvalReadiness(id).reasonCode());
+        when(hold.getStatus()).thenReturn(RoomHoldStatus.PENDING_VERIFICATION);
+        assertEquals(Reason.ROOM_NOT_RESERVED_PENDING, service.approvalReadiness(id).reasonCode());
+        when(hold.getExpiresAt()).thenReturn(inHour().minusHours(2));
+        assertEquals(Reason.HOLD_EXPIRED, service.approvalReadiness(id).reasonCode());
+        verifyNoInteractions(deposits);
+        assertNoApproval(hold);
     }
 
     @Test void cannotCancelWithoutDepositResolutionReference() {

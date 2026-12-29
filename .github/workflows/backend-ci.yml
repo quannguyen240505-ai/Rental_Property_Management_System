@@ -111,6 +111,15 @@ jobs:
           java-version: '25'
           cache: maven
 
+      - name: Prepare disposable Property MySQL for rollback tests
+        env:
+          MYSQL_CONTAINER_ID: ${{ job.services.mysql.id }}
+        run: |
+          # The rollback test creates a trigger as the schema user with binlogging enabled.
+          docker exec -i "$MYSQL_CONTAINER_ID" sh -c 'exec mysql --user=root --password="$MYSQL_ROOT_PASSWORD"' <<'SQL'
+          SET GLOBAL log_bin_trust_function_creators = ON;
+          SQL
+
       - name: Verify Property Unit and MySQL Integration Tests
         run: mvn -B -ntp -f pom.xml -pl property-service -am -Pmysql-it clean verify
 

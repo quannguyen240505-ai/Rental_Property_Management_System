@@ -101,7 +101,8 @@ class GatewayWorkloadPolicyTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"GET,/internal", "GET,/internal/payment-reservations/fixture", "POST,/oauth2/token",
+    @CsvSource({"GET,/internal", "GET,/internal/payment-reservations/fixture",
+            "GET,/internal/room-holds/11111111-1111-4111-8111-111111111111/deposit-approval", "POST,/oauth2/token",
             "GET,/oauth2/jwks", "OPTIONS,/oauth2/token", "GET,/OAUTH2/JWKS/"})
     void blocksInternalPathsBeforeUserAuthenticationOrCors(String method, String path) throws Exception {
         int authCalls = INTROSPECTIONS.get();

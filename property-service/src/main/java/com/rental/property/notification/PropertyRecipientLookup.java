@@ -1,5 +1,7 @@
 package com.rental.property.notification;
 
+import com.rental.property.integration.PropertyWorkloadHttp;
+import com.rental.property.integration.PropertyWorkloadTokenClient;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.time.Instant;
@@ -10,31 +12,31 @@ import java.util.Objects;
 import java.util.TreeSet;
 import java.util.UUID;
 import tools.jackson.databind.json.JsonMapper;
-import com.rental.property.notification.PropertyWorkloadTokenClient.Client;
+import com.rental.property.integration.PropertyWorkloadTokenClient.Client;
 
 /** Read-only adapters. An unavailable or invalid response is never an empty successful lookup. */
 final class PropertyRecipientLookup {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private final URI auth, rental;
     private final PropertyWorkloadTokenClient tokens;
-    private final PropertyRecipientHttp http;
+    private final PropertyWorkloadHttp http;
 
     PropertyRecipientLookup(String authBase, String rentalBase, PropertyWorkloadTokenClient tokens,
-                            PropertyRecipientHttp http) {
-        auth = PropertyRecipientHttp.baseUri(authBase);
-        rental = PropertyRecipientHttp.baseUri(rentalBase);
+                            PropertyWorkloadHttp http) {
+        auth = PropertyWorkloadHttp.baseUri(authBase);
+        rental = PropertyWorkloadHttp.baseUri(rentalBase);
         this.tokens = tokens; this.http = http;
     }
 
     UUID owner() {
         var response = get(auth.resolve("/internal/auth/owner"), Client.OWNER, 65536);
-        if (response.status() == 404) throw new PropertyRecipientHttp.Failure("OWNER_NOT_FOUND");
-        if (response.status() == 409) throw new PropertyRecipientHttp.Failure("OWNER_DATA_CONFLICT");
+        if (response.status() == 404) throw new PropertyWorkloadHttp.Failure("OWNER_NOT_FOUND");
+        if (response.status() == 409) throw new PropertyWorkloadHttp.Failure("OWNER_DATA_CONFLICT");
         requireSuccess(response);
         try {
             Map<?, ?> body = JSON.readValue(response.body(), Map.class);
             return uuid(body.get("ownerUserId"));
-        } catch (RuntimeException ex) { throw new PropertyRecipientHttp.Failure("INVALID_RESPONSE"); }
+        } catch (RuntimeException ex) { throw new PropertyWorkloadHttp.Failure("INVALID_RESPONSE"); }
     }
 
     List<UUID> tenants(UUID propertyId, Instant occurredAt) {
@@ -52,13 +54,13 @@ final class PropertyRecipientLookup {
             var distinct = new TreeSet<UUID>();
             for (Object id : ids) distinct.add(uuid(id));
             return List.copyOf(distinct);
-        } catch (RuntimeException ex) { throw new PropertyRecipientHttp.Failure("INVALID_RESPONSE"); }
+        } catch (RuntimeException ex) { throw new PropertyWorkloadHttp.Failure("INVALID_RESPONSE"); }
     }
 
-    private PropertyRecipientHttp.Reply get(URI uri, Client client, int limit) {
+    private PropertyWorkloadHttp.Reply get(URI uri, Client client, int limit) {
         for (int attempt = 0; attempt < 2; attempt++) {
             String token = tokens.token(client);
-            var reply = http.send(HttpRequest.newBuilder(uri).timeout(PropertyRecipientHttp.TIMEOUT)
+            var reply = http.send(HttpRequest.newBuilder(uri).timeout(PropertyWorkloadHttp.TIMEOUT)
                     .header("Authorization", "Bearer " + token).header("Accept", "application/json").GET().build(), limit);
             if (reply.status() != 401) return reply;
             tokens.invalidate(client, token);
@@ -67,8 +69,8 @@ final class PropertyRecipientLookup {
         throw new IllegalStateException("Unreachable");
     }
 
-    private static void requireSuccess(PropertyRecipientHttp.Reply reply) {
-        if (reply.status() != 200) throw new PropertyRecipientHttp.Failure("LOOKUP_HTTP_" + reply.status());
+    private static void requireSuccess(PropertyWorkloadHttp.Reply reply) {
+        if (reply.status() != 200) throw new PropertyWorkloadHttp.Failure("LOOKUP_HTTP_" + reply.status());
     }
 
     private static UUID uuid(Object value) {

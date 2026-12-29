@@ -20,6 +20,7 @@ import com.rental.payment.integration.ContractDepositContextClient;
 import com.rental.payment.integration.ContractDepositContextClient.Context;
 import com.rental.payment.repository.*;
 import com.rental.payment.service.ContractDepositTopupService;
+import com.rental.payment.service.SettlementDepositEvidenceService;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -72,6 +73,40 @@ class ContractDepositTopupMySqlIT {
         assertEquals(List.of("OWNER_VERIFIED","OWNER_VERIFIED"),results);
         assertEquals(1L,jdbc.queryForObject("SELECT COUNT(*) FROM contract_deposit_topup_audit WHERE receipt_id=? AND event_type='OWNER_VERIFIED'",Long.class,id.toString()));
     }
+    @Test void verifiedTopupForSameHoldIsNotHoldApprovalEvidence() {
+        UUID hold = UUID.randomUUID();
+        var context = new Context(contract, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
+                hold, 100L, "DRAFT");
+        when(contexts.load(contract, true)).thenReturn(context);
+        when(contexts.load(contract, false)).thenReturn(context);
+        UUID base = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO deposit_receipts
+                    (id, receipt_code, property_id, room_id, hold_id, customer_id, collected_by,
+                     amount, payment_method, status, collected_as, owner_verified_by, owner_verified_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'BANK_TRANSFER', 'OWNER_VERIFIED', 'OWNER', ?, UTC_TIMESTAMP())
+                """, base.toString(), "DC-" + base, context.propertyId().toString(), context.roomId().toString(),
+                hold.toString(), context.customerId().toString(), owner.getName(), owner.getName());
+        try {
+            UUID topup = service.collect(contract, request(1L, UUID.randomUUID()), owner).id();
+            service.verify(contract, topup, owner);
+
+            var evidence = new SettlementDepositEvidenceService(jdbc);
+            assertTrue(evidence.verify(topup).eligible());
+            assertEquals(base, evidence.forHoldApproval(hold).receiptId());
+            assertTrue(evidence.forHoldApproval(hold).eligible());
+            jdbc.update("UPDATE deposit_receipts SET status = 'CANCELLED' WHERE id = ?", base.toString());
+            assertEquals(base, evidence.forHoldApproval(hold).receiptId());
+            assertFalse(evidence.forHoldApproval(hold).eligible());
+            assertTrue(evidence.verify(topup).eligible());
+            assertEquals(1L, count("contract_deposit_topups"));
+            assertEquals(2L, jdbc.queryForObject("SELECT COUNT(*) FROM contract_deposit_topup_audit WHERE receipt_id=?",
+                    Long.class, topup.toString()));
+        } finally {
+            jdbc.update("DELETE FROM deposit_receipts WHERE id = ?", base.toString());
+        }
+    }
+
     @Test void dependencyFailureRollsBackNewLockAndMoney() {
         when(contexts.load(contract,true)).thenThrow(new ResponseStatusException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE));
         assertThrows(ResponseStatusException.class,()->service.collect(contract,request(1000000,UUID.randomUUID()),owner));

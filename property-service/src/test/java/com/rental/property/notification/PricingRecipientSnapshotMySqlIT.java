@@ -1,5 +1,6 @@
 package com.rental.property.notification;
 
+import com.rental.property.integration.PropertyWorkloadHttp;
 import com.rental.property.dto.PricingContract;
 import com.rental.property.service.PricingChangeOutbox;
 import java.time.Instant;
@@ -213,7 +214,7 @@ class PricingRecipientSnapshotMySqlIT {
         var lookup = org.mockito.Mockito.mock(PropertyRecipientLookup.class);
         var tenant = UUID.randomUUID();
         org.mockito.Mockito.when(lookup.tenants(property, occurredAt))
-                .thenThrow(new PropertyRecipientHttp.Failure("LOOKUP_HTTP_503"))
+                .thenThrow(new PropertyWorkloadHttp.Failure("LOOKUP_HTTP_503"))
                 .thenReturn(List.of(tenant));
         var worker = new PricingRecipientWorker(snapshots, lookup);
         assertEquals(PricingRecipientWorker.Result.FAILURE_RECORDED, worker.resolveOne());
