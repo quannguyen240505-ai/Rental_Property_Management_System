@@ -1,5 +1,7 @@
 package com.rental.property.notification;
 
+import com.rental.property.integration.PropertyWorkloadHttp;
+import com.rental.property.integration.PropertyWorkloadTokenClient;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
@@ -23,7 +25,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import static com.rental.property.notification.PropertyWorkloadTokenClient.Client.*;
+import static com.rental.property.integration.PropertyWorkloadTokenClient.Client.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PropertyRecipientLookupTest {
@@ -70,7 +72,7 @@ class PropertyRecipientLookupTest {
         server.createContext("/redirect", ex -> { redirected.incrementAndGet(); reply(ex, 200, "{}"); });
         server.start();
         base = "http://127.0.0.1:" + server.getAddress().getPort();
-        var http = new PropertyRecipientHttp();
+        var http = new PropertyWorkloadHttp();
         tokens = new PropertyWorkloadTokenClient(base, Map.of(OWNER, ownerSecret, RENTAL, "rental-test-only"), http, clock);
         lookup = new PropertyRecipientLookup(base, base, tokens, http);
     }
@@ -169,9 +171,9 @@ class PropertyRecipientLookupTest {
     }
     @Test void refusesInsecureOrAmbiguousBaseUrlsAndMissingCredentials() {
         for (String invalid : List.of("http://example.test", base + "/path", base + "?q=1", base + "#fragment"))
-            assertThrows(IllegalArgumentException.class, () -> PropertyRecipientHttp.baseUri(invalid));
+            assertThrows(IllegalArgumentException.class, () -> PropertyWorkloadHttp.baseUri(invalid));
         assertThrows(IllegalArgumentException.class, () -> new PropertyWorkloadTokenClient(base,
-                Map.of(OWNER, "test-only"), new PropertyRecipientHttp(), clock));
+                Map.of(OWNER, "test-only", RENTAL, ""), new PropertyWorkloadHttp(), clock));
         assertEquals(0, grants.get());
     }
     @Test void responseSizeLimitFailsClosed() {
@@ -182,7 +184,7 @@ class PropertyRecipientLookupTest {
                 + occurredAt + "\",\"tenantUserIds\":" + ids + "}";
     }
     private static void fails(String code, Runnable call) {
-        assertEquals(code, assertThrows(PropertyRecipientHttp.Failure.class, call::run).getMessage());
+        assertEquals(code, assertThrows(PropertyWorkloadHttp.Failure.class, call::run).getMessage());
     }
     private static void reply(HttpExchange ex, int status, String body) throws IOException {
         try (ex) {

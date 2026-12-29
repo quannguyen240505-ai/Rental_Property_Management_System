@@ -1,6 +1,12 @@
 package com.rental.property.service;
 
+import com.rental.property.auth.AuthIntrospectionClient;
+import com.rental.property.auth.dto.TokenIntrospectionResponse;
 import com.rental.property.dto.request.CreateRoomHoldRequest;
+import com.rental.property.dto.response.ApprovalReadinessResponse.Reason;
+import com.rental.property.integration.RoomHoldDepositClient;
+import com.rental.property.integration.RoomHoldDepositClient.Receipt;
+import com.rental.property.integration.RoomHoldDepositClient.Status;
 import com.rental.property.dto.request.UpdateRoomRequest;
 import com.rental.property.entity.Property;
 import com.rental.property.entity.Room;
@@ -17,16 +23,27 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.NestedExceptionUtils;
+import org.springframework.dao.DataAccessException;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
+import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
@@ -36,6 +53,12 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest
 @ActiveProfiles("mysql-it")
@@ -47,6 +70,9 @@ class RoomHoldConcurrencyMySqlIT {
     @Autowired ViewingAppointmentRepository viewings;
     @Autowired RoomHoldRepository holds;
     @Autowired JdbcTemplate jdbc;
+    @Autowired WebApplicationContext web;
+    @MockitoBean RoomHoldDepositClient deposits;
+    @MockitoBean AuthIntrospectionClient auth;
 
     private UUID propertyId;
     private final List<UUID> customers = new ArrayList<>();
@@ -198,10 +224,20 @@ void receiptFreeHoldsCanBeCreatedForDifferentRooms() {
     void twoApprovalsSameHold_onlyOneSucceeds() throws Exception {
         Room room = newRoom("H104");
         RoomHold hold = createHold(room, "REC-H104");
+        String proof = "DC-race";
+        evidence(hold, room, proof);
         oneWins(race(
-                () -> service.approve(hold.getId(), owner, "PROOF-A"),
-                () -> service.approve(hold.getId(), owner, "PROOF-B")));
-        assertEquals(RoomHoldStatus.APPROVED, holds.findById(hold.getId()).orElseThrow().getStatus());
+                () -> service.approve(hold.getId(), owner, proof),
+                () -> service.approve(hold.getId(), owner, proof)));
+        var approved = holds.findById(hold.getId()).orElseThrow();
+        assertEquals(RoomHoldStatus.APPROVED, approved.getStatus());
+        assertEquals(proof, approved.getVerificationReference());
+        assertEquals(409, assertThrows(ResponseStatusException.class,
+                () -> service.approve(hold.getId(), owner, proof)).getStatusCode().value());
+        var replayed = holds.findById(hold.getId()).orElseThrow();
+        assertEquals(approved.getApprovedAt(), replayed.getApprovedAt());
+        assertEquals(approved.getVerificationReference(), replayed.getVerificationReference());
+        verify(deposits, times(1)).read(hold.getId());
         assertEquals(RoomStatus.RESERVED, rooms.findById(room.getId()).orElseThrow().getStatus());
     }
 
@@ -209,6 +245,7 @@ void receiptFreeHoldsCanBeCreatedForDifferentRooms() {
     void approveAndCancelAtOnce_noInternalErrorAndRoomConsistent() throws Exception {
         Room room = newRoom("H105");
         RoomHold hold = createHold(room, "REC-H105");
+        evidence(hold, room, "PROOF-105");
         List<Outcome> outcomes = race(
                 () -> service.approve(hold.getId(), owner, "PROOF-105"),
                 () -> service.cancel(hold.getId(), owner, "RESOLUTION-105"));
@@ -222,6 +259,179 @@ void receiptFreeHoldsCanBeCreatedForDifferentRooms() {
             assertEquals(RoomHoldStatus.CANCELLED, fresh.getStatus());
             assertEquals(RoomStatus.AVAILABLE, actual);
         }
+    }
+
+    @Test
+    void roomUpdateFailureRollsBackAlreadyFlushedHoldAndAllowsRetry() {
+        Room room = newRoom("H-APPROVAL-ROLLBACK");
+        RoomHold hold = createHold(room, null);
+        String proof = "DC-rollback";
+        evidence(hold, room, proof);
+        String roomHex = room.getId().toString().replace("-", "");
+        String holdHex = hold.getId().toString().replace("-", "");
+        String trigger = "reject_hold_approval_" + holdHex;
+        String roomQuery = "SELECT * FROM rooms WHERE id = UNHEX(?)";
+        String holdQuery = "SELECT * FROM room_holds WHERE id = UNHEX(?)";
+        var roomBefore = jdbc.queryForMap(roomQuery, roomHex);
+        var holdBefore = jdbc.queryForMap(holdQuery, holdHex);
+
+        // The trigger distinguishes the expected failure from a room write before the hold flush.
+        jdbc.execute("""
+                CREATE TRIGGER %s BEFORE UPDATE ON rooms FOR EACH ROW
+                BEGIN
+                    IF NEW.id = UNHEX('%s') AND NEW.status = 'RESERVED' THEN
+                        IF EXISTS (SELECT 1 FROM room_holds WHERE id = UNHEX('%s')
+                                AND status = 'APPROVED' AND approved_at IS NOT NULL
+                                AND approved_by IS NOT NULL AND verification_reference = 'DC-rollback') THEN
+                            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'QA_ROOM_WRITE_AFTER_HOLD_FLUSH';
+                        ELSE
+                            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'QA_ROOM_WRITE_BEFORE_HOLD_FLUSH';
+                        END IF;
+                    END IF;
+                END
+                """.formatted(trigger, roomHex, holdHex));
+        try {
+            var failure = assertThrows(DataAccessException.class, () -> service.approve(hold.getId(), owner, proof));
+            var sql = assertInstanceOf(SQLException.class, NestedExceptionUtils.getMostSpecificCause(failure));
+            assertEquals("45000", sql.getSQLState());
+            assertTrue(sql.getMessage().contains("QA_ROOM_WRITE_AFTER_HOLD_FLUSH"));
+            assertUnchangedRow(holdBefore, jdbc.queryForMap(holdQuery, holdHex));
+            assertUnchangedRow(roomBefore, jdbc.queryForMap(roomQuery, roomHex));
+            assertPending(hold, room);
+        } finally {
+            jdbc.execute("DROP TRIGGER " + trigger);
+        }
+
+        assertEquals(RoomHoldStatus.APPROVED, service.approve(hold.getId(), owner, proof).status());
+        assertEquals(RoomStatus.RESERVED, rooms.findById(room.getId()).orElseThrow().getStatus());
+    }
+
+    private void assertUnchangedRow(Map<String, Object> before, Map<String, Object> after) {
+        assertEquals(before.keySet(), after.keySet());
+        before.forEach((column, value) ->
+                assertTrue(Objects.deepEquals(value, after.get(column)), "Column changed after rollback: " + column));
+    }
+
+    private void evidence(RoomHold hold, Room room, String proof) {
+        when(deposits.read(hold.getId())).thenReturn(Optional.of(new Receipt(UUID.randomUUID(), proof, hold.getId(),
+                propertyId, room.getId(), hold.getCustomerId(), 1L, Status.OWNER_VERIFIED, true, Reason.ELIGIBLE)));
+    }
+
+    private void assertPending(RoomHold hold, Room room) {
+        var pending = holds.findById(hold.getId()).orElseThrow();
+        assertEquals(RoomHoldStatus.PENDING_VERIFICATION, pending.getStatus());
+        assertNull(pending.getVerificationReference());
+        assertNull(pending.getApprovedAt());
+        assertNull(pending.getApprovedBy());
+        assertEquals(RoomStatus.RESERVED_PENDING, rooms.findById(room.getId()).orElseThrow().getStatus());
+    }
+
+    @Test
+    void publicApprovalRequiresVerifiedOwnerOnEveryRequest() throws Exception {
+        Room room = newRoom("H-AUTH-APPROVAL");
+        RoomHold hold = createHold(room, null);
+        when(auth.introspectBearerToken(null)).thenThrow(new ResponseStatusException(HttpStatus.UNAUTHORIZED));
+        when(auth.introspectBearerToken("Bearer invalid")).thenThrow(new ResponseStatusException(HttpStatus.UNAUTHORIZED));
+        MockMvc mvc = MockMvcBuilders.webAppContextSetup(web).build();
+        for (String token : new String[]{"", "invalid", "STAFF", "CUSTOMER"}) {
+            var request = post("/api/room-holds/{id}/approve", hold.getId())
+                    .header("X-User-Role", "OWNER")
+                    .header("X-User-Id", owner.toString())
+                    .contentType("application/json").content("""
+                            {"verificationReference":"DC-valid"}
+                            """);
+            if (!token.isEmpty()) request.header("Authorization", "Bearer " + token);
+            if ("STAFF".equals(token) || "CUSTOMER".equals(token)) {
+                when(auth.introspectBearerToken("Bearer " + token))
+                        .thenReturn(new TokenIntrospectionResponse(true, UUID.randomUUID(), "test", token, null));
+            }
+            mvc.perform(request).andExpect(status().is(token.isEmpty() || token.equals("invalid") ? 401 : 403));
+            assertPending(hold, room);
+        }
+        verifyNoInteractions(deposits);
+        when(auth.introspectBearerToken("Bearer owner"))
+                .thenReturn(new TokenIntrospectionResponse(true, owner, "test", "OWNER", null));
+        evidence(hold, room, "DC-valid");
+        mvc.perform(post("/api/room-holds/{id}/approve", hold.getId())
+                .header("Authorization", "Bearer owner")
+                .contentType("application/json")
+                .content("""
+                        {"verificationReference":"DC-valid"}
+                        """))
+                .andExpect(status().isOk());
+        var approved = holds.findById(hold.getId()).orElseThrow();
+        assertEquals(RoomHoldStatus.APPROVED, approved.getStatus());
+        assertEquals(owner, approved.getApprovedBy());
+        assertEquals("DC-valid", approved.getVerificationReference());
+        assertEquals(RoomStatus.RESERVED, rooms.findById(room.getId()).orElseThrow().getStatus());
+    }
+
+    @Test
+    void paymentFailuresAndCancellationBeforeEvidenceLeaveHoldRetryable() {
+        Room room = newRoom("H-PAY-APPROVAL");
+        RoomHold hold = createHold(room, null);
+        String proof = "DC-retryable";
+        when(deposits.read(hold.getId())).thenThrow(new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE))
+                .thenReturn(Optional.empty())
+                .thenReturn(Optional.of(new Receipt(UUID.randomUUID(), proof, hold.getId(), propertyId, room.getId(),
+                        hold.getCustomerId(), 1L, Status.CANCELLED, false, Reason.RECEIPT_NOT_USABLE)));
+        for (int expected : new int[]{503, 409, 409}) {
+            assertEquals(expected, assertThrows(ResponseStatusException.class,
+                    () -> service.approve(hold.getId(), owner, proof)).getStatusCode().value());
+            assertPending(hold, room);
+        }
+        reset(deposits);
+        evidence(hold, room, proof);
+        assertEquals(RoomHoldStatus.APPROVED, service.approve(hold.getId(), owner, proof).status());
+        assertEquals(RoomStatus.RESERVED, rooms.findById(room.getId()).orElseThrow().getStatus());
+    }
+
+    @Test
+    void readinessRequiresOwnerAndDoesNotAuthorizeAChangedReceiptForPost() throws Exception {
+        Room room = newRoom("H-READINESS");
+        RoomHold hold = createHold(room, null);
+        MockMvc mvc = MockMvcBuilders.webAppContextSetup(web).build();
+        String path = "/api/room-holds/" + hold.getId();
+        when(auth.introspectBearerToken(null)).thenThrow(new ResponseStatusException(HttpStatus.UNAUTHORIZED));
+        when(auth.introspectBearerToken("Bearer invalid")).thenThrow(new ResponseStatusException(HttpStatus.UNAUTHORIZED));
+        when(auth.introspectBearerToken("Bearer down")).thenThrow(new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE));
+        mvc.perform(get(path + "/approval-readiness")).andExpect(status().isUnauthorized());
+        mvc.perform(get(path + "/approval-readiness").header("Authorization", "Bearer invalid"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get(path + "/approval-readiness").header("Authorization", "Bearer down"))
+                .andExpect(status().isServiceUnavailable());
+        for (String role : List.of("STAFF", "CUSTOMER")) {
+            when(auth.introspectBearerToken("Bearer " + role))
+                    .thenReturn(new TokenIntrospectionResponse(true, UUID.randomUUID(), "test", role, null));
+            mvc.perform(get(path + "/approval-readiness").header("Authorization", "Bearer " + role))
+                    .andExpect(status().isForbidden());
+        }
+        verifyNoInteractions(deposits);
+        when(auth.introspectBearerToken("Bearer owner"))
+                .thenReturn(new TokenIntrospectionResponse(true, owner, "test", "OWNER", null));
+        when(deposits.read(hold.getId())).thenThrow(new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE))
+                .thenReturn(Optional.empty())
+                .thenReturn(Optional.of(new Receipt(UUID.randomUUID(), "DC-now", hold.getId(), propertyId,
+                        room.getId(), hold.getCustomerId(), 1L, Status.OWNER_VERIFIED, true, Reason.ELIGIBLE)))
+                .thenReturn(Optional.of(new Receipt(UUID.randomUUID(), "DC-now", hold.getId(), propertyId,
+                        room.getId(), hold.getCustomerId(), 1L, Status.CANCELLED, false, Reason.RECEIPT_NOT_USABLE)));
+        var read = get(path + "/approval-readiness").header("Authorization", "Bearer owner");
+        mvc.perform(read).andExpect(status().isServiceUnavailable());
+        mvc.perform(read).andExpect(status().isOk())
+                .andExpect(jsonPath("$.eligible").value(false))
+                .andExpect(jsonPath("$.reasonCode").value("RECEIPT_NOT_FOUND"))
+                .andExpect(jsonPath("$.verificationReference").doesNotHaveJsonPath());
+        mvc.perform(read).andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.eligible").value(true))
+                .andExpect(jsonPath("$.reasonCode").value("ELIGIBLE"))
+                .andExpect(jsonPath("$.verificationReference").value("DC-now"));
+        assertPending(hold, room);
+        mvc.perform(post(path + "/approve").header("Authorization", "Bearer owner")
+                        .contentType("application/json").content("""
+                                {"verificationReference":"DC-now"}
+                                """))
+                .andExpect(status().isConflict());
+        assertPending(hold, room);
     }
 
     @Test

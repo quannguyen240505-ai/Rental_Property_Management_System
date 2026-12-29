@@ -1,5 +1,6 @@
 package com.rental.property.notification;
 
+import com.rental.property.integration.PropertyWorkloadTokenClient;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import static org.assertj.core.api.Assertions.assertThat;

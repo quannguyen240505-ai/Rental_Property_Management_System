@@ -1,5 +1,6 @@
 package com.rental.property.notification;
 
+import com.rental.property.integration.PropertyWorkloadHttp;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
@@ -66,7 +67,7 @@ class PricingRecipientWorkerTest {
     private void failure(String code, PricingRecipientSnapshot.Failure kind, boolean recorded,
                          PricingRecipientWorker.Result expected) {
         claimed();
-        when(lookup.tenants(claim.propertyId(), claim.occurredAt())).thenThrow(new PropertyRecipientHttp.Failure(code));
+        when(lookup.tenants(claim.propertyId(), claim.occurredAt())).thenThrow(new PropertyWorkloadHttp.Failure(code));
         when(snapshots.retry(claim, kind)).thenReturn(recorded);
         assertEquals(expected, worker.resolveOne());
         verify(snapshots).retry(claim, kind);
@@ -114,10 +115,10 @@ class PricingRecipientWorkerTest {
         claimed();
         when(lookup.tenants(claim.propertyId(), claim.occurredAt())).thenAnswer(call -> {
             Thread.currentThread().interrupt();
-            throw new PropertyRecipientHttp.Failure("INTERRUPTED");
+            throw new PropertyWorkloadHttp.Failure("INTERRUPTED");
         });
         try {
-            assertThrows(PropertyRecipientHttp.Failure.class, worker::resolveOne);
+            assertThrows(PropertyWorkloadHttp.Failure.class, worker::resolveOne);
             assertTrue(Thread.currentThread().isInterrupted());
             verify(snapshots, never()).retry(any(), any());
             verify(snapshots, never()).complete(any(), any());

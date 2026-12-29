@@ -1,4 +1,4 @@
-package com.rental.property.notification;
+package com.rental.property.integration;
 
 import java.net.URI;
 import java.net.URLEncoder;
@@ -12,10 +12,11 @@ import java.util.Map;
 import tools.jackson.databind.json.JsonMapper;
 
 /** One cache and renewal lock per allowlisted (client, audience, scope) identity. */
-final class PropertyWorkloadTokenClient {
-    enum Client {
+public final class PropertyWorkloadTokenClient {
+    public enum Client {
         OWNER("property-owner-lookup", "auth-service", "auth.owner.read"),
-        RENTAL("property-rental-lookup", "rental-service", "rental.tenants.read");
+        RENTAL("property-rental-lookup", "rental-service", "rental.tenants.read"),
+        HOLD_APPROVAL("property-payment-hold-approval", "payment-service", "payment.room-hold-deposits.read");
         final String id, audience, scope;
         Client(String id, String audience, String scope) {
             this.id = id; this.audience = audience; this.scope = scope;
@@ -29,36 +30,38 @@ final class PropertyWorkloadTokenClient {
     private final URI tokenUri;
     private final Map<Client, String> secrets;
     private final Map<Client, Slot> slots = new EnumMap<>(Client.class);
-    private final PropertyRecipientHttp http;
+    private final PropertyWorkloadHttp http;
     private final Clock clock;
 
-    PropertyWorkloadTokenClient(String authBase, Map<Client, String> secrets,
-                                PropertyRecipientHttp http, Clock clock) {
-        tokenUri = PropertyRecipientHttp.baseUri(authBase).resolve("/oauth2/token");
+    public PropertyWorkloadTokenClient(String authBase, Map<Client, String> secrets,
+                                PropertyWorkloadHttp http, Clock clock) {
+        tokenUri = PropertyWorkloadHttp.baseUri(authBase).resolve("/oauth2/token");
         this.secrets = Map.copyOf(secrets);
         this.http = http; this.clock = clock;
-        for (Client client : Client.values()) {
-            if (this.secrets.getOrDefault(client, "").isBlank())
-                throw new IllegalArgumentException("Missing recipient workload credential: " + client.id);
+        this.secrets.forEach((client, secret) -> {
+            if (secret.isBlank()) {
+                throw new IllegalArgumentException("Missing workload credential: " + client.id);
+            }
             slots.put(client, new Slot());
-        }
+        });
     }
 
-    String token(Client client) {
+    public String token(Client client) {
         Slot slot = slots.get(client);
+        if (slot == null) throw new PropertyWorkloadHttp.Failure("WORKLOAD_CLIENT_NOT_CONFIGURED");
         synchronized (slot) {
             Instant started = clock.instant();
             if (slot.token != null && slot.expiresAt.isAfter(started.plusSeconds(30))) return slot.token;
             slot.token = null;
             String basic = encode(client.id) + ":" + encode(secrets.get(client));
-            var request = HttpRequest.newBuilder(tokenUri).timeout(PropertyRecipientHttp.TIMEOUT)
+            var request = HttpRequest.newBuilder(tokenUri).timeout(PropertyWorkloadHttp.TIMEOUT)
                     .header("Authorization", "Basic " + Base64.getEncoder().encodeToString(basic.getBytes(StandardCharsets.UTF_8)))
                     .header("Accept", "application/json")
                     .header("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
                     .POST(HttpRequest.BodyPublishers.ofString("grant_type=client_credentials&scope="
                             + encode(client.scope) + "&audience=" + encode(client.audience))).build();
             var response = http.send(request, 65536);
-            if (response.status() == 401) throw new PropertyRecipientHttp.Failure("INVALID_CLIENT");
+            if (response.status() == 401) throw new PropertyWorkloadHttp.Failure("INVALID_CLIENT");
             if (response.status() == 400) {
                 String code = "TOKEN_REQUEST_REJECTED";
                 try {
@@ -66,9 +69,9 @@ final class PropertyWorkloadTokenClient {
                     if ("invalid_scope".equals(error.get("error"))) code = "INVALID_SCOPE";
                     else if ("invalid_client".equals(error.get("error"))) code = "INVALID_CLIENT";
                 } catch (RuntimeException ignored) { /* Never echo upstream content. */ }
-                throw new PropertyRecipientHttp.Failure(code);
+                throw new PropertyWorkloadHttp.Failure(code);
             }
-            if (response.status() != 200) throw new PropertyRecipientHttp.Failure("TOKEN_UNAVAILABLE");
+            if (response.status() != 200) throw new PropertyWorkloadHttp.Failure("TOKEN_UNAVAILABLE");
             try {
                 Map<?, ?> body = JSON.readValue(response.body(), Map.class);
                 if (!(body.get("access_token") instanceof String token) || token.isBlank()
@@ -87,12 +90,12 @@ final class PropertyWorkloadTokenClient {
                 }
                 return token;
             } catch (RuntimeException ex) {
-                throw new PropertyRecipientHttp.Failure("INVALID_TOKEN_RESPONSE");
+                throw new PropertyWorkloadHttp.Failure("INVALID_TOKEN_RESPONSE");
             }
         }
     }
 
-    void invalidate(Client client, String rejected) {
+    public void invalidate(Client client, String rejected) {
         Slot slot = slots.get(client);
         synchronized (slot) {
             if (rejected != null && rejected.equals(slot.token)) slot.token = null;

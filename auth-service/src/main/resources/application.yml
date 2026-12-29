@@ -177,6 +177,13 @@ app:
           - rental.settlement.complete
           - rental.settlement.allocate
 
+      property-payment-hold-approval:
+        enabled: ${WORKLOAD_AUTH_PROPERTY_PAYMENT_HOLD_APPROVAL_ENABLED:false}
+        secret-hash: ${WORKLOAD_AUTH_PROPERTY_PAYMENT_HOLD_APPROVAL_SECRET_HASH:}
+        audience: payment-service
+        scopes:
+          - payment.room-hold-deposits.read
+
       # Settlement: Billing -> Payment
       billing-settlement-payment:
         enabled: ${WORKLOAD_AUTH_BILLING_SETTLEMENT_PAYMENT_ENABLED:false}

@@ -5,10 +5,12 @@ import com.rental.property.dto.request.CloseRoomHoldRequest;
 import com.rental.property.dto.request.ConfirmRoomHoldRequest;
 import com.rental.property.dto.request.CreateRoomHoldRequest;
 import com.rental.property.dto.response.RoomHoldResponse;
+import com.rental.property.dto.response.ApprovalReadinessResponse;
 import com.rental.property.dto.response.DepositEligibilityResponse;
 import com.rental.property.service.RoomHoldService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
@@ -51,6 +53,12 @@ public class RoomHoldController {
         access.requirePropertyAccess(request, propertyId);
         return ResponseEntity.status(HttpStatus.CREATED).body(holds.create(req,
                 access.verifiedUserId(request), "STAFF".equals(role(request))));
+    }
+
+    @GetMapping("/{id}/approval-readiness")
+    public ResponseEntity<ApprovalReadinessResponse> approvalReadiness(@PathVariable UUID id, HttpServletRequest request) {
+        access.requireOwner(request);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(holds.approvalReadiness(id));
     }
 
     @PostMapping("/{id}/approve")

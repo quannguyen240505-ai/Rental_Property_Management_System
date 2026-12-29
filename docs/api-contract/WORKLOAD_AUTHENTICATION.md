@@ -30,6 +30,7 @@ Auth đọc registry từ `app.workload.clients`. Mỗi mục có `enabled`, `se
 | `rental-introspection` | `auth-service` | `auth.tokens.introspect` |
 | `notification-introspection` | `auth-service` | `auth.tokens.introspect` |
 | `billing-settlement-rental` | `rental-service` | `rental.settlement.read`, `rental.settlement.complete`, `rental.settlement.allocate` |
+| `property-payment-hold-approval` | `payment-service` | `payment.room-hold-deposits.read` |
 | `billing-settlement-payment` | `payment-service` | `payment.deposits.read`, `payment.refunds.read`, `payment.settlements.plan.write`, `payment.settlements.cancel` |
 | `rental-billing-settlement` | `billing-service` | `billing.settlements.read` |
 | `rental-payment-settlement` | `payment-service` | `payment.settlements.read` |
