@@ -1,0 +1,107 @@
+﻿{
+    "timestamp":  "2026-12-18T02:03:14.7309148+07:00",
+    "billingSha":  "133215e411f21fde9926d13605ebad1adb8b0075",
+    "paymentBaseSha":  "133215e411f21fde9926d13605ebad1adb8b0075",
+    "paymentPatch":  "QA14 authentication entry point fix",
+    "paymentJarSha256":  "2885387348A97DD59BB189E2272881F7EAF52CCF852C1022379BF68CD1B2C996",
+    "rentalSha":  "b97645211b22290c5e0b757dbde84a40ff85bc0a",
+    "authSha":  "5398bf719caaf62bfaf62e775b5d67b97280267c",
+    "propertySha":  "2de6baa571502149dcb430fd2e0b71e4d6771033",
+    "mysqlPort":  34780,
+    "paymentRuntimeStable":  true,
+    "total":  18,
+    "passed":  18,
+    "failed":  0,
+    "results":  [
+                    {
+                        "Test":  "Payment missing token",
+                        "Status":  "PASS",
+                        "Detail":  "Expected 401; actual 401"
+                    },
+                    {
+                        "Test":  "Payment invalid token",
+                        "Status":  "PASS",
+                        "Detail":  "Expected 401; actual 401"
+                    },
+                    {
+                        "Test":  "Payment wrong audience",
+                        "Status":  "PASS",
+                        "Detail":  "Expected 401; actual 401"
+                    },
+                    {
+                        "Test":  "Payment valid token with wrong scope",
+                        "Status":  "PASS",
+                        "Detail":  "Expected 403; actual 403"
+                    },
+                    {
+                        "Test":  "Billing settlement verification",
+                        "Status":  "PASS",
+                        "Detail":  "HTTP 200; settlement=COMPLETED"
+                    },
+                    {
+                        "Test":  "Payment settlement verification",
+                        "Status":  "PASS",
+                        "Detail":  "HTTP 200; refund=CONFIRMED; additional=NOT_REQUIRED"
+                    },
+                    {
+                        "Test":  "Rental checkout context",
+                        "Status":  "PASS",
+                        "Detail":  "HTTP 200; contract=ENDED"
+                    },
+                    {
+                        "Test":  "Rental deposit balance invariant",
+                        "Status":  "PASS",
+                        "Detail":  "HTTP 200; available=0"
+                    },
+                    {
+                        "Test":  "Payment deposit receipt identity",
+                        "Status":  "PASS",
+                        "Detail":  "Receipts: 1"
+                    },
+                    {
+                        "Test":  "Billing missing token",
+                        "Status":  "PASS",
+                        "Detail":  "Expected 401; actual 401"
+                    },
+                    {
+                        "Test":  "Billing wrong audience",
+                        "Status":  "PASS",
+                        "Detail":  "Expected 401; actual 401"
+                    },
+                    {
+                        "Test":  "Billing wrong scope",
+                        "Status":  "PASS",
+                        "Detail":  "Expected 403; actual 403"
+                    },
+                    {
+                        "Test":  "Billing unknown settlement",
+                        "Status":  "PASS",
+                        "Detail":  "Expected 404; actual 404"
+                    },
+                    {
+                        "Test":  "Payment unknown settlement",
+                        "Status":  "PASS",
+                        "Detail":  "Expected 404; actual 404"
+                    },
+                    {
+                        "Test":  "Rental missing token",
+                        "Status":  "PASS",
+                        "Detail":  "Expected 401; actual 401"
+                    },
+                    {
+                        "Test":  "Rental wrong audience",
+                        "Status":  "PASS",
+                        "Detail":  "Expected 401; actual 401"
+                    },
+                    {
+                        "Test":  "Rental allocation-only scope",
+                        "Status":  "PASS",
+                        "Detail":  "Expected 403; actual 403"
+                    },
+                    {
+                        "Test":  "Rental unknown contract",
+                        "Status":  "PASS",
+                        "Detail":  "Expected 404; actual 404"
+                    }
+                ]
+}

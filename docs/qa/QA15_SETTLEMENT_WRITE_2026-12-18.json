@@ -1,0 +1,36 @@
+{
+    "checkpoint":  {
+                       "authSha":  "5398bf719caaf62bfaf62e775b5d67b97280267c",
+                       "propertySha":  "2de6baa571502149dcb430fd2e0b71e4d6771033",
+                       "rentalSha":  "b97645211b22290c5e0b757dbde84a40ff85bc0a",
+                       "billingSha":  "133215e411f21fde9926d13605ebad1adb8b0075",
+                       "paymentBaseSha":  "133215e411f21fde9926d13605ebad1adb8b0075",
+                       "paymentPatch":  "QA14 authentication entry point",
+                       "paymentJarSha256":  "2885387348A97DD59BB189E2272881F7EAF52CCF852C1022379BF68CD1B2C996",
+                       "mysqlPort":  34780,
+                       "syntheticFixture":  true,
+                       "gateway":  false,
+                       "rabbitmqDelivery":  false
+                   },
+    "scenario":  "Additional payment",
+    "groupsPassed":  9,
+    "groupsTotal":  9,
+    "finalState":  {
+                       "settlement":  "COMPLETED",
+                       "contract":  "ENDED",
+                       "room":  "AVAILABLE",
+                       "outstanding":  0
+                   },
+    "databaseAudit":  [
+                          "invoice=PAID:800000:800000",
+                          "ledger=3:1000000:500000:300000:200000",
+                          "applications=2:800000",
+                          "payment=1:500000",
+                          "outbox=1:1",
+                          "release=ACKNOWLEDGED:1",
+                          "occupancy=1",
+                          "refund_markers=0"
+                      ],
+    "fixture":  "synthetic; occupancy seeded",
+    "rabbitmqDelivery":  false
+}

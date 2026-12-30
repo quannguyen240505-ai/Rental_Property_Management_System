@@ -1,0 +1,144 @@
+{
+    "checkedAtUtc":  "2026-12-17T22:25:41.5966941Z",
+    "backendHead":  "aaafb3a434f0cdf387d78af3ba07b53f07101d65",
+    "builds":  {
+                   "auth-service":  {
+                                        "sha":  "5398bf719caaf62bfaf62e775b5d67b97280267c",
+                                        "jarSha256":  "705E83B9B23A8297649A94502084CEEEFAC07B735846BB7E161FFC682090AB7D"
+                                    },
+                   "property-service":  {
+                                            "sha":  "2de6baa571502149dcb430fd2e0b71e4d6771033",
+                                            "jarSha256":  "B5119BE90C680FB0833133EB0B7003989A1D0E8C44EF562647CA69C98F5C15D7"
+                                        },
+                   "rental-service":  {
+                                          "sha":  "b97645211b22290c5e0b757dbde84a40ff85bc0a",
+                                          "jarSha256":  "57168E89138065A7E4DEE9F346F1E60F0DC1869C9A248E09EA94543989A756E4"
+                                      },
+                   "billing-service":  {
+                                           "sha":  "133215e411f21fde9926d13605ebad1adb8b0075",
+                                           "jarSha256":  "41933283EE622A755F33A877F91CFA915EE85FF977EDDABBDDFEF7D0E1E72E05"
+                                       },
+                   "payment-service":  {
+                                           "sha":  "133215e411f21fde9926d13605ebad1adb8b0075",
+                                           "jarSha256":  "2885387348A97DD59BB189E2272881F7EAF52CCF852C1022379BF68CD1B2C996"
+                                       },
+                   "api-gateway":  {
+                                       "sha":  "133215e411f21fde9926d13605ebad1adb8b0075",
+                                       "jarSha256":  "F22216F0F934AF64500174D2C65ACD7096CD0846B1F089E70913396392DDAEFF"
+                                   },
+                   "service-registry":  {
+                                            "sha":  "133215e411f21fde9926d13605ebad1adb8b0075",
+                                            "jarSha256":  "6D065E992E32C15BABCA77D9CC20A8C2F25E991A277CBA68215079EFF815CF78"
+                                        }
+               },
+    "paymentPatchSha256":  {
+                               "payment-service/src/main/java/com/rental/payment/config/SettlementWorkloadSecurityConfig.java":  "E68853EF94E0490864E47EA003E605B8CA27B796804ABE883214D91202AD54B2",
+                               "payment-service/src/test/java/com/rental/payment/config/SettlementWorkloadHttpSecurityTest.java":  "AC01B8B15258CC839E3C2D650A22A91398B8E395B1A34092EB7EB3A845EF53E5"
+                           },
+    "mysqlPort":  34780,
+    "registryPort":  18761,
+    "registrations":  [
+                          {
+                              "service":  "AUTH-SERVICE",
+                              "status":  "UP",
+                              "ip":  "127.0.0.1",
+                              "port":  18081
+                          },
+                          {
+                              "service":  "BILLING-SERVICE",
+                              "status":  "UP",
+                              "ip":  "127.0.0.1",
+                              "port":  18084
+                          },
+                          {
+                              "service":  "PAYMENT-SERVICE",
+                              "status":  "UP",
+                              "ip":  "127.0.0.1",
+                              "port":  18089
+                          },
+                          {
+                              "service":  "PROPERTY-SERVICE",
+                              "status":  "UP",
+                              "ip":  "127.0.0.1",
+                              "port":  18082
+                          },
+                          {
+                              "service":  "RENTAL-SERVICE",
+                              "status":  "UP",
+                              "ip":  "127.0.0.1",
+                              "port":  18083
+                          }
+                      ],
+    "registrationPassed":  5,
+    "routes":  {
+                   "auth":  {
+                                "status":  200,
+                                "role":  "OWNER",
+                                "matchedDirectIdentity":  true
+                            },
+                   "property":  {
+                                    "status":  200,
+                                    "matchedFixture":  true
+                                },
+                   "rental":  {
+                                  "status":  200,
+                                  "matchedFixture":  true
+                              },
+                   "billing":  {
+                                   "status":  200,
+                                   "matchedFixture":  true
+                               },
+                   "payment":  {
+                                   "status":  200,
+                                   "matchedFixture":  true,
+                                   "verifiedReceiptAmount":  500000,
+                                   "verifiedReceiptStatus":  "OWNER_VERIFIED",
+                                   "historyRows":  0
+                               }
+               },
+    "routePassed":  5,
+    "paymentComparison":  [
+                              {
+                                  "port":  18089,
+                                  "byHoldStatus":  404,
+                                  "byHoldCode":  "HOLD_NOT_FOUND",
+                                  "historyStatus":  200,
+                                  "historyRows":  0,
+                                  "historyMatchesDirect":  true,
+                                  "unknownReceiptStatus":  404,
+                                  "unknownReceiptCode":  "RECEIPT_NOT_FOUND"
+                              },
+                              {
+                                  "port":  18080,
+                                  "byHoldStatus":  404,
+                                  "byHoldCode":  "HOLD_NOT_FOUND",
+                                  "historyStatus":  200,
+                                  "historyRows":  0,
+                                  "historyMatchesDirect":  true,
+                                  "unknownReceiptStatus":  404,
+                                  "unknownReceiptCode":  "RECEIPT_NOT_FOUND"
+                              },
+                              {
+                                  "port":  18090,
+                                  "byHoldStatus":  404,
+                                  "byHoldCode":  "HOLD_NOT_FOUND",
+                                  "historyStatus":  200,
+                                  "historyRows":  0,
+                                  "historyMatchesDirect":  true,
+                                  "unknownReceiptStatus":  404,
+                                  "unknownReceiptCode":  "RECEIPT_NOT_FOUND"
+                              }
+                          ],
+    "qa16RoomHoldRows":  0,
+    "qa16MatchingReceiptRows":  1,
+    "propertyEligibilityStatus":  404,
+    "security":  {
+                     "missingToken":  401,
+                     "invalidToken":  401,
+                     "userTokenOnInternalRoute":  403
+                 },
+    "securityPassed":  3,
+    "listenersUnchanged":  true,
+    "dynamicGatewayWrite":  "NOT RUN",
+    "rabbitMqNotificationE2E":  "NOT RUN"
+}

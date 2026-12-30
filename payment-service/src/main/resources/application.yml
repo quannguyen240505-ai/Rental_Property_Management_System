@@ -1,0 +1,50 @@
+server:
+  port: ${PAYMENT_PORT:8089}
+
+spring:
+  application:
+    name: payment-service
+
+  datasource:
+    url: jdbc:mysql://${MYSQL_HOST:localhost}:${MYSQL_PORT:3306}/rental_payment_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Ho_Chi_Minh
+    username: ${MYSQL_USER}
+    password: ${MYSQL_PASSWORD}
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: false
+    clean-disabled: true
+    validate-on-migrate: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never
+auth:
+  base-url: ${AUTH_BASE_URL:http://localhost:8081}
+  service-key: ${AUTH_INTERNAL_SERVICE_KEY:}
+
+eureka:
+  client:
+    enabled: ${EUREKA_ENABLED:true}
+    service-url:
+      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka/}
+
+  instance:
+    prefer-ip-address: true
+
+rental:
+  base-url: ${RENTAL_SERVICE_URL:http://localhost:8083}
+property:
+  base-url: ${PROPERTY_BASE_URL:http://localhost:8082}
+
+billing:
+  base-url: ${BILLING_BASE_URL:http://localhost:8084}
+
+payment:
+  billing-outbox-enabled: ${PAYMENT_BILLING_OUTBOX_ENABLED:false}
