@@ -99,3 +99,36 @@ PAYMENT_IT_DB_URL example:
 `jdbc:mysql://localhost:3306/rental_payment_it_20261124?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC`
 
 The test guards the host/schema before invoking Flyway and calls the service through an actual Spring transaction proxy. It checks concurrent identical retry, concurrent changed amounts, expiry rollback, and retry after Property reports an existing receipt. Cleanup targets only UUID fixtures created by that test. No global truncate or Flyway clean is used. These *IT tests do not run in default Surefire discovery; run explicitly. A normal BUILD SUCCESS alone is not proof that the MySQL cases ran.
+
+
+## Rental — đọc các phiếu đã áp dụng
+
+OWNER gọi `GET /api/contracts/{contractId}/deposits` qua Gateway bằng token người dùng. Rental kiểm tra quyền truy cập phòng của hợp đồng. API chỉ đọc và trả `200` với tổng cọc và các dòng đã ghi trong `contract_deposits` ở cùng một lần đọc.
+
+```json
+{
+  "summary": {
+    "contractId": "11111111-1111-4111-8111-111111111111",
+    "depositRequired": 10000,
+    "depositApplied": 5000,
+    "depositRemaining": 5000
+  },
+  "receipts": [
+    {
+      "depositId": "22222222-2222-4222-8222-222222222222",
+      "receiptId": "33333333-3333-4333-8333-333333333333",
+      "receiptCode": "PT-M302-01",
+      "sourceType": "HOLD",
+      "appliedAmount": 5000,
+      "status": "APPLIED"
+    }
+  ]
+}
+```
+
+- `receiptId` là ID nguồn dùng để đối chiếu phiếu và ngăn thao tác lặp sau tải lại trang. Bản ghi cũ không có ID nguồn trả `receiptId: null` và vẫn có `depositId`.
+- Rental xác định `HOLD` từ `GET /api/deposit-receipts?holdId=...` và `TOPUP` từ `GET /api/payments/contracts/{contractId}/deposit-topups`, khớp ID nguồn và danh tính hợp đồng, phòng, Hold, khách. Mã HOLD lấy từ `receiptCode` của Payment. Với TOPUP, mã tham chiếu là UUID của phiếu vì API TOPUP chưa cấp mã riêng.
+- `sourceType: "UNKNOWN"` áp dụng khi chưa đối chiếu được metadata, gồm dữ liệu cũ thiếu liên kết và Payment không khả dụng. Khi có `receiptId`, `receiptCode` dự phòng là UUID đó. Việc thiếu metadata không làm mất dòng sổ cọc hoặc khả năng nhận biết ID đã áp dụng.
+- `status: "APPLIED"` xác nhận giao dịch áp dụng cọc đã ghi sổ. Trạng thái này không diễn giải số tiền còn giữ sau quyết toán, tiêu thụ hoặc hoàn cọc. `appliedAmount` lấy từ Rental, đơn vị VNĐ.
+- Lỗi quyền dùng `401`/`403`, hợp đồng không tồn tại dùng `404`. Thiếu dữ liệu ledger phải được FE coi là chưa thể đối chiếu. FE đọc lại trạng thái qua GET khi kết quả ghi chưa rõ.
+- `GET /api/contracts/{contractId}/deposit-summary`, hai POST áp dụng HOLD/TOPUP và công thức tổng cọc giữ nguyên. Sau POST hoặc kết quả không xác định, FE đọc lại GET trên để xác minh từng phiếu.

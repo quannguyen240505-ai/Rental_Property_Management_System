@@ -76,6 +76,8 @@ public class SecurityConfig {
                                 "/api/contracts/*/settlement"
                         ).hasRole("OWNER")
 
+                        .requestMatchers(HttpMethod.GET, "/api/contracts/*/deposits").hasRole("OWNER")
+
                         // Contract details: OWNER or STAFF
                         .requestMatchers(
                                 HttpMethod.GET,

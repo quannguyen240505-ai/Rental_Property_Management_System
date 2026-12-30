@@ -22,6 +22,7 @@ class DepositDemoSecurityTest {
     @Autowired MockMvc mvc;
     @MockitoBean AuthIntrospectionClient auth;
     @MockitoBean ApplyContractDepositService deposits;
+    @MockitoBean AppliedContractDepositQuery applied;
     @MockitoBean TenantProfileService tenants;
     UUID id=UUID.randomUUID(),receipt=UUID.randomUUID();
     void role(String role){when(auth.introspect("token")).thenReturn(new AuthIntrospectionClient.AuthUser(true,UUID.randomUUID().toString(),"test",role,null));}
@@ -39,6 +40,14 @@ class DepositDemoSecurityTest {
         mvc.perform(get("/api/tenant-profiles").header("Authorization","Bearer token")).andExpect(status().isForbidden());
         verifyNoInteractions(deposits,tenants);
     }
+    @ParameterizedTest @ValueSource(strings={"STAFF","CUSTOMER","TENANT"})
+    void nonOwnersCannotReadAppliedReceipts(String role) throws Exception {
+        role(role);
+        mvc.perform(get("/api/contracts/" + id + "/deposits").header("Authorization", "Bearer token"))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(applied);
+    }
+
     @Test void ownerCanLoadTenantDirectory() throws Exception {
         role("OWNER");when(tenants.list()).thenReturn(List.of());
         mvc.perform(get("/api/tenant-profiles").header("Authorization","Bearer token")).andExpect(status().isOk()).andExpect(content().json("[]"));
