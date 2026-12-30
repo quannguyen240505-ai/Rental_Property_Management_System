@@ -158,7 +158,13 @@ public class DepositReceiptService {
         }).orElse(java.util.List.of());
     }
 
-    public record CustomerReceipt(DepositReceiptResponse receipt, boolean customerConfirmed) {}
+    public record CustomerReceipt(DepositReceiptResponse receipt, boolean customerConfirmed,
+            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+            UUID contractId) {
+        public CustomerReceipt(DepositReceiptResponse receipt, boolean customerConfirmed) {
+            this(receipt, customerConfirmed, null);
+        }
+    }
 
     @Transactional(readOnly = true)
     public java.util.List<CustomerReceipt> mine(Authentication authentication) {

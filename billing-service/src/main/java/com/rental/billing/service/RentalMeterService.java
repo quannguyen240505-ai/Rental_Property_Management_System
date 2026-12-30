@@ -8,6 +8,7 @@ import com.rental.billing.entity.UtilityType;
 import com.rental.billing.repository.UtilityMeterLockRepository;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -35,6 +36,10 @@ public class RentalMeterService {
             SELECT r.*, NOT EXISTS (SELECT 1 FROM rental_meter_readings newer WHERE newer.supersedes_id = r.id) AS is_current
             FROM rental_meter_readings r JOIN room_utility_meters m ON m.id = r.meter_id
             WHERE m.room_id = ? AND m.property_id = ?
+            """;
+    private static final String CURRENT_UNDISPUTED = """
+            r.status <> 'DISPUTED'
+            AND NOT EXISTS (SELECT 1 FROM rental_meter_readings newer WHERE newer.supersedes_id = r.id)
             """;
 
     private final JdbcTemplate jdbc;
@@ -143,6 +148,8 @@ public class RentalMeterService {
         if ((replacementId == null) != (request.replacementInitialValue() == null)) {
             throw badRequest("REPLACEMENT_DETAILS_REQUIRED");
         }
+        requireContinuousIndex(meter.id(), request.measuredAt(), request.value(),
+                replacementId, request.replacementInitialValue());
 
         UUID id = UUID.randomUUID();
         String evidenceUrl = evidence.store(image);
@@ -175,6 +182,8 @@ public class RentalMeterService {
                     throw conflict("DISPUTED_READING_REQUIRES_CORRECTION");
                 }
                 if (current.status() == RentalMeter.Status.PENDING) {
+                    requireContinuousIndex(current.meterId(), current.measuredAt(), current.value(),
+                            current.replacementMeterId(), current.replacementInitialValue());
                     evidence.requireStored(current.evidenceUrl());
                     jdbc.update("""
                             UPDATE rental_meter_readings SET status = 'VERIFIED', verified_at = ?, verified_by = ?
@@ -241,6 +250,30 @@ public class RentalMeterService {
         return Boolean.TRUE.equals(jdbc.queryForObject("""
                 SELECT EXISTS (SELECT 1 FROM rental_meter_readings WHERE meter_id = ? AND measured_at > ?)
                 """, Boolean.class, meterId.toString(), utc(measuredAt)));
+    }
+
+    private void requireContinuousIndex(UUID meterId, Instant measuredAt, BigDecimal value,
+            UUID replacementId, BigDecimal replacementInitialValue) {
+        LocalDateTime timestamp = utc(measuredAt);
+        boolean conflicts = Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM rental_meter_readings r
+                    WHERE ((r.meter_id = ? AND (
+                              (r.measured_at < ? AND r.reading_value > ?)
+                           OR (r.measured_at > ? AND r.reading_value < ?)))
+                       OR (r.replacement_meter_id = ? AND r.replacement_initial_value > ?))
+                    AND
+                """ + CURRENT_UNDISPUTED + ")", Boolean.class,
+                meterId.toString(), timestamp, value, timestamp, value, meterId.toString(), value));
+        if (conflicts) throw conflict("METER_INDEX_DECREASED");
+        if (replacementId != null && Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM rental_meter_readings r
+                    WHERE r.meter_id = ? AND r.reading_value < ? AND
+                """ + CURRENT_UNDISPUTED + ")", Boolean.class,
+                replacementId.toString(), replacementInitialValue))) {
+            throw conflict("METER_INDEX_DECREASED");
+        }
     }
 
     private Reading find(UUID roomId, UUID propertyId, UUID id) {

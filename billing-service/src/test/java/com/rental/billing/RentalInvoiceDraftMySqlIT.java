@@ -308,6 +308,52 @@ class RentalInvoiceDraftMySqlIT extends MySqlIntegrationTestSupport {
     }
 
     @Test
+    void rejectsDecreasingAndFutureReadingsIncludingReplacementCorrections() {
+        var middle = Instant.parse("2026-03-07T07:00:00Z");
+        assertEquals("METER_INDEX_DECREASED", assertThrows(ResponseStatusException.class,
+                () -> record(electricMeter, middle, "99", null, null, null)).getReason());
+        assertEquals("INVALID_MEASURED_AT", assertThrows(ResponseStatusException.class,
+                () -> record(waterMeter, Instant.now().plusSeconds(3600), "13", null, null, null)).getReason());
+        var replacement = record(electricMeter, middle, "104", "replacement", "2", null);
+        assertEquals("METER_INDEX_DECREASED", assertThrows(ResponseStatusException.class,
+                () -> record(replacement.replacementMeterId(), CLOSE, "1", null, null, null)).getReason());
+        verify(record(replacement.replacementMeterId(), CLOSE, "4", null, null, null));
+        assertEquals("METER_INDEX_DECREASED", assertThrows(ResponseStatusException.class,
+                () -> record(electricMeter, middle, "104", null, "5", replacement.id())).getReason());
+        assertEquals("METER_INDEX_DECREASED", assertThrows(ResponseStatusException.class,
+                () -> record(electricMeter, middle.minusSeconds(60), "105", null, null, null)).getReason());
+    }
+
+    @Test
+    void pricesFullPeriodAt18000VndAndIssuesOnlyOneInvoice() {
+        var room = UUID.fromString(roomId);
+        var property = UUID.fromString(propertyId);
+        var start = LocalDate.of(2026, 2, 28);
+        var end = LocalDate.of(2026, 3, 31);
+        var codes = List.of("ELECTRICITY", "WATER", "INTERNET_WASTE");
+        when(rental.fetch(contractId, room, property, 2, owner)).thenReturn(new ContractBillingContext(
+                contractId, property, room, tenantId, "ACTIVE", LocalDate.of(2026, 1, 31), end, 2,
+                start, end, end, 10000L, 1, List.of(new OccupancyInterval(tenantId, start, end)),
+                "sha256:" + "c".repeat(64), codes, "CONFIRMED", 1L, fingerprint(codes)));
+        when(pricing.atPeriodStart(property, start, owner)).thenReturn(new PropertyPricingClient.Policy(
+                UUID.randomUUID(), 4, start, null, List.of(
+                        new PropertyPricingClient.Item("ELECTRICITY", "ELECTRICITY", "Điện", "KWH", 1000L),
+                        new PropertyPricingClient.Item("WATER", "WATER", "Nước", "M3", 1000L),
+                        new PropertyPricingClient.Item("INTERNET_WASTE", "SERVICE_FEE", "Internet/vệ sinh",
+                                "PERSON_MONTH", 1000L))));
+        var close = Instant.parse("2026-03-30T17:00:00Z");
+        verify(record(electricMeter, close, "105", null, null, null));
+        verify(record(waterMeter, close, "14", null, null, null));
+        var draft = create(null);
+        assertEquals(18000, draft.totalAmount());
+        assertEquals(List.of(1000L, 2000L, 5000L, 10000L),
+                draft.lines().stream().map(line -> line.amount()).sorted().toList());
+        assertEquals(InvoiceStatus.ISSUED, invoices.issue(UUID.fromString(draft.id()), owner).status());
+        assertThrows(ResponseStatusException.class, () -> create(null));
+        assertEquals(1, count("SELECT COUNT(*) FROM invoices WHERE contract_id=?", contractId.toString()));
+    }
+
+    @Test
     void rejectsStaffOutsideTheAssignedPropertyBeforeReturningMeterHistory() {
         UUID otherProperty = UUID.randomUUID();
         org.mockito.Mockito.doThrow(new ResponseStatusException(HttpStatus.FORBIDDEN))

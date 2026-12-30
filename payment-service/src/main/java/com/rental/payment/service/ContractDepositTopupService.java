@@ -7,11 +7,14 @@ import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
+import com.rental.payment.dto.response.DepositReceiptResponse;
 import com.rental.payment.entity.*;
 import com.rental.payment.integration.ContractDepositContextClient;
 import com.rental.payment.integration.ContractDepositContextClient.Context;
 import com.rental.payment.repository.*;
 import com.rental.payment.repository.ContractDepositTopupRepository.Receipt;
+import com.rental.payment.repository.ContractDepositTopupRepository.PersonalReceipt;
+import com.rental.payment.service.DepositReceiptService.CustomerReceipt;
 
 @Service
 public class ContractDepositTopupService {
@@ -31,6 +34,36 @@ public class ContractDepositTopupService {
         List<Receipt> rows=repo.list(contractId);
         rows.forEach(r -> matching(r,context));
         return rows;
+    }
+
+    @Transactional(readOnly = true)
+    public List<CustomerReceipt> mine(Authentication auth) {
+        String role = DepositReceiptService.hasRole(auth, "TENANT") ? "TENANT" : "CUSTOMER";
+        UUID customer = DepositReceiptService.requireRole(auth, role);
+        return repo.byCustomer(customer).stream().map(this::personalResponse).toList();
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public CustomerReceipt confirmCash(UUID receiptId, Authentication auth) {
+        UUID customer = DepositReceiptService.requireRole(auth, "CUSTOMER");
+        PersonalReceipt personal = repo.lockForCustomer(receiptId, customer)
+                .orElseThrow(() -> error(HttpStatus.NOT_FOUND, "TOPUP_NOT_FOUND"));
+        Receipt receipt = personal.receipt();
+        if (receipt.customerConfirmedAt() != null) return personalResponse(personal);
+        if (receipt.paymentMethod() != DepositPaymentMethod.CASH || !"REPORTED".equals(receipt.status())) {
+            throw error(HttpStatus.CONFLICT, "TOPUP_NOT_CONFIRMABLE");
+        }
+        repo.confirmCash(receiptId);
+        repo.audit(receiptId, customer, "CUSTOMER_CONFIRMATION");
+        return personalResponse(repo.lockForCustomer(receiptId, customer).orElseThrow());
+    }
+
+    private CustomerReceipt personalResponse(PersonalReceipt personal) {
+        Receipt r = personal.receipt();
+        return new CustomerReceipt(new DepositReceiptResponse(r.id(), null, r.propertyId(), r.roomId(),
+                r.holdId(), r.customerId(), null, r.amount(), r.paymentMethod(),
+                DepositReceiptStatus.valueOf(r.status()), null, personal.createdAt(), null),
+                r.customerConfirmedAt() != null, r.contractId());
     }
 
     @Transactional(isolation=Isolation.READ_COMMITTED)
@@ -70,13 +103,17 @@ public class ContractDepositTopupService {
         Receipt r=find(rows,receiptId);
         matching(r,context);
         if("OWNER_VERIFIED".equals(r.status())) return r;
+        if (r.paymentMethod() == DepositPaymentMethod.CASH && r.customerConfirmedAt() == null) {
+            throw error(HttpStatus.CONFLICT, "TOPUP_CASH_CONFIRMATION_REQUIRED");
+        }
         Context current=contexts.load(contractId,true);
         matching(r,current);
         remaining(current,rows); // Fail closed if the requirement changed below already collected money.
         repo.verify(receiptId,owner);
         repo.audit(receiptId,owner,"OWNER_VERIFIED");
         return new Receipt(r.id(),r.contractId(),r.propertyId(),r.roomId(),r.customerId(),r.holdId(),
-                r.collectedBy(),r.amount(),r.paymentMethod(),r.evidenceUrl(),r.idempotencyKey(),"OWNER_VERIFIED");
+                r.collectedBy(),r.amount(),r.paymentMethod(),r.evidenceUrl(),r.idempotencyKey(),"OWNER_VERIFIED",
+                r.customerConfirmedAt());
     }
 
     public Eligibility eligibility(UUID contractId, UUID receiptId, Authentication auth) {

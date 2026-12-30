@@ -25,6 +25,24 @@ public class SettlementLedgerService {
     public SettlementLedgerStore.Verification read(UUID id,Authentication actor) {
         BillingAccess.owner(actor);return ledger.verification(id);
     }
+
+    public Progress readProgress(UUID id, Authentication actor) {
+        var billing = read(id, actor);
+        if (!billing.ledgerFinalized()) return new Progress(billing, null);
+        PaymentSettlementClient.Verification proof;
+        try {
+            proof = payment.verification(id);
+        } catch (ResponseStatusException ex) {
+            if (ex.getStatusCode().value() == 404) return new Progress(billing, null);
+            throw ex;
+        }
+        if (proof == null || !id.equals(proof.settlementId())
+                || !billing.checkoutId().equals(proof.checkoutId())
+                || !billing.contractId().equals(proof.contractId())) {
+            throw conflict("PAYMENT_VERIFICATION_INVALID");
+        }
+        return new Progress(billing, proof);
+    }
     public Progress advance(UUID id,Authentication actor) {
         String owner=BillingAccess.owner(actor);
         if(!enabled) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"SETTLEMENT_LEDGER_DISABLED");

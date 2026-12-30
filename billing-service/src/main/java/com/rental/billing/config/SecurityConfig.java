@@ -79,7 +79,8 @@ public class SecurityConfig {
                         .requestMatchers("/internal/payment-reservations", "/internal/payment-reservations/**",
                                 "/internal/online-payment-applications", "/internal/online-payment-applications/**").denyAll()
                         .requestMatchers(HttpMethod.POST, "/api/settlements/*/complete", "/api/settlements/*/cancel").hasRole("OWNER")
-                        .requestMatchers(HttpMethod.GET, "/api/settlements/*/ledger").hasRole("OWNER")
+                        .requestMatchers(HttpMethod.GET, "/api/settlements/*/ledger",
+                                "/api/settlements/*/ledger/progress").hasRole("OWNER")
                         .requestMatchers(HttpMethod.POST, "/api/settlements/*/ledger").hasRole("OWNER")
                         .requestMatchers(HttpMethod.GET, "/api/settlements/*/execution").hasRole("OWNER")
                         .requestMatchers(HttpMethod.POST, "/api/settlements/*/execution").hasRole("OWNER")

@@ -79,9 +79,19 @@ class ContractDepositTopupServiceTest {
         assertNull(service.collect(contract,request(2000000L),owner).holdId()); verifyNoInteractions(holds);
     }
     @Test void ownerVerificationIsExplicitAndAuditedOnce() {
-        Receipt r=receipt(1000000L,"REPORTED"); when(repo.list(contract)).thenReturn(List.of(r));
+        Receipt r = new Receipt(UUID.randomUUID(), contract, property, room, customer, hold, ownerId,
+                1000000L, DepositPaymentMethod.CASH, null, key, "REPORTED", LocalDateTime.now());
+        when(repo.list(contract)).thenReturn(List.of(r));
         assertEquals("OWNER_VERIFIED",service.verify(contract,r.id(),owner).status());
         verify(repo).verify(r.id(),ownerId); verify(repo).audit(r.id(),ownerId,"OWNER_VERIFIED");
+    }
+    @Test void cashWithoutCustomerConfirmationCannotBeOwnerVerified() {
+        Receipt r = receipt(1000000L, "REPORTED");
+        when(repo.list(contract)).thenReturn(List.of(r));
+        assertEquals("TOPUP_CASH_CONFIRMATION_REQUIRED", assertThrows(ResponseStatusException.class,
+                () -> service.verify(contract, r.id(), owner)).getReason());
+        verify(repo, never()).verify(any(), any());
+        verify(repo, never()).audit(any(), any(), any());
     }
     @Test void repeatedVerificationIsIdempotent() {
         Receipt r=receipt(1000000L,"OWNER_VERIFIED"); when(repo.list(contract)).thenReturn(List.of(r));
