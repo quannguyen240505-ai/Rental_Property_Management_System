@@ -6,17 +6,19 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
-import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
 
+import java.net.http.HttpClient;
+import java.time.Duration;
 import java.util.Map;
 
 @Component
 public class AuthIntrospectionClient {
 
-    private final RestTemplate restTemplate = new RestTemplate();
+    private final RestTemplate restTemplate = new RestTemplate(requestFactory());
 
     @Value("${app.auth.introspect-url}")
     private String introspectUrl;
@@ -43,20 +45,21 @@ public class AuthIntrospectionClient {
             );
 
             AuthUser user = response.getBody();
-            if (user == null) {
+            if (response.getStatusCode().value() != 200 || user == null) {
                 throw new AuthServiceUnavailableException();
             }
-
             return user;
-
-        } catch (HttpClientErrorException.Unauthorized e) {
-            // X-Service-Key bị sai hoặc thiếu
-            throw new AuthServiceUnavailableException();
-
-        } catch (RestClientException e) {
-            // Auth timeout hoặc không kết nối được
+        } catch (RestClientException ex) {
             throw new AuthServiceUnavailableException();
         }
+    }
+
+    private static JdkClientHttpRequestFactory requestFactory() {
+        var factory = new JdkClientHttpRequestFactory(HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(3))
+                .build());
+        factory.setReadTimeout(Duration.ofSeconds(5));
+        return factory;
     }
 
     public record AuthUser(

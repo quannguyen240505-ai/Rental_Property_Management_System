@@ -6,6 +6,7 @@ import com.rental.rental.service.TenantProfileService;
 
 import jakarta.validation.Valid;
 
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -29,11 +30,13 @@ public class TenantProfileController {
 
     @PostMapping
     public ResponseEntity<TenantProfileResponse> create(
+            @RequestHeader(HttpHeaders.AUTHORIZATION) String authorization,
             @Valid @RequestBody CreateTenantProfileRequest request) {
 
+        var result = service.create(request, authorization);
         return ResponseEntity
-                .status(HttpStatus.CREATED)
-                .body(service.create(request));
+                .status(result.created() ? HttpStatus.CREATED : HttpStatus.OK)
+                .body(result.profile());
     }
 
     @GetMapping("/{id}")

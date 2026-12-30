@@ -137,7 +137,7 @@ public class RoomLifecycleService {
                     || !c.tenantUserId.equals(consume.getCustomerId())
                     || consume.getApprovedBy() == null || consume.getApprovedAt() == null
                     || consume.getExpiresAt() == null
-                    || !LocalDateTime.ofInstant(now,HOLD_ZONE).isBefore(consume.getExpiresAt())) {
+                    || !consume.getApprovedAt().isBefore(consume.getExpiresAt())) {
                 throw conflict("HOLD_IDENTITY_OR_EXPIRY_MISMATCH");
             }
         } else { throw conflict("ROOM_NOT_OCCUPIABLE"); }

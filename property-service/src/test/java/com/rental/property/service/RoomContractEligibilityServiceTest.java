@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class RoomContractEligibilityServiceTest {
+    private static final LocalDateTime APPROVAL_DEADLINE = LocalDateTime.of(2020, 1, 1, 12, 0);
     private final UUID roomId = UUID.randomUUID();
     private final UUID propertyId = UUID.randomUUID();
     private final UUID holdId = UUID.randomUUID();
@@ -68,7 +69,7 @@ class RoomContractEligibilityServiceTest {
     }
 
     @Test
-    void reservedWithOneApprovedHold_exposesMatchingCustomerAndHold() {
+    void reservedWithOnTimeApproval_remainsEligibleAfterDeadline() {
         room.setStatus(RoomStatus.RESERVED);
         when(holdRepository.findByRoom_IdAndStatus(roomId, RoomHoldStatus.APPROVED))
                 .thenAnswer(invocation -> List.of(approvedHold()));
@@ -116,6 +117,35 @@ class RoomContractEligibilityServiceTest {
     }
 
     @Test
+    void reservedWithExpiredHold_isIneligibleEvenIfReturnedByApprovedLookup() {
+        room.setStatus(RoomStatus.RESERVED);
+        var hold = approvedHold();
+        when(hold.getStatus()).thenReturn(RoomHoldStatus.EXPIRED);
+        when(holdRepository.findByRoom_IdAndStatus(roomId, RoomHoldStatus.APPROVED)).thenReturn(List.of(hold));
+
+        var result = service.check(roomId);
+
+        assertFalse(result.eligible());
+        assertEquals("APPROVED_HOLD_INCOMPLETE", result.reason());
+        assertNull(result.holdId());
+    }
+
+    @Test
+    void reservedWithApprovalAtOrAfterDeadline_isIneligible() {
+        room.setStatus(RoomStatus.RESERVED);
+        var hold = approvedHold();
+        when(holdRepository.findByRoom_IdAndStatus(roomId, RoomHoldStatus.APPROVED)).thenReturn(List.of(hold));
+        when(hold.getApprovedAt()).thenReturn(APPROVAL_DEADLINE, APPROVAL_DEADLINE.plusSeconds(1));
+
+        for (int attempt = 0; attempt < 2; attempt++) {
+            var result = service.check(roomId);
+            assertFalse(result.eligible());
+            assertEquals("HOLD_EXPIRED", result.reason());
+            assertNull(result.holdId());
+        }
+    }
+
+    @Test
     void reservedPending_isIneligible() {
         room.setStatus(RoomStatus.RESERVED_PENDING);
         var result = service.check(roomId);
@@ -146,7 +176,8 @@ class RoomContractEligibilityServiceTest {
         when(hold.getId()).thenReturn(holdId);
         when(hold.getCustomerId()).thenReturn(customerId);
         when(hold.getApprovedBy()).thenReturn(UUID.randomUUID());
-        when(hold.getApprovedAt()).thenReturn(LocalDateTime.now());
+        when(hold.getApprovedAt()).thenReturn(APPROVAL_DEADLINE.minusMinutes(1));
+        when(hold.getExpiresAt()).thenReturn(APPROVAL_DEADLINE);
         when(hold.getStatus()).thenReturn(RoomHoldStatus.APPROVED);
         return hold;
     }

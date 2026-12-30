@@ -17,10 +17,11 @@ Status: **implementation proposed in `feature/thien/contract-eligibility`**; not
 | `AVAILABLE` | No inconsistent APPROVED Hold exists | `eligible=true`, `requiresHoldId=false`, Hold/customer fields null |
 | `AVAILABLE` | An APPROVED Hold exists despite room AVAILABLE | `eligible=false`, `reason=ROOM_HOLD_INCONSISTENT` |
 | `RESERVED_PENDING` | Hold still awaiting verification | `eligible=false`, `reason=ROOM_PENDING_VERIFICATION` |
-| `RESERVED` | Exactly one APPROVED Hold exists with customer and approval metadata | `eligible=true`, `requiresHoldId=true`, `holdId`, `holdStatus=APPROVED`, `customerId` |
+| `RESERVED` | Exactly one APPROVED Hold exists with customer and approval metadata, and approvedAt is before expiresAt | `eligible=true`, `requiresHoldId=true`, `holdId`, `holdStatus=APPROVED`, `customerId` |
 | `RESERVED` | No approved Hold exists | `eligible=false`, `reason=APPROVED_HOLD_NOT_FOUND`, `requiresHoldId=true` |
 | `RESERVED` | Multiple approved Holds exist | `eligible=false`, `reason=MULTIPLE_APPROVED_HOLDS` |
 | `RESERVED` | Approved Hold has missing identity/approval data | `eligible=false`, `reason=APPROVED_HOLD_INCOMPLETE` |
+| `RESERVED` | Approval occurred at or after the deadline | `eligible=false`, `reason=HOLD_EXPIRED` |
 | `OCCUPIED` | Already leased | `eligible=false`, `reason=ROOM_OCCUPIED` |
 
 Already APPROVED holds are not invalidated merely because their original `expiresAt` has passed: approval occurred before the deadline. A subsequent cancellation/expiry changes the Hold/Room states and makes them ineligible.

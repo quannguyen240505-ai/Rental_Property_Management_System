@@ -54,9 +54,14 @@ public class RoomContractEligibilityService {
             RoomHold hold = approved.get(0);
             if (hold.getId() == null || hold.getCustomerId() == null
                     || hold.getApprovedBy() == null || hold.getApprovedAt() == null
+                    || hold.getExpiresAt() == null
                     || hold.getStatus() != RoomHoldStatus.APPROVED) {
                 return new ContractEligibilityResponse(roomId, propertyId, status,
                         false, "APPROVED_HOLD_INCOMPLETE", true, null, null, null);
+            }
+            if (!hold.getApprovedAt().isBefore(hold.getExpiresAt())) {
+                return new ContractEligibilityResponse(roomId, propertyId, status,
+                        false, "HOLD_EXPIRED", true, null, null, null);
             }
             return new ContractEligibilityResponse(roomId, propertyId, status,
                     true, null, true, hold.getId(), RoomHoldStatus.APPROVED,
