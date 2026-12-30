@@ -9,6 +9,8 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -244,6 +246,31 @@ class DepositReceiptServiceTest {
                 h.expiresAt(), true, null));
         assertStatus(HttpStatus.SERVICE_UNAVAILABLE, () -> service.create(request(500000L), staff));
         verify(repository, never()).insert(any());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"APPROVED, RESERVED, true", "EXPIRED, AVAILABLE, false", "CANCELLED, AVAILABLE, false"})
+    void receiptApplicationAfterApprovalDeadlineDependsOnHoldState(
+            String holdStatus, String roomStatus, boolean expectedEligible) {
+        var owner = authentication(userId.toString(), "ROLE_OWNER");
+        var hold = validHold();
+        var receiptId = UUID.randomUUID();
+        var created = java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).minusDays(1);
+        var receipt = new DepositReceipt(receiptId, "DC-" + receiptId, hold.propertyId(), hold.roomId(),
+                holdId, hold.customerId(), userId, 500_000L, DepositPaymentMethod.CASH,
+                DepositReceiptStatus.OWNER_VERIFIED, null, created, created);
+        when(repository.findById(receiptId)).thenReturn(java.util.Optional.of(receipt));
+        when(verifier.verifyForCollection(holdId, owner)).thenReturn(new VerifiedDepositHold(
+                holdId, hold.propertyId(), hold.roomId(), hold.customerId(), holdStatus, roomStatus,
+                java.time.OffsetDateTime.now().minusHours(1), false, "INVALID_HOLD_STATUS"));
+
+        var result = service.rentalEligibility(receiptId, owner);
+
+        assertTrue(result.verified());
+        assertEquals(expectedEligible, result.eligible());
+        assertEquals(expectedEligible ? null : "HOLD_NOT_ELIGIBLE", result.reason());
+        verify(repository).findById(receiptId);
+        verifyNoMoreInteractions(repository);
     }
 
     private VerifiedDepositHold validHold() {

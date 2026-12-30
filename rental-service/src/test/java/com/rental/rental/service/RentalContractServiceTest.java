@@ -528,6 +528,22 @@ class RentalContractServiceTest {
     }
 
     @Test
+    void createDraft_expiredHold_isRejectedWithoutWriting() {
+        UUID holdId = UUID.randomUUID();
+        when(tenantRepository.findById(tenantId)).thenReturn(Optional.of(new TenantProfile()));
+        when(propertyVerificationClient.getContractEligibility(eq(roomId), anyString()))
+                .thenReturn(new RoomContractEligibilityResponse(
+                        roomId, UUID.randomUUID(), "RESERVED", false, "HOLD_EXPIRED", true, null, null, null));
+        var request = new CreateRentalContractRequest(roomId, tenantId,
+                LocalDate.of(2027, 1, 1), LocalDate.of(2027, 2, 1), 1_000_000L, 2_500_000L, holdId);
+
+        var error = assertThrows(ResponseStatusException.class, () -> contractService.createDraft(request));
+
+        assertEquals(HttpStatus.CONFLICT, error.getStatusCode());
+        verifyNoInteractions(contractRepository);
+    }
+
+    @Test
     void createDraft_reservedWithWrongHold_rejected() {
         UUID requestedHoldId = UUID.randomUUID();
         UUID approvedHoldId = UUID.randomUUID();

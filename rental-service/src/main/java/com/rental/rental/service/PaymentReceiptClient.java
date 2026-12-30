@@ -2,6 +2,7 @@ package com.rental.rental.service;
 
 import java.net.http.HttpClient;
 import java.time.Duration;
+import java.util.List;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
@@ -48,6 +49,23 @@ public class PaymentReceiptClient {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Invalid Payment response");
         return r;
     }
+    @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
+    public record ReceiptMetadata(UUID id, String receiptCode, UUID contractId, UUID holdId,
+                                  UUID roomId, UUID customerId) {}
+
+    public List<ReceiptMetadata> listHoldReceipts(UUID holdId) {
+        return list("/api/deposit-receipts?holdId=" + holdId);
+    }
+
+    public List<ReceiptMetadata> listTopupReceipts(UUID contractId) {
+        return list("/api/payments/contracts/" + contractId + "/deposit-topups");
+    }
+
+    private List<ReceiptMetadata> list(String path) {
+        ReceiptMetadata[] rows = request(path, ReceiptMetadata[].class);
+        return rows == null ? List.of() : java.util.Arrays.stream(rows).filter(java.util.Objects::nonNull).toList();
+    }
+
     private <T> T request(String path, Class<T> type) {
         if (!(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attrs))
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Verified HTTP request required");

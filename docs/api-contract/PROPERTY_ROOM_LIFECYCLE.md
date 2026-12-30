@@ -16,9 +16,10 @@ POST `/internal/rooms/{roomId}/occupy` with JSON UUID strings: `operationId`, `c
 `propertyId`, `occupancyId`, `tenantUserId`, `holdId` (nullable). Rental obtains tenantUserId
 from persisted TenantProfile.userId (Auth UUID), never the user request. Rental checks
 contract/tenant/hold relation before creating the intent. Property compares the Auth UUID
-with RoomHold.customerId and checks the approved hold, its room/property and expiry in
-Asia/Ho_Chi_Minh. AVAILABLE requires no active hold and null holdId. RESERVED requires
-one APPROVED hold with matching identity; RESERVED_PENDING and OCCUPIED cannot be occupied.
+with RoomHold.customerId and checks that the APPROVED hold belongs to the same room and
+property and has `approvedAt < expiresAt` in Asia/Ho_Chi_Minh. Occupancy can start after
+the approval deadline. AVAILABLE requires no active hold and null holdId. RESERVED requires
+one APPROVED hold with matching identity. RESERVED_PENDING and OCCUPIED cannot be occupied.
 A successful consume records CONSUMED, not CANCELLED, and does not fabricate a user actor
 or financial resolution reference. Occupancy history links contract, hold, tenant and room.
 

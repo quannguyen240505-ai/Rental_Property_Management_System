@@ -217,6 +217,11 @@ class ContractActivationConcurrencyIT {
                 bytes(contractB)
         );
 
+        jdbcTemplate.update("""
+                DELETE FROM rental_deposit_balances
+                WHERE contract_id IN (?, ?)
+                """, bytes(contractA), bytes(contractB));
+
         jdbcTemplate.update(
                 """
                 DELETE FROM rental_contracts
@@ -594,9 +599,28 @@ class ContractActivationConcurrencyIT {
         assertEquals(1L, activationCount(contractA));
         assertEquals(1L, billingSnapshotCount(contractA));
     }
+    private java.util.List<java.util.Map<String, Object>> depositSnapshot(UUID contractId) {
+        return jdbcTemplate.queryForList("""
+                SELECT HEX(d.id) AS deposit_id, HEX(d.source_receipt_id) AS receipt_id,
+                       d.applied_amount, d.created_at, d.updated_at,
+                       b.balance_version, b.consumed_amount, b.refunded_amount
+                FROM contract_deposits d
+                JOIN rental_deposit_balances b ON b.contract_id = d.contract_id
+                WHERE d.contract_id = ?
+                ORDER BY d.id
+                """, bytes(contractId));
+    }
+
     @Test
-    void activationTimeoutKeepsCommittedIntentAndDraftContract() {
+    void activationTimeoutKeepsCommittedIntentDraftAndDepositRecords() {
         prepareLifecycleFixture();
+        jdbcTemplate.update("""
+                INSERT INTO rental_deposit_balances
+                    (contract_id, balance_version, consumed_amount, refunded_amount)
+                VALUES (?, 2, 0, 0)
+                """, bytes(contractA));
+        var depositsBefore = depositSnapshot(contractA);
+        assertEquals(1, depositsBefore.size());
         org.mockito.Mockito.when(
                 propertyLifecycleClient.occupy(
                         org.mockito.ArgumentMatchers.eq(roomId),
@@ -611,12 +635,14 @@ class ContractActivationConcurrencyIT {
         assertEquals("DRAFT", lifecycleStatus(contractA));
         assertEquals(1L, activationCount(contractA));
         assertEquals(0L, billingSnapshotCount(contractA));
+        assertEquals(depositsBefore, depositSnapshot(contractA));
         var original = lifecycle.prepare(contractA);
         mockLifecycleOccupy();
         activationService.activate(contractA);
         assertEquals("ACTIVE", lifecycleStatus(contractA));
         assertEquals(1L, activationCount(contractA));
         assertEquals(1L, billingSnapshotCount(contractA));
+        assertEquals(depositsBefore, depositSnapshot(contractA));
         org.mockito.Mockito.verify(
                 propertyLifecycleClient,
                 org.mockito.Mockito.times(2)
