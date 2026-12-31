@@ -20,9 +20,16 @@ public record CreateRentalContractRequest(
 
         @NotNull @PositiveOrZero Long depositRequired,
 
-        UUID holdId
-
+        UUID holdId,
+        UUID creationRequestId
 ) {
+    public CreateRentalContractRequest(
+            UUID roomId, UUID tenantProfileId, LocalDate startDate, LocalDate endDate,
+            Long rentAmount, Long depositRequired, UUID holdId
+    ) {
+        this(roomId, tenantProfileId, startDate, endDate, rentAmount, depositRequired, holdId, null);
+    }
+
     public CreateRentalContractRequest(
             UUID roomId,
             UUID tenantProfileId,

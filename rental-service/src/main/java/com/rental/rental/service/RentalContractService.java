@@ -30,17 +30,20 @@ public class RentalContractService {
     private final TenantProfileRepository tenantRepository;
     private final PropertyVerificationClient propertyVerificationClient;
     private final RentalContractAccessService contractAccessService;
+    private final RoomActivationLockManager roomLocks;
 
     public RentalContractService(
             RentalContractRepository contractRepository,
             TenantProfileRepository tenantRepository,
             PropertyVerificationClient propertyVerificationClient,
-            RentalContractAccessService contractAccessService) {
+            RentalContractAccessService contractAccessService,
+            RoomActivationLockManager roomLocks) {
 
         this.contractRepository = contractRepository;
         this.tenantRepository = tenantRepository;
         this.propertyVerificationClient = propertyVerificationClient;
         this.contractAccessService = contractAccessService;
+        this.roomLocks = roomLocks;
     }
 
     @Transactional
@@ -52,10 +55,9 @@ public class RentalContractService {
                     "End date must be after start date");
         }
 
-        TenantProfile tenant = tenantRepository
-                .findById(request.tenantProfileId())
-                .orElseThrow(() -> new ResourceNotFoundException(
-                        "Tenant profile not found"));
+        if (request.holdId() != null && request.creationRequestId() != null) {
+            throw new IllegalArgumentException("A Hold is already the creation correlation ID");
+        }
 
         Authentication authentication =
                 SecurityContextHolder.getContext().getAuthentication();
@@ -79,6 +81,29 @@ public class RentalContractService {
         propertyVerificationClient.verifyRoomAccess(
                 request.roomId(), ownerUserId
         );
+        if (request.holdId() == null) {
+            // Acquire the room lock before the first consistent Rental DB read.
+            roomLocks.lockRoom(request.roomId());
+            if (request.creationRequestId() != null) {
+                var replay = contractRepository.findByRoomIdAndCreationRequestId(
+                        request.roomId(), request.creationRequestId());
+                if (replay.isPresent()) {
+                    RentalContract original = replay.get();
+                    if (!hasSameUnheldTerms(original, request)) {
+                        throw new ResponseStatusException(HttpStatus.CONFLICT, "CREATION_REQUEST_MISMATCH");
+                    }
+                    return toResponse(original);
+                }
+            }
+            if (contractRepository.existsMatchingUnheldDraft(
+                    request.roomId(), request.tenantProfileId(), request.startDate(),
+                    request.endDate(), request.rentAmount(), request.depositRequired())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "DRAFT_REVIEW_REQUIRED");
+            }
+        }
+
+        TenantProfile tenant = tenantRepository.findById(request.tenantProfileId())
+                .orElseThrow(() -> new ResourceNotFoundException("Tenant profile not found"));
         RoomContractEligibilityResponse eligibility =
                 propertyVerificationClient.getContractEligibility(
                         request.roomId(),
@@ -103,6 +128,7 @@ public class RentalContractService {
 
         contract.setRoomId(request.roomId());
         contract.setHoldId(request.holdId());
+        contract.setCreationRequestId(request.creationRequestId());
         contract.setTenantProfile(tenant);
         contract.setStartDate(request.startDate());
         contract.setEndDate(request.endDate());
@@ -113,6 +139,15 @@ public class RentalContractService {
         RentalContract saved = contractRepository.save(contract);
 
         return toResponse(saved);
+    }
+
+    private boolean hasSameUnheldTerms(RentalContract contract, CreateRentalContractRequest request) {
+        return contract.getHoldId() == null
+                && request.tenantProfileId().equals(contract.getTenantProfile().getId())
+                && request.startDate().equals(contract.getStartDate())
+                && request.endDate().equals(contract.getEndDate())
+                && request.rentAmount().equals(contract.getRentAmount())
+                && request.depositRequired().equals(contract.getDepositRequired());
     }
 
     @Transactional(readOnly = true)
@@ -153,22 +188,7 @@ public class RentalContractService {
 
     private RentalContractResponse toResponse(
             RentalContract contract) {
-
-        return new RentalContractResponse(
-                contract.getId(),
-                contract.getRoomId(),
-                contract.getTenantProfile().getId(),
-                contract.getStatus().name(),
-                contract.getStartDate(),
-                contract.getEndDate(),
-                contract.getRentAmount(),
-                contract.getDepositRequired(),
-                contract.getHoldId(),
-                contract.getApplicableFees(),
-                contract.getApplicableFeesStatus().name(),
-                contract.getApplicableFeesVersion(),
-                contract.getApplicableFeesFingerprint()
-        );
+        return RentalContractResponse.from(contract);
     }
 
     private void validateContractEligibility(

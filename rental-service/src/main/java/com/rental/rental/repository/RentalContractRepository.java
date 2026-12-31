@@ -33,6 +33,25 @@ public interface RentalContractRepository
             @Param("blockingStatuses")
             java.util.Collection<ContractStatus> blockingStatuses
     );
+    Optional<RentalContract> findByRoomIdAndCreationRequestId(UUID roomId, UUID creationRequestId);
+
+    @Query("""
+        SELECT COUNT(c) > 0
+        FROM RentalContract c
+        WHERE c.roomId = :roomId
+          AND c.tenantProfile.id = :tenantProfileId
+          AND c.status = com.rental.rental.entity.ContractStatus.DRAFT
+          AND c.holdId IS NULL
+          AND c.startDate = :startDate
+          AND c.endDate = :endDate
+          AND c.rentAmount = :rentAmount
+          AND c.depositRequired = :depositRequired
+        """)
+    boolean existsMatchingUnheldDraft(
+            UUID roomId, UUID tenantProfileId, LocalDate startDate, LocalDate endDate,
+            Long rentAmount, Long depositRequired
+    );
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT c FROM RentalContract c WHERE c.id = :id")
     Optional<RentalContract> findByIdForUpdate(

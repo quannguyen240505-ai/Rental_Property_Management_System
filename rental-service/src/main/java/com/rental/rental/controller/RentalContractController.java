@@ -1,7 +1,10 @@
 package com.rental.rental.controller;
 
+import com.rental.rental.dto.CancelDraftContractRequest;
 import com.rental.rental.dto.CreateRentalContractRequest;
 import com.rental.rental.dto.RentalContractResponse;
+import com.rental.rental.dto.UpdateDraftContractRequest;
+import com.rental.rental.service.DraftContractManagementService;
 import com.rental.rental.service.RentalContractService;
 import com.rental.rental.dto.DepositSummaryResponse;
 import com.rental.rental.service.ContractDepositService;
@@ -25,17 +28,20 @@ import java.util.UUID;
 public class RentalContractController {
 
     private final RentalContractService contractService;
+    private final DraftContractManagementService draftManagementService;
     private final ContractDepositService depositService;
     private final ContractActivationService activationService;
     private final CheckoutSettlementService checkoutService;
 
     public RentalContractController(
             RentalContractService contractService,
+            DraftContractManagementService draftManagementService,
             ContractDepositService depositService,
             ContractActivationService activationService,
             CheckoutSettlementService checkoutService
     ) {
         this.contractService = contractService;
+        this.draftManagementService = draftManagementService;
         this.depositService = depositService;
         this.activationService = activationService;
         this.checkoutService = checkoutService;
@@ -83,6 +89,20 @@ public class RentalContractController {
         return ResponseEntity.ok(response);
     }
 
+
+    @PatchMapping("/{id}")
+    public ResponseEntity<RentalContractResponse> editDraft(
+            @PathVariable UUID id,
+            @Valid @RequestBody UpdateDraftContractRequest request) {
+        return ResponseEntity.ok(draftManagementService.editDraft(id, request));
+    }
+
+    @PostMapping("/{id}/cancel")
+    public ResponseEntity<RentalContractResponse> cancelDraft(
+            @PathVariable UUID id,
+            @Valid @RequestBody CancelDraftContractRequest request) {
+        return ResponseEntity.ok(draftManagementService.cancelDraft(id, request));
+    }
 
     @PostMapping("/{id}/activate")
     public ResponseEntity<RentalContractResponse> activate(

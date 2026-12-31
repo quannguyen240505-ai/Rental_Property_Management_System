@@ -41,6 +41,7 @@ class RentalContractServiceTest {
     private PropertyVerificationClient propertyVerificationClient;
     private RentalContractService contractService;
     private RentalContractAccessService contractAccessService;
+    private RoomActivationLockManager roomLocks;
 
     private UUID roomId;
     private UUID tenantId;
@@ -52,6 +53,7 @@ class RentalContractServiceTest {
         tenantRepository = mock(TenantProfileRepository.class);
         propertyVerificationClient = mock(PropertyVerificationClient.class);
         contractAccessService = mock(RentalContractAccessService.class);
+        roomLocks = mock(RoomActivationLockManager.class);
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(
                         "owner-test-id",
@@ -64,7 +66,8 @@ class RentalContractServiceTest {
                 contractRepository,
                 tenantRepository,
                 propertyVerificationClient,
-                contractAccessService
+                contractAccessService,
+                roomLocks
         );
 
         roomId = UUID.randomUUID();
@@ -131,6 +134,63 @@ class RentalContractServiceTest {
         assertEquals(2_000_000L, saved.getRentAmount());
         assertEquals(2_000_000L, saved.getDepositRequired());
         assertEquals("DRAFT", response.status());
+    }
+
+    @Test
+    void exactTermsWithAnotherRequestRequireReviewUnderTheRoomLock() {
+        when(contractRepository.existsMatchingUnheldDraft(
+                roomId, tenantId, request.startDate(), request.endDate(),
+                request.rentAmount(), request.depositRequired())).thenReturn(true);
+
+        var failure = assertThrows(ResponseStatusException.class, () -> contractService.createDraft(request));
+
+        assertEquals(HttpStatus.CONFLICT, failure.getStatusCode());
+        assertEquals("DRAFT_REVIEW_REQUIRED", failure.getReason());
+        var order = inOrder(propertyVerificationClient, roomLocks, contractRepository);
+        order.verify(propertyVerificationClient).verifyRoomAccess(roomId, "owner-test-id");
+        order.verify(roomLocks).lockRoom(roomId);
+        order.verify(contractRepository).existsMatchingUnheldDraft(
+                roomId, tenantId, request.startDate(), request.endDate(),
+                request.rentAmount(), request.depositRequired());
+        verify(contractRepository, never()).save(any(RentalContract.class));
+    }
+
+    @Test
+    void originalRequestReplaysAfterActivationAndCannotBeReusedForDifferentTerms() {
+        UUID creationRequestId = UUID.randomUUID();
+        UUID originalId = UUID.randomUUID();
+        TenantProfile tenant = new TenantProfile();
+        ReflectionTestUtils.setField(tenant, "id", tenantId);
+        RentalContract original = new RentalContract();
+        ReflectionTestUtils.setField(original, "id", originalId);
+        original.setRoomId(roomId);
+        original.setTenantProfile(tenant);
+        original.setStartDate(request.startDate());
+        original.setEndDate(request.endDate());
+        original.setRentAmount(request.rentAmount());
+        original.setDepositRequired(request.depositRequired());
+        original.setCreationRequestId(creationRequestId);
+        original.setStatus(ContractStatus.ACTIVE);
+        when(contractRepository.findByRoomIdAndCreationRequestId(roomId, creationRequestId))
+                .thenReturn(Optional.of(original));
+
+        var matching = new CreateRentalContractRequest(
+                roomId, tenantId, request.startDate(), request.endDate(),
+                request.rentAmount(), request.depositRequired(), null, creationRequestId);
+        var changed = new CreateRentalContractRequest(
+                roomId, tenantId, request.startDate(), request.endDate(),
+                request.rentAmount(), request.depositRequired() + 1, null, creationRequestId);
+
+        var replay = contractService.createDraft(matching);
+        assertEquals(originalId, replay.id());
+        assertEquals(creationRequestId, replay.creationRequestId());
+        assertEquals("ACTIVE", replay.status());
+
+        var failure = assertThrows(ResponseStatusException.class, () -> contractService.createDraft(changed));
+        assertEquals(HttpStatus.CONFLICT, failure.getStatusCode());
+        assertEquals("CREATION_REQUEST_MISMATCH", failure.getReason());
+        verify(propertyVerificationClient, never()).getContractEligibility(any(), any());
+        verify(contractRepository, never()).save(any(RentalContract.class));
     }
 
     @Test

@@ -24,11 +24,12 @@ public class RoomActivationLockManager {
 
         byte[] roomIdBytes = toBytes(roomId);
 
-        // Tao ban ghi khoa neu chua ton tai.
+        // The upsert takes an exclusive row lock on duplicates before the locking read.
         jdbcTemplate.update(
                 """
-                INSERT IGNORE INTO room_activation_locks (room_id)
+                INSERT INTO room_activation_locks (room_id)
                 VALUES (?)
+                ON DUPLICATE KEY UPDATE room_id = room_activation_locks.room_id
                 """,
                 roomIdBytes
         );
