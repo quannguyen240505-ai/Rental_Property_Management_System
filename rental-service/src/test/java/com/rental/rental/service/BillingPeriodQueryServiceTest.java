@@ -6,6 +6,7 @@ import com.rental.rental.dto.BillingPeriodResponse;
 import com.rental.rental.entity.BillingPeriodSnapshot;
 import com.rental.rental.entity.RentalContract;
 import com.rental.rental.repository.BillingPeriodSnapshotRepository;
+import com.rental.rental.repository.CheckoutSettlementRepository;
 import com.rental.rental.repository.RentalContractRepository;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -36,6 +37,9 @@ class BillingPeriodQueryServiceTest {
     @Mock
     RentalContractAccessService access;
 
+    @Mock
+    CheckoutSettlementRepository settlements;
+
     BillingPeriodQueryService service;
 
     UUID contractId;
@@ -44,11 +48,13 @@ class BillingPeriodQueryServiceTest {
     @BeforeEach
     void setUp() {
         service = new BillingPeriodQueryService(
-                contracts, snapshots, access);
+                contracts, snapshots, access, settlements);
 
         contractId = UUID.randomUUID();
         contract = new RentalContract();
         contract.setRoomId(UUID.randomUUID());
+        contract.setStartDate(LocalDate.of(2026, 1, 1));
+        contract.setEndDate(LocalDate.of(2027, 1, 1));
     }
 
     private BillingPeriodSnapshot period(
@@ -95,6 +101,20 @@ class BillingPeriodQueryServiceTest {
         assertFalse(result.get(1).occupancyCertified());
 
         verify(access).requireContractAccess(contract);
+    }
+
+    @Test
+    void reportsPeriodNotEndedFromServerDate() {
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
+        contract.setStartDate(today);
+        contract.setEndDate(today.plusMonths(2));
+        var future = period(1, false);
+        future.setPeriodStart(today);
+        future.setPeriodEndExclusive(today.plusMonths(1));
+        when(contracts.findById(contractId)).thenReturn(Optional.of(contract));
+        when(snapshots.findByContract_IdOrderByPeriodNumberAsc(contractId)).thenReturn(List.of(future));
+
+        assertEquals("PERIOD_NOT_ENDED", service.list(contractId).getFirst().certificationDateBlock());
     }
 
     @Test

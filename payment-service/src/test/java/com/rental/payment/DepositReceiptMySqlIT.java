@@ -107,6 +107,8 @@ class DepositReceiptMySqlIT {
         var pending = handovers.list(staff).getFirst().handover();
         assertEquals(500000L, pending.totalAmount());
         assertEquals("PENDING", pending.status());
+        assertEquals("PENDING", service.byHold(hold, staff).getFirst().cashHandoverStatus());
+        assertEquals(receipt.receiptCode(), handovers.list(staff).getFirst().items().getFirst().receiptCode());
         assertNull(pending.ownerId());
         assertEquals(403, assertThrows(ResponseStatusException.class,
                 () -> handovers.reconcile(handoverId, staff)).getStatusCode().value());
@@ -118,6 +120,7 @@ class DepositReceiptMySqlIT {
         assertNotNull(result.reconciledAt());
         assertEquals(2, service.history(receipt.id(), owner).size());
         assertEquals("REPORTED", service.byHold(hold, owner).getFirst().status().name());
+        assertEquals("RECEIVED", service.byHold(hold, staff).getFirst().cashHandoverStatus());
     }
 
     @Test void ownerCashIsOutsideHandover() {
@@ -201,8 +204,13 @@ class DepositReceiptMySqlIT {
         var receipt = service.create(request(1L), staff);
         assertEquals(HoldReason.RECEIPT_NOT_OWNER_VERIFIED, assertApprovalEligibility(evidence, false).reasonCode());
         service.verifyOwner(receipt.id(), owner);
+        assertNull(service.byHold(hold, staff).getFirst().customerConfirmedAt());
+        assertEquals("NOT_HANDED_OVER", service.byHold(hold, staff).getFirst().cashHandoverStatus());
         assertEquals(HoldReason.CUSTOMER_CONFIRMATION_REQUIRED, assertApprovalEligibility(evidence, false).reasonCode());
         service.confirmCustomer(receipt.id(), actor(receipt.customerId(), "CUSTOMER"));
+        assertNotNull(service.byHold(hold, staff).getFirst().customerConfirmedAt());
+        assertEquals(service.mine(actor(receipt.customerId(), "CUSTOMER")).getFirst().receipt().customerConfirmedAt(),
+                service.byHold(hold, staff).getFirst().customerConfirmedAt());
         assertEquals(HoldReason.CASH_HANDOVER_REQUIRED, assertApprovalEligibility(evidence, false).reasonCode());
         handoverId = handovers.create(List.of(receipt.id()), staff).handover().id();
         assertEquals(HoldReason.CASH_HANDOVER_NOT_RECONCILED, assertApprovalEligibility(evidence, false).reasonCode());

@@ -25,7 +25,7 @@ class RoomHoldControllerTest {
     private final PropertyAccessService access = mock(PropertyAccessService.class);
     private final RoomHoldService holds = mock(RoomHoldService.class);
     private final HttpServletRequest request = mock(HttpServletRequest.class);
-    private final RoomHoldController controller = new RoomHoldController(holds,access);
+    private final RoomHoldController controller = new RoomHoldController(holds, access, mock(com.rental.property.integration.AuthCustomerNames.class));
 
     @BeforeEach void resetMocks() { reset(access,holds,request); }
 

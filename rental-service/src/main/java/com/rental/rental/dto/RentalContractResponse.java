@@ -1,4 +1,5 @@
 package com.rental.rental.dto;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.rental.rental.entity.RentalContract;
 import java.time.LocalDate;
 import java.util.List;
@@ -18,8 +19,22 @@ public record RentalContractResponse(
         Long applicableFeesVersion,
         String applicableFeesFingerprint,
         UUID creationRequestId,
-        Long version
+        Long version,
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        ApplicableFeesPricingSnapshot applicableFeesPricingSnapshot
 ) {
+    public RentalContractResponse(
+            UUID id, UUID roomId, UUID tenantProfileId, String status,
+            LocalDate startDate, LocalDate endDate, Long rentAmount, Long depositRequired,
+            UUID holdId, List<String> applicableFees, String applicableFeesStatus,
+            Long applicableFeesVersion, String applicableFeesFingerprint,
+            UUID creationRequestId, Long version
+    ) {
+        this(id, roomId, tenantProfileId, status, startDate, endDate, rentAmount, depositRequired,
+                holdId, applicableFees, applicableFeesStatus, applicableFeesVersion,
+                applicableFeesFingerprint, creationRequestId, version, null);
+    }
+
     public RentalContractResponse(
             UUID id, UUID roomId, UUID tenantProfileId, String status,
             LocalDate startDate, LocalDate endDate, Long rentAmount, Long depositRequired,
@@ -59,7 +74,8 @@ public record RentalContractResponse(
                 contract.getApplicableFeesVersion(),
                 contract.getApplicableFeesFingerprint(),
                 contract.getCreationRequestId(),
-                contract.getVersion()
+                contract.getVersion(),
+                contract.getApplicableFeesPricingSnapshot()
         );
     }
 

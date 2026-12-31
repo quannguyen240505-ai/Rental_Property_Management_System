@@ -36,7 +36,7 @@ public class DepositReceiptRepository {
         return jdbc.query("""
                 SELECT id, receipt_code, property_id, room_id,
                        hold_id, customer_id, collected_by, amount,
-                       payment_method, status, evidence_url, created_at, updated_at
+                       payment_method, status, evidence_url, created_at, updated_at, customer_confirmed_at
                 FROM deposit_receipts WHERE hold_id = ? FOR UPDATE
                 """, (rs, rowNum) -> mapRow(rs), holdId.toString()).stream().findFirst();
     }
@@ -75,7 +75,7 @@ public class DepositReceiptRepository {
                 SELECT id, receipt_code, property_id, room_id,
                        hold_id, customer_id, collected_by, amount,
                        payment_method, status, evidence_url,
-                       created_at, updated_at
+                       created_at, updated_at, customer_confirmed_at
                 FROM deposit_receipts
                 WHERE id = ?
                 """,
@@ -109,6 +109,22 @@ public class DepositReceiptRepository {
         return Boolean.TRUE.equals(jdbc.queryForObject("""
                 SELECT customer_confirmed_at IS NOT NULL FROM deposit_receipts WHERE id = ?
                 """, Boolean.class, id.toString()));
+    }
+
+    public String cashHandoverStatus(UUID id) {
+        return jdbc.query("""
+                SELECT CASE
+                    WHEN i.receipt_id IS NULL THEN 'NOT_HANDED_OVER'
+                    WHEN h.id IS NULL THEN 'UNKNOWN'
+                    ELSE h.status
+                END
+                FROM deposit_receipts r
+                LEFT JOIN cash_handover_items i ON i.receipt_id = r.id
+                LEFT JOIN cash_handovers h ON h.id = i.handover_id
+                    AND h.property_id = r.property_id AND h.staff_id = r.collected_by
+                WHERE r.id = ? AND r.collected_as = 'STAFF'
+                  AND r.payment_method = 'CASH' AND r.status <> 'CANCELLED'
+                """, (rs, n) -> rs.getString(1), id.toString()).stream().findFirst().orElse(null);
     }
 
     public void confirmCustomer(DepositReceipt receipt, UUID customer) {
@@ -166,6 +182,7 @@ public class DepositReceiptRepository {
                 DepositReceiptStatus.valueOf(rs.getString("status")),
                 rs.getString("evidence_url"),
                 rs.getTimestamp("created_at").toLocalDateTime(),
-                rs.getTimestamp("updated_at").toLocalDateTime());
+                rs.getTimestamp("updated_at").toLocalDateTime(),
+                rs.getObject("customer_confirmed_at", java.time.LocalDateTime.class));
     }
 }

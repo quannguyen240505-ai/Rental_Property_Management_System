@@ -20,7 +20,10 @@ public record DepositReceiptResponse(
         DepositReceiptStatus status,
         String evidenceUrl,
         LocalDateTime createdAt,
-        LocalDateTime updatedAt
+        LocalDateTime updatedAt,
+        LocalDateTime customerConfirmedAt,
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        String cashHandoverStatus
 ) {
 
     @com.fasterxml.jackson.annotation.JsonProperty("receiptReference")
@@ -29,6 +32,10 @@ public record DepositReceiptResponse(
     }
 
     public static DepositReceiptResponse from(DepositReceipt receipt) {
+        return from(receipt, null);
+    }
+
+    public static DepositReceiptResponse from(DepositReceipt receipt, String cashHandoverStatus) {
         return new DepositReceiptResponse(
                 receipt.id(),
                 receipt.receiptCode(),
@@ -42,6 +49,6 @@ public record DepositReceiptResponse(
                 receipt.status(),
                 receipt.evidenceUrl(),
                 receipt.createdAt(),
-                receipt.updatedAt());
+                receipt.updatedAt(), receipt.customerConfirmedAt(), cashHandoverStatus);
     }
 }

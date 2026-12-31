@@ -5,7 +5,9 @@ import com.rental.property.dto.request.CreateViewingRequest;
 import com.rental.property.dto.request.UpdateViewingResultRequest;
 import com.rental.property.dto.response.ViewingResponse;
 import com.rental.property.service.ViewingService;
+import com.rental.property.integration.AuthCustomerNames;
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -20,10 +22,12 @@ import java.util.UUID;
 public class ViewingController {
     private final ViewingService service;
     private final PropertyAccessService access;
+    private final AuthCustomerNames customerNames;
 
-    public ViewingController(ViewingService service, PropertyAccessService access) {
+    public ViewingController(ViewingService service, PropertyAccessService access, AuthCustomerNames customerNames) {
         this.service = service;
         this.access = access;
+        this.customerNames = customerNames;
     }
 
     private String role(HttpServletRequest request) {
@@ -63,16 +67,23 @@ public class ViewingController {
     public ResponseEntity<List<ViewingResponse>> available(HttpServletRequest request) {
         requireManager(request);
         boolean owner = access.isOwner(request);
-        return ResponseEntity.ok(service.available(owner,
-                owner ? List.of() : access.getVisiblePropertyIds(request)));
+        var rows = service.available(owner, owner ? List.of() : access.getVisiblePropertyIds(request));
+        return managementResponse(owner, rows);
     }
 
     @GetMapping("/manage")
     public ResponseEntity<List<ViewingResponse>> managed(HttpServletRequest request) {
         requireManager(request);
         boolean owner = access.isOwner(request);
-        return ResponseEntity.ok(service.managed(owner,
-                owner ? List.of() : access.getVisiblePropertyIds(request)));
+        var rows = service.managed(owner, owner ? List.of() : access.getVisiblePropertyIds(request));
+        return managementResponse(owner, rows);
+    }
+
+    private ResponseEntity<List<ViewingResponse>> managementResponse(boolean owner, List<ViewingResponse> rows) {
+        if (owner) return ResponseEntity.ok(rows);
+        var names = customerNames.read(rows.stream().map(ViewingResponse::customerId).toList());
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(rows.stream().map(row -> row.withCustomerName(names.get(row.customerId()))).toList());
     }
 
     @GetMapping("/{id}")
@@ -85,6 +96,8 @@ public class ViewingController {
             }
         } else if ("STAFF".equals(r)) {
             access.requirePropertyAccess(request, v.propertyId());
+            String name = customerNames.read(List.of(v.customerId())).get(v.customerId());
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(v.withCustomerName(name));
         } else if (!"OWNER".equals(r)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         }

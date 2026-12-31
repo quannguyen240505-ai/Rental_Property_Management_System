@@ -15,7 +15,7 @@ import static org.mockito.Mockito.*;
 class ViewingManagementControllerTest {
     private final ViewingService service = mock(ViewingService.class);
     private final PropertyAccessService access = mock(PropertyAccessService.class);
-    private final ViewingController controller = new ViewingController(service, access);
+    private final ViewingController controller = new ViewingController(service, access, mock(com.rental.property.integration.AuthCustomerNames.class));
     private final UUID actor = UUID.randomUUID();
 
     private MockHttpServletRequest request(String role) {

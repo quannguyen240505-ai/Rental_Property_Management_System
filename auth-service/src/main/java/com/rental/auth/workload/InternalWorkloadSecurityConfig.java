@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Set;
 
 import com.rental.auth.config.InternalServiceKeyFilter;
+import com.rental.auth.controller.InternalCustomerNamesController;
 import com.rental.auth.config.InternalServiceKeyFilter.Mode;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.ObjectProvider;
@@ -38,6 +39,7 @@ import tools.jackson.databind.json.JsonMapper;
 class InternalWorkloadSecurityConfig {
     private static final PathPatternRequestMatcher INTROSPECTION =
             PathPatternRequestMatcher.pathPattern(HttpMethod.POST, "/internal/auth/introspect");
+    private static final Set<String> CUSTOMER_NAME_CLIENTS = Set.of("property-customer-names");
     private static final Set<String> OWNER_CLIENTS = Set.of("property-owner-lookup", "billing-owner-lookup");
     private static final Set<String> INTROSPECTION_CLIENTS = Set.of("gateway-introspection", "billing-introspection",
             "payment-introspection", "property-introspection", "rental-introspection", "notification-introspection");
@@ -70,6 +72,9 @@ class InternalWorkloadSecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.GET, "/internal/auth/owner").access((authentication, context) ->
                                 new AuthorizationDecision(hasWorkloadAccess(authentication.get(), OWNER_CLIENTS, "auth.owner.read")))
+                        .requestMatchers(HttpMethod.POST, InternalCustomerNamesController.PATH)
+                        .access((authentication, context) -> new AuthorizationDecision(
+                                hasWorkloadAccess(authentication.get(), CUSTOMER_NAME_CLIENTS, "auth.customer-names.read")))
                         .requestMatchers(INTROSPECTION).access((authentication, context) -> {
                             var caller = authentication.get();
                             return new AuthorizationDecision(caller.getAuthorities().contains(InternalServiceKeyFilter.INTROSPECTION_AUTHORITY)
