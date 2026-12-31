@@ -44,9 +44,11 @@ class SettlementLedgerServiceTest {
         UUID id = UUID.randomUUID(), checkout = UUID.randomUUID(), contract = UUID.randomUUID();
         var billing = new SettlementLedgerStore.Verification(id, checkout, contract, "PROCESSING",
                 5000, 0, 5000, 0, 0, List.of("offset"), null, false, null, false, null, false, true);
+        var refundProof = new PaymentSettlementClient.ConfirmationProof(UUID.randomUUID(), UUID.randomUUID(),
+                "REFUND", 5000L, "CASH", "refund-receipt", Instant.now());
         var proof = new PaymentSettlementClient.Verification(id, checkout, contract, 5000L, 0L,
-                "CONFIRMED", "NOT_REQUIRED", List.of("refund"), List.of(), Instant.now(), false,
-                null, false, true, true);
+                "CONFIRMED", "NOT_REQUIRED", List.of(refundProof.id().toString()), List.of(), Instant.now(), false,
+                null, false, true, true, refundProof, null);
         when(store.verification(id)).thenReturn(billing);
         when(payment.verification(id)).thenReturn(proof);
         assertEquals(new SettlementLedgerService.Progress(billing, proof), service.readProgress(id, owner));

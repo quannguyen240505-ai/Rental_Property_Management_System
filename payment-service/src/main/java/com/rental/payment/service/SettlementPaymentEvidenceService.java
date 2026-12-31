@@ -22,14 +22,21 @@ public class SettlementPaymentEvidenceService {
     public enum Status { NOT_REQUIRED, PENDING, CONFIRMED, CANCELLED }
     public record Confirm(UUID operationId, Obligation obligation, Long amount, String method,
             String evidenceReference, Instant actualAt) {}
+    public record ConfirmationProof(UUID id, UUID operationId, Obligation obligation, long amount,
+            String method, String evidenceReference, Instant actualAt) {}
     public record Verification(UUID settlementId, UUID checkoutId, UUID contractId,
             long refundPaidAmount, long additionalPaidAmount, Status refundStatus, Status additionalPaymentStatus,
             List<String> refundEvidenceReferences, List<String> paymentEvidenceReferences, Instant verifiedAt,
             boolean cancellationFenced, UUID cancellationFenceId, boolean pendingFinancialOperations,
-            boolean refundEvidenceFinalized, boolean additionalPaymentEvidenceFinalized) {}
+            boolean refundEvidenceFinalized, boolean additionalPaymentEvidenceFinalized,
+            ConfirmationProof refundProof, ConfirmationProof additionalPaymentProof) {}
     private record StoredPlan(Plan plan, UUID fenceId, Instant updatedAt) {}
     private record Proof(UUID id, UUID operationId, Obligation obligation, long amount, String method,
-            String reference, Instant actualAt, UUID owner) {}
+            String reference, Instant actualAt, UUID owner) {
+        ConfirmationProof confirmation() {
+            return new ConfirmationProof(id, operationId, obligation, amount, method, reference, actualAt);
+        }
+    }
     record Outcome(long paid, Status status, List<String> references, boolean finalized) {}
     private final JdbcTemplate jdbc;
 
@@ -150,7 +157,8 @@ public class SettlementPaymentEvidenceService {
         // settlement Payment operations yet. Do not reuse this flag for future payOS operations.
         return new Verification(plan.settlementId(), plan.checkoutId(), plan.contractId(), r.paid(), a.paid(),
                 r.status(), a.status(), r.references(), a.references(), stored.updatedAt(),
-                stored.fenceId() != null, stored.fenceId(), false, r.finalized(), a.finalized());
+                stored.fenceId() != null, stored.fenceId(), false, r.finalized(), a.finalized(),
+                refund == null ? null : refund.confirmation(), additional == null ? null : additional.confirmation());
     }
 
     static Outcome outcome(long due, boolean fenced, Long paid, String reference) {
