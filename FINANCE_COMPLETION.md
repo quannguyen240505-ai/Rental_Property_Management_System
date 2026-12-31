@@ -50,3 +50,7 @@ Create a real new eligible room/customer/hold; collect and verify its actual rec
 Online payment provider checkout and signed callbacks are pending the team's sandbox/provider specification. Manual bank transfer recording does not implement a gateway. Rental application is a local transaction with remote validation, not a distributed transaction. Existing activation does not update Property occupancy; coordinate that separate Rental/Property behavior with the responsible teammates.
 
 Delivery is not a merge approval. GitHub write access was denied for this session; no branch/PR/check PASS is claimed on GitHub. Push the supplied commits to feature branches, open draft PRs into dev, and wait for the MySQL jobs and live acceptance before merge.
+
+## Finance backlog
+
+- VER-08. Define an audited manual disposition for existing STAFF collections in `RECONCILIATION_REQUIRED`. Require original evidence of actual receipt time and check it against the matching OWNER approval. Preserve the original cash handover, collection, and approval history. If the original receipt time is unproven, retain the unresolved case without applying a payment or consuming the approval.

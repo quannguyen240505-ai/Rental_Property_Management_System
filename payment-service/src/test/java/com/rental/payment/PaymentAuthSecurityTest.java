@@ -403,10 +403,29 @@ class PaymentAuthSecurityTest {
     @Test void tenantReadPermissionDoesNotGrantAnyReceiptMutation() throws Exception {
         active("TENANT");
         for (String path : java.util.List.of("/api/deposit-receipts/" + HOLD_ID + "/customer-confirm",
+                "/api/deposit-receipts/" + HOLD_ID + "/topup-customer-confirm",
                 "/api/deposit-receipts/" + HOLD_ID + "/verify", "/api/deposit-receipts", "/api/cash-handovers")) {
             mvc.perform(post(path).header("Authorization", "Bearer test-user-token")
                     .contentType("application/json").content("{}" )).andExpect(status().isForbidden());
         }
+        verifyNoInteractions(repository, holdVerifier);
+    }
+
+    @Test void personalTopupUsesAuthenticatedPrincipalForConfirmation() throws Exception {
+        active("CUSTOMER");
+        var topups = context.getBean(com.rental.payment.service.ContractDepositTopupService.class);
+        when(topups.confirmCash(eq(HOLD_ID), any())).thenAnswer(invocation -> {
+            org.springframework.security.core.Authentication user = invocation.getArgument(1);
+            org.junit.jupiter.api.Assertions.assertEquals(USER_ID.toString(), user.getName());
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.NOT_FOUND, "TOPUP_NOT_FOUND");
+        });
+        mvc.perform(post("/api/deposit-receipts/" + HOLD_ID + "/topup-customer-confirm")
+                .header("Authorization", "Bearer test-user-token")
+                .header("X-User-Id", UUID.randomUUID().toString())
+                .contentType("application/json").content("{}"))
+                .andExpect(status().isNotFound());
+        verify(topups).confirmCash(eq(HOLD_ID), any());
         verifyNoInteractions(repository, holdVerifier);
     }
 
@@ -426,8 +445,9 @@ class PaymentAuthSecurityTest {
         @Bean DepositReceiptService service(DepositReceiptRepository repository, DepositHoldVerifier verifier) {
             return new DepositReceiptService(repository, verifier);
         }
-        @Bean DepositReceiptController controller(DepositReceiptService service) {
-            return new DepositReceiptController(service);
+        @Bean DepositReceiptController controller(DepositReceiptService service,
+                com.rental.payment.service.ContractDepositTopupService topups) {
+            return new DepositReceiptController(service, topups);
         }
     }
 }

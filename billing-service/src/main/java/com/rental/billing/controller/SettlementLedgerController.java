@@ -13,6 +13,10 @@ public class SettlementLedgerController {
     public SettlementLedgerController(SettlementLedgerService service,SettlementLedgerStore store) {this.service=service;this.store=store;}
     @GetMapping("/api/settlements/{settlementId}/ledger")
     public SettlementLedgerStore.Verification read(@PathVariable UUID settlementId,Authentication actor){return service.read(settlementId,actor);}
+    @GetMapping("/api/settlements/{settlementId}/ledger/progress")
+    public SettlementLedgerService.Progress progress(@PathVariable UUID settlementId, Authentication actor) {
+        return service.readProgress(settlementId, actor);
+    }
     @PostMapping("/api/settlements/{settlementId}/ledger")
     public SettlementLedgerService.Progress advance(@PathVariable UUID settlementId,Authentication actor){return service.advance(settlementId,actor);}
     @GetMapping("/internal/settlements/{settlementId}/verification")

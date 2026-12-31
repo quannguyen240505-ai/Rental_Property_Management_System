@@ -1,18 +1,21 @@
 package com.rental.payment.controller;
 
 import java.util.UUID;
+import java.util.stream.Stream;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.rental.payment.dto.request.CreateDepositReceiptRequest;
 import com.rental.payment.dto.response.DepositReceiptResponse;
 import com.rental.payment.service.DepositReceiptService;
+import com.rental.payment.service.ContractDepositTopupService;
 
 import jakarta.validation.Valid;
 
@@ -21,14 +24,24 @@ import jakarta.validation.Valid;
 public class DepositReceiptController {
 
     private final DepositReceiptService service;
+    private final ContractDepositTopupService topups;
 
-    public DepositReceiptController(DepositReceiptService service) {
+    public DepositReceiptController(DepositReceiptService service, ContractDepositTopupService topups) {
         this.service = service;
+        this.topups = topups;
     }
 
     @org.springframework.web.bind.annotation.GetMapping("/me")
-    public java.util.List<DepositReceiptService.CustomerReceipt> mine(Authentication authentication) {
-        return service.mine(authentication);
+    public java.util.List<DepositReceiptService.CustomerReceipt> mine(
+            @RequestParam(defaultValue = "false") boolean includeTopups, Authentication authentication) {
+        var holds = service.mine(authentication);
+        return includeTopups ? Stream.concat(holds.stream(), topups.mine(authentication).stream()).toList() : holds;
+    }
+
+    @PostMapping("/{id}/topup-customer-confirm")
+    public DepositReceiptService.CustomerReceipt confirmTopup(
+            @org.springframework.web.bind.annotation.PathVariable UUID id, Authentication authentication) {
+        return topups.confirmCash(id, authentication);
     }
 
     @PostMapping("/{id}/customer-confirm")

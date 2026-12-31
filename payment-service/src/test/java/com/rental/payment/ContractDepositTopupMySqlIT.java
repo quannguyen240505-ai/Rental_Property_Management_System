@@ -68,10 +68,44 @@ class ContractDepositTopupMySqlIT {
         assertEquals(700000L,jdbc.queryForObject("SELECT SUM(amount) FROM contract_deposit_topups WHERE contract_id=?",Long.class,contract.toString()));
     }
     @Test void concurrentOwnerVerificationWritesExactlyOneVerificationAudit() throws Exception {
-        UUID id=service.collect(contract,request(1000000,UUID.randomUUID()),owner).id();
+        var receipt = service.collect(contract,request(1000000,UUID.randomUUID()),owner);
+        UUID id = receipt.id();
+        service.confirmCash(id, identity(receipt.customerId(), "CUSTOMER"));
         var results=race(()->service.verify(contract,id,owner).status(),()->service.verify(contract,id,owner).status());
         assertEquals(List.of("OWNER_VERIFIED","OWNER_VERIFIED"),results);
         assertEquals(1L,jdbc.queryForObject("SELECT COUNT(*) FROM contract_deposit_topup_audit WHERE receipt_id=? AND event_type='OWNER_VERIFIED'",Long.class,id.toString()));
+    }
+    @Test void concurrentCustomerConfirmationKeepsOneReceiptAndOneAudit() throws Exception {
+        var receipt = service.collect(contract, request(1000000, UUID.randomUUID()), owner);
+        UUID id = receipt.id();
+        var customer = identity(receipt.customerId(), "CUSTOMER");
+        var tenant = identity(receipt.customerId(), "TENANT");
+        var stranger = identity(UUID.randomUUID(), "CUSTOMER");
+        assertEquals(404, assertThrows(ResponseStatusException.class,
+                () -> service.confirmCash(id, stranger)).getStatusCode().value());
+        assertEquals(403, assertThrows(ResponseStatusException.class,
+                () -> service.confirmCash(id, tenant)).getStatusCode().value());
+        assertTrue(service.mine(stranger).isEmpty());
+        assertFalse(service.mine(tenant).getFirst().customerConfirmed());
+        var results = race(() -> service.confirmCash(id, customer).customerConfirmed() + "",
+                () -> service.confirmCash(id, customer).customerConfirmed() + "");
+        assertEquals(List.of("true", "true"), results);
+        var personal = service.mine(tenant).getFirst();
+        assertEquals(id, personal.receipt().id());
+        assertEquals(contract, personal.contractId());
+        assertTrue(personal.customerConfirmed());
+        assertEquals(1_000_000, personal.receipt().amount());
+        assertEquals(1L, count("contract_deposit_topups"));
+        assertEquals(1L, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM contract_deposit_topup_audit
+                WHERE receipt_id=? AND event_type='CUSTOMER_CONFIRMATION' AND changed_by=?
+                """, Long.class, id.toString(), receipt.customerId().toString()));
+        assertFalse(service.eligibility(contract, id, owner).eligible());
+    }
+
+    private Authentication identity(UUID user, String role) {
+        return new UsernamePasswordAuthenticationToken(user.toString(), null,
+                List.of(new SimpleGrantedAuthority("ROLE_" + role)));
     }
     @Test void verifiedTopupForSameHoldIsNotHoldApprovalEvidence() {
         UUID hold = UUID.randomUUID();
@@ -89,6 +123,7 @@ class ContractDepositTopupMySqlIT {
                 hold.toString(), context.customerId().toString(), owner.getName(), owner.getName());
         try {
             UUID topup = service.collect(contract, request(1L, UUID.randomUUID()), owner).id();
+            service.confirmCash(topup, identity(context.customerId(), "CUSTOMER"));
             service.verify(contract, topup, owner);
 
             var evidence = new SettlementDepositEvidenceService(jdbc);
@@ -100,7 +135,7 @@ class ContractDepositTopupMySqlIT {
             assertFalse(evidence.forHoldApproval(hold).eligible());
             assertTrue(evidence.verify(topup).eligible());
             assertEquals(1L, count("contract_deposit_topups"));
-            assertEquals(2L, jdbc.queryForObject("SELECT COUNT(*) FROM contract_deposit_topup_audit WHERE receipt_id=?",
+            assertEquals(3L, jdbc.queryForObject("SELECT COUNT(*) FROM contract_deposit_topup_audit WHERE receipt_id=?",
                     Long.class, topup.toString()));
         } finally {
             jdbc.update("DELETE FROM deposit_receipts WHERE id = ?", base.toString());

@@ -65,9 +65,21 @@ class OnlinePaymentMySqlIT {
                 VALUES (123, ?, TRUE, 'legacy-link', 'https://example.invalid/history', 'history-qr')
                 """, v5.toString());
         var beforeMapping = db.queryForList("SELECT * FROM payos_checkout_mapping");
+        String legacyTopup = UUID.randomUUID().toString();
+        db.update("""
+                INSERT INTO contract_deposit_topups(id,contract_id,property_id,room_id,customer_id,hold_id,
+                    collected_by,amount,payment_method,idempotency_key,status,verified_by,verified_at)
+                VALUES (?,?,?,?,?,?,?,5000,'CASH',?,'OWNER_VERIFIED',?,UTC_TIMESTAMP())
+                """, legacyTopup, fixtureId, fixtureId, fixtureId, fixtureId, fixtureId, fixtureId,
+                UUID.randomUUID().toString(), fixtureId);
         var flyway = Flyway.configure().dataSource(source).cleanDisabled(true).load();
         flyway.migrate();
-        assertEquals("9", flyway.info().current().getVersion().getVersion());
+        assertEquals("10", flyway.info().current().getVersion().getVersion());
+        assertEquals(1L, db.queryForObject("""
+                SELECT COUNT(*) FROM contract_deposit_topups
+                WHERE id=? AND status='OWNER_VERIFIED' AND amount=5000 AND verified_at IS NOT NULL
+                    AND customer_confirmed_at IS NULL
+                """, Long.class, legacyTopup));
         assertEquals(beforeMapping, db.queryForList("SELECT * FROM payos_checkout_mapping"));
         assertFalse(db.queryForObject("SELECT reservation_managed FROM payment_transactions WHERE id=?",
                 Boolean.class, v5.toString()));

@@ -44,11 +44,14 @@ public class PaymentSettlementClient {
 
     public record Evidence(UUID sourceReceiptId, UUID contractId, UUID holdId, UUID roomId,
             UUID propertyId, UUID customerId, Long amount, String status, Boolean eligible, String reason) {}
+    public record ConfirmationProof(UUID id, UUID operationId, String obligation, Long amount,
+            String method, String evidenceReference, Instant actualAt) {}
     public record Verification(UUID settlementId, UUID checkoutId, UUID contractId,
             Long refundPaidAmount, Long additionalPaidAmount, String refundStatus, String additionalPaymentStatus,
             List<String> refundEvidenceReferences, List<String> paymentEvidenceReferences, Instant verifiedAt,
             Boolean cancellationFenced, UUID cancellationFenceId, Boolean pendingFinancialOperations,
-            Boolean refundEvidenceFinalized, Boolean additionalPaymentEvidenceFinalized) {}
+            Boolean refundEvidenceFinalized, Boolean additionalPaymentEvidenceFinalized,
+            ConfirmationProof refundProof, ConfirmationProof additionalPaymentProof) {}
 
     public Evidence deposit(UUID receiptId) {
         var evidence = call("GET", "/internal/deposits/" + required(receiptId) + "/verification",
