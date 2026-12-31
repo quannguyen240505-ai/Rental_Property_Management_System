@@ -25,6 +25,8 @@ rental:
     jwks-url: ${RENTAL_WORKLOAD_JWKS_URL:}
   tenant-role-verifier:
     enabled: ${RENTAL_TENANT_ROLE_VERIFIER_ENABLED:false}
+  draft-management:
+    enabled: ${RENTAL_DRAFT_MANAGEMENT_ENABLED:false}
 
 management:
   endpoints:

@@ -9,6 +9,7 @@ import com.rental.rental.entity.ContractStatus;
 import com.rental.rental.entity.RentalContract;
 import com.rental.rental.exception.ResourceNotFoundException;
 import com.rental.rental.repository.RentalContractRepository;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.Authentication;
@@ -31,23 +32,27 @@ public class DraftContractManagementService {
     private final RoomActivationLockManager roomLocks;
     private final JdbcTemplate jdbc;
     private final PaymentReceiptClient paymentReceipts;
+    private final boolean draftManagementEnabled;
 
     public DraftContractManagementService(
             RentalContractRepository contractRepository,
             RentalContractAccessService contractAccessService,
             RoomActivationLockManager roomLocks,
             JdbcTemplate jdbc,
-            PaymentReceiptClient paymentReceipts) {
+            PaymentReceiptClient paymentReceipts,
+            @Value("${rental.draft-management.enabled:false}") boolean draftManagementEnabled) {
         this.contractRepository = contractRepository;
         this.contractAccessService = contractAccessService;
         this.roomLocks = roomLocks;
         this.jdbc = jdbc;
         this.paymentReceipts = paymentReceipts;
+        this.draftManagementEnabled = draftManagementEnabled;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public RentalContractResponse editDraft(UUID contractId, UpdateDraftContractRequest request) {
         requireOwner();
+        requireDraftManagementEnabled();
         if (!request.endDate().isAfter(request.startDate())) {
             throw new IllegalArgumentException("End date must be after start date");
         }
@@ -86,6 +91,7 @@ public class DraftContractManagementService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public RentalContractResponse cancelDraft(UUID contractId, CancelDraftContractRequest request) {
         requireOwner();
+        requireDraftManagementEnabled();
 
         RentalContract contract = lockAndAuthorize(contractId);
         if (contract.getStatus() == ContractStatus.CANCELLED) {
@@ -177,6 +183,12 @@ public class DraftContractManagementService {
                 .anyMatch(authority -> "ROLE_OWNER".equals(authority.getAuthority()));
         if (!isOwner) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only OWNER can modify rental contracts");
+        }
+    }
+
+    private void requireDraftManagementEnabled() {
+        if (!draftManagementEnabled) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "DRAFT_MANAGEMENT_DISABLED");
         }
     }
 

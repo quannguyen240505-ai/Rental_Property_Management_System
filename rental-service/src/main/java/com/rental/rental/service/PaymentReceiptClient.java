@@ -63,7 +63,15 @@ public class PaymentReceiptClient {
 
     private List<ReceiptMetadata> list(String path) {
         ReceiptMetadata[] rows = request(path, ReceiptMetadata[].class);
-        return rows == null ? List.of() : java.util.Arrays.stream(rows).filter(java.util.Objects::nonNull).toList();
+        if (rows == null) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Invalid Payment receipt list response");
+        }
+        for (ReceiptMetadata row : rows) {
+            if (row == null || row.id() == null) {
+                throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Invalid Payment receipt list response");
+            }
+        }
+        return List.of(rows);
     }
 
     private <T> T request(String path, Class<T> type) {

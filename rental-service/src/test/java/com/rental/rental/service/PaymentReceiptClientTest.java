@@ -60,4 +60,28 @@ class PaymentReceiptClientTest {
             """.formatted(id,contract,UUID.randomUUID(),UUID.randomUUID()),MediaType.APPLICATION_JSON));
         assertNull(client.verifyTopup(contract,id).holdId());
     }
+    @Test void failsClosedWith503WhenTopupListBodyIsNull() {
+        UUID contract=UUID.randomUUID();
+        server.expect(requestTo("http://payment/api/payments/contracts/"+contract+"/deposit-topups"))
+            .andRespond(withSuccess("null",MediaType.APPLICATION_JSON));
+        assertEquals(503,assertThrows(ResponseStatusException.class,()->client.listTopupReceipts(contract)).getStatusCode().value());
+    }
+    @Test void failsClosedWith503WhenTopupListContainsNullElement() {
+        UUID contract=UUID.randomUUID();
+        server.expect(requestTo("http://payment/api/payments/contracts/"+contract+"/deposit-topups"))
+            .andRespond(withSuccess("[null]",MediaType.APPLICATION_JSON));
+        assertEquals(503,assertThrows(ResponseStatusException.class,()->client.listTopupReceipts(contract)).getStatusCode().value());
+    }
+    @Test void failsClosedWith503WhenTopupListElementMissingId() {
+        UUID contract=UUID.randomUUID();
+        server.expect(requestTo("http://payment/api/payments/contracts/"+contract+"/deposit-topups"))
+            .andRespond(withSuccess("[{\"receiptCode\":\"TOPUP-1\"}]",MediaType.APPLICATION_JSON));
+        assertEquals(503,assertThrows(ResponseStatusException.class,()->client.listTopupReceipts(contract)).getStatusCode().value());
+    }
+    @Test void acceptsExplicitEmptyTopupList() {
+        UUID contract=UUID.randomUUID();
+        server.expect(requestTo("http://payment/api/payments/contracts/"+contract+"/deposit-topups"))
+            .andRespond(withSuccess("[]",MediaType.APPLICATION_JSON));
+        assertTrue(client.listTopupReceipts(contract).isEmpty());
+    }
 }

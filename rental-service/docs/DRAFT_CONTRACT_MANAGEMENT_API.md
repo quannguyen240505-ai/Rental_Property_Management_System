@@ -2,6 +2,13 @@
 
 Phase 2 — `fix/sang/rental-finalization` (Rental Service)
 
+## Feature Gate (Default OFF)
+
+Both endpoints are guarded by `rental.draft-management.enabled` (env: `RENTAL_DRAFT_MANAGEMENT_ENABLED`, default **`false`**) until cross-service concurrency protection between Payment TOPUP collection and Rental DRAFT mutation is finalized with Finance.
+
+- When disabled, `PATCH /api/contracts/{id}` and `POST /api/contracts/{id}/cancel` fail closed at the backend with `503 Service Unavailable` (`{"message": "DRAFT_MANAGEMENT_DISABLED"}`) without acquiring locks or mutating data.
+- On Frontend, `DRAFT_MANAGEMENT_ENABLED` (`src/app/features/rental/draft-management.config.ts`) also defaults to `false`.
+
 ## Endpoints
 
 ### 1. Edit eligible DRAFT contract

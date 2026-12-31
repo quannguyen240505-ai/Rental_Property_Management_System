@@ -52,7 +52,7 @@ class DraftContractManagementServiceTest {
         jdbc = mock(JdbcTemplate.class);
         paymentReceipts = mock(PaymentReceiptClient.class);
         service = new DraftContractManagementService(
-                contractRepository, accessService, roomLocks, jdbc, paymentReceipts);
+                contractRepository, accessService, roomLocks, jdbc, paymentReceipts, true);
 
         authenticateAs("ROLE_OWNER");
 
@@ -257,5 +257,24 @@ class DraftContractManagementServiceTest {
                 () -> service.cancelDraft(contractId, new CancelDraftContractRequest(0L)));
         assertEquals(HttpStatus.SERVICE_UNAVAILABLE, unavailable.getStatusCode());
         verify(contractRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void editAndCancel_blockedWith503WhenFeatureFlagDisabled() {
+        var disabledService = new DraftContractManagementService(
+                contractRepository, accessService, roomLocks, jdbc, paymentReceipts, false);
+
+        var editEx = assertThrows(ResponseStatusException.class,
+                () -> disabledService.editDraft(contractId, new UpdateDraftContractRequest(
+                        0L, LocalDate.of(2026, 12, 1), LocalDate.of(2027, 6, 1), 3_500_000L, 4_000_000L)));
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, editEx.getStatusCode());
+        assertEquals("DRAFT_MANAGEMENT_DISABLED", editEx.getReason());
+
+        var cancelEx = assertThrows(ResponseStatusException.class,
+                () -> disabledService.cancelDraft(contractId, new CancelDraftContractRequest(0L)));
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, cancelEx.getStatusCode());
+        assertEquals("DRAFT_MANAGEMENT_DISABLED", cancelEx.getReason());
+
+        verifyNoInteractions(contractRepository, accessService, roomLocks, jdbc, paymentReceipts);
     }
 }
