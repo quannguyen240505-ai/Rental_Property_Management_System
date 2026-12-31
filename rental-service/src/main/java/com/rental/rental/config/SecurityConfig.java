@@ -64,6 +64,18 @@ public class SecurityConfig {
                                 "/api/contracts"
                         ).hasRole("OWNER")
 
+                        // Edit eligible DRAFT contract: OWNER only
+                        .requestMatchers(
+                                HttpMethod.PATCH,
+                                "/api/contracts/*"
+                        ).hasRole("OWNER")
+
+                        // Cancel eligible DRAFT contract: OWNER only
+                        .requestMatchers(
+                                HttpMethod.POST,
+                                "/api/contracts/*/cancel"
+                        ).hasRole("OWNER")
+
                         // List contracts: OWNER or STAFF
                         .requestMatchers(
                                 HttpMethod.GET,

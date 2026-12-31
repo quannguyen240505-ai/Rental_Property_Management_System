@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
+import java.util.List;
 import java.util.UUID;
 
 @RestController
@@ -49,6 +50,11 @@ public class ContractOccupancyController {
 
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(OccupancyResponse.from(saved));
+    }
+
+    @GetMapping
+    public List<OccupancyResponse> list(@PathVariable UUID contractId) {
+        return service.list(contractId).stream().map(OccupancyResponse::from).toList();
     }
 
     @GetMapping("/{intervalId}")

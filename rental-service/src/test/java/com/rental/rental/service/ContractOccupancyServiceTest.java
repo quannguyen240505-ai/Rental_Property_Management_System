@@ -742,4 +742,21 @@ class ContractOccupancyServiceTest {
         verify(occupancy, never()).save(any());
     }
 
+    @Test
+    void list_verifiesAccessAndReturnsOrderedIntervals() {
+        ContractOccupancyInterval first = new ContractOccupancyInterval();
+        first.setOccupantId(UUID.randomUUID());
+        first.setPrimary(true);
+        first.setOccupiedFrom(LocalDate.of(2026, 12, 1));
+
+        when(contracts.findById(contractId)).thenReturn(Optional.of(contract));
+        when(occupancy.findByContract_IdOrderByOccupiedFromAsc(contractId)).thenReturn(List.of(first));
+
+        List<ContractOccupancyInterval> result = service.list(contractId);
+
+        assertEquals(1, result.size());
+        verify(access).requireContractAccess(contract);
+        verify(occupancy).findByContract_IdOrderByOccupiedFromAsc(contractId);
+    }
+
 }

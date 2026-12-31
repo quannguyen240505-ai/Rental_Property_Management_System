@@ -15,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
+import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -152,6 +153,14 @@ public class ContractOccupancyService {
         return occupancy.save(interval);
     }
 
+
+    @Transactional(readOnly = true)
+    public List<ContractOccupancyInterval> list(UUID contractId) {
+        RentalContract contract = contracts.findById(contractId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Rental contract not found"));
+        access.requireContractAccess(contract);
+        return occupancy.findByContract_IdOrderByOccupiedFromAsc(contractId);
+    }
 
     @Transactional(readOnly = true)
     public ContractOccupancyInterval read(UUID contractId, UUID intervalId) {

@@ -25,6 +25,9 @@ public class RentalContract {
     @Column(name = "hold_id", unique = true)
     private UUID holdId;
 
+    @Column(name = "creation_request_id", updatable = false)
+    private UUID creationRequestId;
+
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "tenant_profile_id", nullable = false)
     private TenantProfile tenantProfile;
@@ -173,6 +176,14 @@ public class RentalContract {
     public void setHoldId(UUID holdId) {
         this.holdId = holdId;
     }
+    public UUID getCreationRequestId() {
+        return creationRequestId;
+    }
+
+    public void setCreationRequestId(UUID creationRequestId) {
+        this.creationRequestId = creationRequestId;
+    }
+
     public void confirmApplicableFees(
             List<String> fees,
             UUID confirmedBy,

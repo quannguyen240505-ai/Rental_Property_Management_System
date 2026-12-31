@@ -19,6 +19,7 @@ import org.springframework.web.server.ResponseStatusException;
 import org.springframework.http.HttpStatus;
 
 import java.time.LocalDate;
+import java.util.List;
 import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.*;
@@ -320,6 +321,33 @@ class ContractOccupancyControllerSecurityTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{}"))
                 .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(occupancyService);
+    }
+
+    @Test
+    void list_owner_returns200() throws Exception {
+        mockRole("owner-token", "OWNER");
+
+        ContractOccupancyInterval saved = new ContractOccupancyInterval();
+        ReflectionTestUtils.setField(saved, "id", savedIntervalId);
+        saved.setOccupantId(occupantId);
+        saved.setPrimary(true);
+        saved.setOccupiedFrom(LocalDate.of(2026, 12, 1));
+        saved.setOccupiedToExclusive(null);
+        when(occupancyService.list(contractId)).thenReturn(List.of(saved));
+
+        mvc.perform(get("/api/contracts/{contractId}/occupancy", contractId)
+                        .header("Authorization", "Bearer owner-token"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].intervalId").value(savedIntervalId.toString()))
+                .andExpect(jsonPath("$[0].primary").value(true));
+    }
+
+    @Test
+    void list_withoutToken_returns401() throws Exception {
+        mvc.perform(get("/api/contracts/{contractId}/occupancy", contractId))
+                .andExpect(status().isUnauthorized());
 
         verifyNoInteractions(occupancyService);
     }
