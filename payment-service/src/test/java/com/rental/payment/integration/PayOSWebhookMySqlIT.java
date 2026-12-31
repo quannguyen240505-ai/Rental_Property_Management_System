@@ -108,9 +108,17 @@ class PayOSWebhookMySqlIT {
         List<String> history = List.of("payment_transactions", "payos_checkout_mapping", "deposit_receipts",
                 "deposit_receipt_audit_logs", "cash_handovers", "cash_handover_items");
         var before = history.stream().map(table -> db.queryForList("SELECT * FROM " + table)).toList();
-        var flyway = Flyway.configure().dataSource(source).cleanDisabled(true).load();
-        assertEquals(2, flyway.migrate().migrationsExecuted);
-        assertEquals("9", flyway.info().current().getVersion().getVersion());
+        // Isolate the upgrade that introduced webhook evidence and settlement support.
+        var upgrade = Flyway.configure().dataSource(source).target("9").cleanDisabled(true).load();
+        var result = upgrade.migrate();
+        assertEquals(List.of("8", "9"), result.migrations.stream().map(migration -> migration.version).toList());
+        assertEquals("9", upgrade.info().current().getVersion().getVersion());
+        assertEquals(before, history.stream().map(table -> db.queryForList("SELECT * FROM " + table)).toList());
+        assertEquals(0L, db.queryForObject("SELECT COUNT(*) FROM payment_webhook_inbox", Long.class));
+        assertEquals(0L, db.queryForObject("SELECT COUNT(*) FROM payment_verification_outbox", Long.class));
+
+        // Exercise the webhook itself against the current schema after checking the upgrade.
+        Flyway.configure().dataSource(source).cleanDisabled(true).load().migrate();
         assertEquals(before, history.stream().map(table -> db.queryForList("SELECT * FROM " + table)).toList());
     }
 

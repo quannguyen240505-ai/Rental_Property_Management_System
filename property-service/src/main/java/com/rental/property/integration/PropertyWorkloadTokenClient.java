@@ -16,6 +16,7 @@ public final class PropertyWorkloadTokenClient {
     public enum Client {
         OWNER("property-owner-lookup", "auth-service", "auth.owner.read"),
         RENTAL("property-rental-lookup", "rental-service", "rental.tenants.read"),
+        CUSTOMER_NAMES("property-customer-names", "auth-service", "auth.customer-names.read"),
         HOLD_APPROVAL("property-payment-hold-approval", "payment-service", "payment.room-hold-deposits.read");
         final String id, audience, scope;
         Client(String id, String audience, String scope) {

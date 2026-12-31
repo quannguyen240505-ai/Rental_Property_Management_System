@@ -10,13 +10,13 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 public class CashHandoverRepository {
-    public record Item(UUID receiptId, UUID propertyId, UUID holdId, UUID staffId, long amount) {}
+    public record Item(UUID receiptId, UUID propertyId, UUID holdId, UUID staffId, long amount, String receiptCode) {}
 
     public record Handover(UUID id, UUID propertyId, UUID staffId, UUID ownerId, long totalAmount,
                            String status, LocalDateTime handedOverAt, LocalDateTime reconciledAt) {}
 
     private static final String AVAILABLE = """
-            SELECT r.id, r.property_id, r.hold_id, r.collected_by, r.amount
+            SELECT r.id, r.property_id, r.hold_id, r.collected_by, r.amount, r.receipt_code
             FROM deposit_receipts r
             WHERE r.collected_as = 'STAFF' AND r.payment_method = 'CASH' AND r.status <> 'CANCELLED'
             AND NOT EXISTS (SELECT 1 FROM cash_handover_items i WHERE i.receipt_id = r.id)
@@ -40,7 +40,7 @@ public class CashHandoverRepository {
 
     public List<Item> byHandover(UUID id) {
         return items("""
-                SELECT r.id, r.property_id, r.hold_id, r.collected_by, i.amount
+                SELECT r.id, r.property_id, r.hold_id, r.collected_by, i.amount, r.receipt_code
                 FROM cash_handover_items i JOIN deposit_receipts r ON r.id = i.receipt_id
                 WHERE i.handover_id = ? ORDER BY r.id
                 """, id.toString());
@@ -49,7 +49,7 @@ public class CashHandoverRepository {
     private List<Item> items(String sql, Object... args) {
         return jdbc.query(sql, (rs, n) -> new Item(
                 UUID.fromString(rs.getString(1)), UUID.fromString(rs.getString(2)),
-                UUID.fromString(rs.getString(3)), UUID.fromString(rs.getString(4)), rs.getLong(5)), args);
+                UUID.fromString(rs.getString(3)), UUID.fromString(rs.getString(4)), rs.getLong(5), rs.getString(6)), args);
     }
 
     public Optional<Handover> find(UUID id, boolean lock) {

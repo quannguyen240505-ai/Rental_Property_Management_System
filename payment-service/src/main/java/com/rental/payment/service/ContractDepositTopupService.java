@@ -62,7 +62,7 @@ public class ContractDepositTopupService {
         Receipt r = personal.receipt();
         return new CustomerReceipt(new DepositReceiptResponse(r.id(), null, r.propertyId(), r.roomId(),
                 r.holdId(), r.customerId(), null, r.amount(), r.paymentMethod(),
-                DepositReceiptStatus.valueOf(r.status()), null, personal.createdAt(), null),
+                DepositReceiptStatus.valueOf(r.status()), null, personal.createdAt(), null, r.customerConfirmedAt(), null),
                 r.customerConfirmedAt() != null, r.contractId());
     }
 

@@ -31,6 +31,9 @@ import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jwt.SignedJWT;
 import com.rental.auth.config.SecurityConfig;
 import com.rental.auth.controller.InternalAuthController;
+import com.rental.auth.controller.InternalCustomerNamesController;
+import com.rental.auth.dto.response.CustomerDisplayName;
+import com.rental.auth.enums.Role;
 import com.rental.auth.entity.AppUser;
 import com.rental.auth.enums.Role;
 import com.rental.auth.enums.UserStatus;
@@ -102,6 +105,7 @@ class WorkloadOAuthEndpointTest {
             "property-rental-lookup",
             "rental-property-lookup",
             "property-owner-lookup",
+            "property-customer-names",
             "billing-owner-lookup",
             "gateway-introspection",
             "billing-introspection",
@@ -161,6 +165,13 @@ class WorkloadOAuthEndpointTest {
 
             String hash = encoder.encode(secret);
 
+            if ("property-customer-names".equals(id)) {
+                String root = "app.workload.clients." + id;
+                props.add(root + ".enabled", () -> true);
+                props.add(root + ".secret-hash", () -> hash);
+                props.add(root + ".audience", () -> "auth-service");
+                props.add(root + ".scopes[0]", () -> "auth.customer-names.read");
+            }
             props.add(envPrefix + "_ENABLED", () -> true);
             props.add(envPrefix + "_SECRET_HASH", () -> hash);
         });
@@ -568,6 +579,42 @@ class WorkloadOAuthEndpointTest {
                 .get("active").asBoolean()).isFalse();
     }
 
+    @Test
+    void customerNameProjectionRequiresDedicatedWorkloadAndReturnsOnlyNames() throws Exception {
+        UUID customer = UUID.randomUUID();
+        when(users.findCustomerDisplayNames(Set.of(customer), Set.of(Role.CUSTOMER, Role.TENANT)))
+                .thenReturn(List.of(new CustomerDisplayName(customer, "QA customer")));
+        String body = JSON.writeValueAsString(Map.of("ids", List.of(customer)));
+        String url = InternalCustomerNamesController.PATH;
+        var noWorkload = send(request(url).header("X-Service-Key", INTROSPECTION_KEY)
+                .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body)));
+        assertThat(noWorkload.statusCode()).isEqualTo(401);
+
+        var other = token("/oauth2/token", basic("property-introspection", SECRETS.get("property-introspection")),
+                "application/x-www-form-urlencoded", GRANT + "&audience=auth-service&scope=auth.tokens.introspect");
+        assertThat(other.statusCode()).isEqualTo(200);
+        var forbidden = send(request(url).header("Authorization",
+                        "Bearer " + JSON.readTree(other.body()).get("access_token").asString())
+                .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body)));
+        assertThat(forbidden.statusCode()).isEqualTo(403);
+
+        var credential = token("/oauth2/token", basic("property-customer-names", SECRETS.get("property-customer-names")),
+                "application/x-www-form-urlencoded", GRANT + "&audience=auth-service&scope=auth.customer-names.read");
+        assertThat(credential.statusCode()).isEqualTo(200);
+        String bearer = "Bearer " + JSON.readTree(credential.body()).get("access_token").asString();
+        var allowed = send(request(url).header("Authorization", bearer)
+                .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body)));
+        assertThat(allowed.statusCode()).isEqualTo(200);
+        assertThat(JSON.readTree(allowed.body())).isEqualTo(JSON.valueToTree(
+                List.of(new CustomerDisplayName(customer, "QA customer"))));
+        assertThat(allowed.headers().firstValue("Cache-Control")).isPresent().get().asString().contains("no-store");
+
+        String largeRequest = JSON.writeValueAsString(Map.of("ids", java.util.Collections.nCopies(101, customer)));
+        var invalid = send(request(url).header("Authorization", bearer)
+                .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(largeRequest)));
+        assertThat(invalid.statusCode()).isEqualTo(400);
+    }
+
     // Kiem tra cach ly quyen giua cac Property Workload Client.
     @ParameterizedTest
     @CsvSource({
@@ -774,6 +821,7 @@ class WorkloadOAuthEndpointTest {
             InternalWorkloadSecurityConfig.class,
             SecurityConfig.class,
             InternalAuthController.class,
+            InternalCustomerNamesController.class,
             TokenIntrospectionService.class,
             OwnerLookupService.class,
             ApiExceptionHandler.class,

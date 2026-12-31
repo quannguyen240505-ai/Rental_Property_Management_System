@@ -17,8 +17,17 @@ public record DepositReceipt(
         DepositReceiptStatus status,
         String evidenceUrl,
         LocalDateTime createdAt,
-        LocalDateTime updatedAt
+        LocalDateTime updatedAt,
+        LocalDateTime customerConfirmedAt
 ) {
+
+    public DepositReceipt(UUID id, String receiptCode, UUID propertyId, UUID roomId, UUID holdId,
+                          UUID customerId, UUID collectedBy, long amount, DepositPaymentMethod paymentMethod,
+                          DepositReceiptStatus status, String evidenceUrl, LocalDateTime createdAt,
+                          LocalDateTime updatedAt) {
+        this(id, receiptCode, propertyId, roomId, holdId, customerId, collectedBy, amount,
+                paymentMethod, status, evidenceUrl, createdAt, updatedAt, null);
+    }
 
     public DepositReceipt {
         Objects.requireNonNull(id);

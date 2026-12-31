@@ -154,7 +154,7 @@ public class DepositReceiptService {
         validateResponse(holdId, hold);
         return repository.findByHoldId(holdId).map(receipt -> {
             requireMatchingHold(receipt, hold);
-            return java.util.List.of(DepositReceiptResponse.from(receipt));
+            return java.util.List.of(DepositReceiptResponse.from(receipt, repository.cashHandoverStatus(receipt.id())));
         }).orElse(java.util.List.of());
     }
 

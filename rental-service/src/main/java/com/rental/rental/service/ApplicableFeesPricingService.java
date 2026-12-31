@@ -1,5 +1,7 @@
 package com.rental.rental.service;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.rental.rental.access.RentalContractAccessService;
+import com.rental.rental.dto.ApplicableFeesPricingSnapshot;
 import com.rental.rental.dto.PropertyPricingResponse;
 import com.rental.rental.entity.ApplicableFeesStatus;
 import com.rental.rental.entity.ContractStatus;
@@ -20,6 +22,8 @@ import java.util.Objects;
 import java.util.UUID;
 @Service
 public class ApplicableFeesPricingService {
+    private static final String CURRENCY = "VND";
+
     private final RentalContractRepository contracts;
     private final RentalContractAccessService access;
     private final BillingContextRoomClient rooms;
@@ -42,7 +46,9 @@ public class ApplicableFeesPricingService {
             List<String> applicableFees,
             Long applicableFeesVersion,
             String applicableFeesFingerprint,
-            PropertyPricingResponse.Policy policy) {
+            PropertyPricingResponse.Policy policy,
+            @JsonInclude(JsonInclude.Include.NON_NULL)
+            ApplicableFeesPricingSnapshot applicableFeesPricingSnapshot) {
     }
     public record Confirmation(
             List<String> applicableFees,
@@ -62,6 +68,9 @@ public class ApplicableFeesPricingService {
         authorize(contract);
         List<String> fees = canonicalize(requestedFees);
         requireAllowedSelection(contract, fees);
+        if (contract.getApplicableFeesStatus() == ApplicableFeesStatus.CONFIRMED) {
+            return confirmedPreview(contractId, contract, confirmedSnapshot(contract));
+        }
         UUID propertyId =
                 rooms.verifiedPropertyId(contract.getRoomId());
         var policy = pricing.read(
@@ -72,11 +81,12 @@ public class ApplicableFeesPricingService {
                 contractId,
                 propertyId,
                 contract.getStartDate(),
-                "VND",
+                CURRENCY,
                 fees,
                 contract.getApplicableFeesVersion(),
                 ApplicableFeesCanonicalizer.fingerprint(fees),
-                policy);
+                policy,
+                null);
     }
     @Transactional
     public Preview confirm(
@@ -113,32 +123,39 @@ public class ApplicableFeesPricingService {
                     HttpStatus.CONFLICT,
                     "APPLICABLE_FEES_PREVIEW_CHANGED");
         }
-        UUID propertyId =
-                rooms.verifiedPropertyId(contract.getRoomId());
-        var policy = pricing.read(
-                propertyId,
-                contract.getStartDate(),
-                fees);
+        if (contract.getApplicableFeesStatus() == ApplicableFeesStatus.CONFIRMED) {
+            var snapshot = confirmedSnapshot(contract);
+            PropertyPricingValidator.requireUnchanged(snapshot.toPropertyPolicy(), request.policyId(), request.policyVersion());
+            return confirmedPreview(contractId, contract, snapshot);
+        }
+
+        UUID propertyId = rooms.verifiedPropertyId(contract.getRoomId());
+        var policy = pricing.read(propertyId, contract.getStartDate(), fees);
         PropertyPricingValidator.requireUnchanged(
                 policy,
                 request.policyId(),
                 request.policyVersion());
         UUID actor = authenticatedUserId();
-        contract.confirmApplicableFees(
-                fees,
-                actor,
-                LocalDateTime.now(ZoneOffset.UTC));
+        var snapshot = ApplicableFeesPricingSnapshot.from(propertyId, CURRENCY, policy);
+        contract.confirmApplicableFees(fees, actor, LocalDateTime.now(ZoneOffset.UTC), snapshot);
         contracts.save(contract);
-        return new Preview(
-                contractId,
-                propertyId,
-                contract.getStartDate(),
-                "VND",
-                fees,
-                contract.getApplicableFeesVersion(),
-                contract.getApplicableFeesFingerprint(),
-                policy);
+        return confirmedPreview(contractId, contract, snapshot);
     }
+
+    private ApplicableFeesPricingSnapshot confirmedSnapshot(RentalContract contract) {
+        var snapshot = contract.getApplicableFeesPricingSnapshot();
+        if (snapshot == null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "CONFIRMED_PRICING_SNAPSHOT_UNAVAILABLE");
+        }
+        return snapshot;
+    }
+
+    private Preview confirmedPreview(UUID contractId, RentalContract contract, ApplicableFeesPricingSnapshot snapshot) {
+        return new Preview(contractId, snapshot.propertyId(), contract.getStartDate(), snapshot.currency(),
+                contract.getApplicableFees(), contract.getApplicableFeesVersion(), contract.getApplicableFeesFingerprint(),
+                snapshot.toPropertyPolicy(), snapshot);
+    }
+
     private void authorize(RentalContract contract) {
         access.requireContractAccess(contract);
         if (contract.getStatus() != ContractStatus.DRAFT

@@ -8,6 +8,7 @@ import com.rental.property.dto.response.RoomHoldResponse;
 import com.rental.property.dto.response.ApprovalReadinessResponse;
 import com.rental.property.dto.response.DepositEligibilityResponse;
 import com.rental.property.service.RoomHoldService;
+import com.rental.property.integration.AuthCustomerNames;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.CacheControl;
@@ -24,10 +25,12 @@ import java.util.UUID;
 public class RoomHoldController {
     private final RoomHoldService holds;
     private final PropertyAccessService access;
+    private final AuthCustomerNames customerNames;
 
-    public RoomHoldController(RoomHoldService holds, PropertyAccessService access) {
+    public RoomHoldController(RoomHoldService holds, PropertyAccessService access, AuthCustomerNames customerNames) {
         this.holds = holds;
         this.access = access;
+        this.customerNames = customerNames;
     }
 
     private String role(HttpServletRequest request) {
@@ -107,25 +110,30 @@ public class RoomHoldController {
     }
 
     @GetMapping("/{id}")
-    public RoomHoldResponse get(@PathVariable UUID id, HttpServletRequest request) {
+    public ResponseEntity<RoomHoldResponse> get(@PathVariable UUID id, HttpServletRequest request) {
         RoomHoldResponse h = holds.get(id);
         String r = role(request);
-        if ("OWNER".equals(r)) return h;
+        if ("OWNER".equals(r)) return ResponseEntity.ok(h);
         if ("STAFF".equals(r)) {
             access.requirePropertyAccess(request, h.propertyId());
-            return h;
+            String name = customerNames.read(List.of(h.customerId())).get(h.customerId());
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(h.withCustomerName(name));
         }
         if (("CUSTOMER".equals(r) || "TENANT".equals(r))
-                && access.verifiedUserId(request).equals(h.customerId())) return h;
+                && access.verifiedUserId(request).equals(h.customerId())) return ResponseEntity.ok(h);
         throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Cannot view this hold");
     }
 
     @GetMapping
-    public List<RoomHoldResponse> byProperty(@RequestParam UUID propertyId,
+    public ResponseEntity<List<RoomHoldResponse>> byProperty(@RequestParam UUID propertyId,
                                              HttpServletRequest request) {
         manager(request);
         access.requirePropertyAccess(request, propertyId);
-        return holds.byProperty(propertyId);
+        var rows = holds.byProperty(propertyId);
+        if (!"STAFF".equals(role(request))) return ResponseEntity.ok(rows);
+        var names = customerNames.read(rows.stream().map(RoomHoldResponse::customerId).toList());
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(rows.stream().map(row -> row.withCustomerName(names.get(row.customerId()))).toList());
     }
 
     @GetMapping("/my")

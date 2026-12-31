@@ -110,52 +110,8 @@ public class OccupancyCertificationService {
         }
 
         LocalDate start = snapshot.getPeriodStart();
-        LocalDate end = snapshot.getPeriodEndExclusive();
-
-        if (start == null || end == null ||
-                !start.isBefore(end)) {
-            throw conflict("Invalid billing period dates");
-        }
-
-        LocalDate contractEnd = contract.getEndDate();
-        if (contract.getStartDate() == null || contractEnd == null ||
-                start.isBefore(contract.getStartDate()) || !start.isBefore(contractEnd)) {
-            throw conflict("Billing period outside contract term");
-        }
-
-        LocalDate today = LocalDate.now(clock);
-        boolean beforeNominalEnd = today.isBefore(end);
-        LocalDate effectiveEnd = end.isBefore(contractEnd) ? end : contractEnd;
         CheckoutSettlement checkout = settlements.findByContract_Id(contractId).orElse(null);
-        if (checkout == null && beforeNominalEnd) {
-            throw conflict("Billing period has not ended yet");
-        }
-        if (checkout != null) {
-            LocalDate checkoutDate = checkout.getCheckoutDate();
-            if (checkoutDate == null) {
-                throw conflict("Checkout day usage is unknown");
-            }
-            if (beforeNominalEnd && checkoutDate.isAfter(today)) {
-                throw conflict("Billing period has not ended yet");
-            }
-            if (beforeNominalEnd || checkoutDate.isBefore(end)) {
-                Boolean usedOnCheckoutDate = checkout.getUsedRoomOnCheckoutDate();
-                if (usedOnCheckoutDate == null) {
-                    throw conflict("Checkout day usage is unknown");
-                }
-                LocalDate checkoutEnd = CheckoutBillingCutoff.effectiveEnd(
-                        checkoutDate, usedOnCheckoutDate, contractEnd);
-                if (checkoutEnd.isBefore(effectiveEnd)) {
-                    effectiveEnd = checkoutEnd;
-                }
-            }
-        }
-        if (!start.isBefore(effectiveEnd)) {
-            throw conflict("Billing period has no billable days");
-        }
-        if (effectiveEnd.isAfter(today)) {
-            throw conflict("Billing period has not ended yet");
-        }
+        LocalDate effectiveEnd = certificationEnd(contract, snapshot, checkout, LocalDate.now(clock));
 
         UUID tenantId = contract.getTenantProfile() == null
                 ? null
@@ -285,6 +241,57 @@ public class OccupancyCertificationService {
 
         return snapshots.save(snapshot);
 
+    }
+
+    static LocalDate certificationEnd(RentalContract contract, BillingPeriodSnapshot snapshot,
+                                      CheckoutSettlement checkout, LocalDate today) {
+        LocalDate start = snapshot.getPeriodStart();
+        LocalDate end = snapshot.getPeriodEndExclusive();
+
+        if (start == null || end == null ||
+                !start.isBefore(end)) {
+            throw conflict("Invalid billing period dates");
+        }
+
+        LocalDate contractEnd = contract.getEndDate();
+        if (contract.getStartDate() == null || contractEnd == null ||
+                start.isBefore(contract.getStartDate()) || !start.isBefore(contractEnd)) {
+            throw conflict("Billing period outside contract term");
+        }
+
+        boolean beforeNominalEnd = today.isBefore(end);
+        LocalDate effectiveEnd = end.isBefore(contractEnd) ? end : contractEnd;
+        if (checkout == null && beforeNominalEnd) {
+            throw conflict("Billing period has not ended yet");
+        }
+        if (checkout != null) {
+            LocalDate checkoutDate = checkout.getCheckoutDate();
+            if (checkoutDate == null) {
+                throw conflict("Checkout day usage is unknown");
+            }
+            if (beforeNominalEnd && checkoutDate.isAfter(today)) {
+                throw conflict("Billing period has not ended yet");
+            }
+            if (beforeNominalEnd || checkoutDate.isBefore(end)) {
+                Boolean usedOnCheckoutDate = checkout.getUsedRoomOnCheckoutDate();
+                if (usedOnCheckoutDate == null) {
+                    throw conflict("Checkout day usage is unknown");
+                }
+                LocalDate checkoutEnd = CheckoutBillingCutoff.effectiveEnd(
+                        checkoutDate, usedOnCheckoutDate, contractEnd);
+                if (checkoutEnd.isBefore(effectiveEnd)) {
+                    effectiveEnd = checkoutEnd;
+                }
+            }
+        }
+        if (!start.isBefore(effectiveEnd)) {
+            throw conflict("Billing period has no billable days");
+        }
+        if (effectiveEnd.isAfter(today)) {
+            throw conflict("Billing period has not ended yet");
+        }
+
+        return effectiveEnd;
     }
 
     private static ResponseStatusException conflict(

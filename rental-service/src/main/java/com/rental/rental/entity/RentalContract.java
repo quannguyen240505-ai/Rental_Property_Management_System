@@ -1,5 +1,7 @@
 package com.rental.rental.entity;
 
+import com.rental.rental.dto.ApplicableFeesPricingSnapshot;
+import com.rental.rental.dto.ApplicableFeesPricingSnapshot.SnapshotItem;
 import jakarta.persistence.*;
 import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.UpdateTimestamp;
@@ -63,6 +65,10 @@ public class RentalContract {
     private LocalDateTime applicableFeesConfirmedAt;
     @Column(name = "applicable_fees_confirmed_by")
     private UUID applicableFeesConfirmedBy;
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "applicable_fees_pricing_snapshot", columnDefinition = "json")
+    private ApplicableFeesPricingSnapshot applicableFeesPricingSnapshot;
+
     @Version
     @Column(name = "version", nullable = false)
     private Long version;
@@ -95,6 +101,10 @@ public class RentalContract {
     }
     public UUID getApplicableFeesConfirmedBy() {
         return applicableFeesConfirmedBy;
+    }
+
+    public ApplicableFeesPricingSnapshot getApplicableFeesPricingSnapshot() {
+        return applicableFeesPricingSnapshot;
     }
 
     public UUID getId() {
@@ -189,6 +199,15 @@ public class RentalContract {
             UUID confirmedBy,
             LocalDateTime confirmedAt
     ) {
+        confirmApplicableFees(fees, confirmedBy, confirmedAt, null);
+    }
+
+    public void confirmApplicableFees(
+            List<String> fees,
+            UUID confirmedBy,
+            LocalDateTime confirmedAt,
+            ApplicableFeesPricingSnapshot pricingSnapshot
+    ) {
         if (confirmedBy == null || confirmedAt == null) {
             throw new IllegalArgumentException(
                     "Confirmation identity and time are required");
@@ -212,9 +231,14 @@ public class RentalContract {
                 || applicableFees != null
                 || applicableFeesFingerprint != null
                 || applicableFeesConfirmedAt != null
-                || applicableFeesConfirmedBy != null) {
+                || applicableFeesConfirmedBy != null
+                || applicableFeesPricingSnapshot != null) {
             throw new IllegalStateException(
                     "Invalid applicable fees state");
+        }
+        if (pricingSnapshot != null && !canonical.equals(
+                pricingSnapshot.policy().items().stream().map(SnapshotItem::chargeCode).toList())) {
+            throw new IllegalArgumentException("Pricing snapshot must match the confirmed fee codes");
         }
         this.applicableFees = List.copyOf(canonical);
         this.applicableFeesStatus = ApplicableFeesStatus.CONFIRMED;
@@ -222,4 +246,6 @@ public class RentalContract {
         this.applicableFeesFingerprint = fingerprint;
         this.applicableFeesConfirmedBy = confirmedBy;
         this.applicableFeesConfirmedAt = confirmedAt;
-    }}
+        this.applicableFeesPricingSnapshot = pricingSnapshot;
+    }
+}
