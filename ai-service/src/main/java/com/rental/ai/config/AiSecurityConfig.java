@@ -1,4 +1,4 @@
-package com.rental.ai;
+package com.rental.ai.config;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -7,6 +7,8 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+import com.rental.ai.controller.ChatController;
+import com.rental.ai.integration.TimedRestClient;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -15,6 +17,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
@@ -40,12 +43,13 @@ class AiSecurityConfig {
             .matcher(HttpMethod.GET, ChatController.DOCUMENTS_PATH);
 
     @Bean
+    @Order(2)
     SecurityFilterChain security(HttpSecurity http, @Value("${app.auth.base-url}") String baseUrl,
             @Value("${app.auth.internal-service-key}") String serviceKey) throws Exception {
         if (serviceKey.getBytes(StandardCharsets.UTF_8).length < 32) {
             throw new IllegalStateException("AUTH_INTERNAL_SERVICE_KEY must contain at least 32 UTF-8 bytes");
         }
-        RestClient auth = AiServiceApplication.timedClient(baseUrl, Duration.ofSeconds(3))
+        RestClient auth = TimedRestClient.builder(baseUrl, Duration.ofSeconds(3))
                 .defaultHeader("X-Service-Key", serviceKey).build();
         return http.csrf(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)

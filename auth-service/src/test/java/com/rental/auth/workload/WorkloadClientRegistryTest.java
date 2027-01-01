@@ -84,7 +84,8 @@ class WorkloadClientRegistryTest {
 				"gateway-introspection", "billing-introspection", "payment-introspection", "property-introspection",
 				"rental-introspection", "notification-introspection", "billing-settlement-rental",
 				"billing-settlement-payment", "rental-billing-settlement", "rental-payment-settlement",
-				"rental-property-lifecycle", "rental-property-pricing", "property-payment-hold-approval");
+				"rental-property-lifecycle", "rental-property-pricing", "property-payment-hold-approval",
+                "property-ai-room-search", "ai-property-room-sync");
 
 		assertThat(clients.values()).allSatisfy(client -> {
 			assertThat(client.enabled()).isFalse();
@@ -95,6 +96,15 @@ class WorkloadClientRegistryTest {
 		assertThat(clients.get("auth-rental-role-verifier").scopes()).containsExactly("rental.tenant-role.verify");
 		assertThat(clients.entrySet()).filteredOn(e -> !e.getKey().equals("auth-rental-role-verifier"))
 				.allSatisfy(e -> assertThat(e.getValue().scopes()).doesNotContain("rental.tenant-role.verify"));
+
+        assertThat(clients.get("property-ai-room-search").audience()).isEqualTo("ai-service");
+        assertThat(clients.get("property-ai-room-search").scopes()).containsExactly("ai.rooms.search");
+        assertThat(clients.get("ai-property-room-sync").audience()).isEqualTo("property-service");
+        assertThat(clients.get("ai-property-room-sync").scopes()).containsExactly("property.rooms.search-snapshot.read");
+        assertThat(clients.entrySet()).filteredOn(e -> !e.getKey().equals("property-ai-room-search"))
+                .allSatisfy(e -> assertThat(e.getValue().scopes()).doesNotContain("ai.rooms.search"));
+        assertThat(clients.entrySet()).filteredOn(e -> !e.getKey().equals("ai-property-room-sync"))
+                .allSatisfy(e -> assertThat(e.getValue().scopes()).doesNotContain("property.rooms.search-snapshot.read"));
 
 		var holdApproval = clients.get("property-payment-hold-approval");
 		assertThat(holdApproval.audience()).isEqualTo("payment-service");

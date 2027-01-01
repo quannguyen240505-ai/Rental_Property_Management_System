@@ -1,9 +1,11 @@
-package com.rental.ai;
+package com.rental.ai.integration;
 
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
+import com.rental.ai.dto.Chunk;
+import com.rental.ai.exception.AiException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -19,7 +21,7 @@ import java.util.Set;
 import tools.jackson.core.JacksonException;
 
 @Component
-class GeminiClient {
+public class GeminiClient {
 	private static final String SYSTEM_INSTRUCTION = """
 			      Bạn là Trợ lý Rental, nhân viên tư vấn và hỗ trợ người thuê trọ.
 			      Giao tiếp bằng tiếng Việt tự nhiên, thân thiện, rõ ràng và dễ hiểu.
@@ -105,7 +107,7 @@ class GeminiClient {
 	@Autowired
 	GeminiClient(JsonMapper json, @Value("${app.ai.gemini.base-url}") String baseUrl,
 			@Value("${app.ai.gemini.api-key}") String apiKey, @Value("${app.ai.gemini.model}") String model) {
-		this(json, AiServiceApplication.timedClient(baseUrl, Duration.ofSeconds(18)).build(), apiKey, model);
+		this(json, TimedRestClient.builder(baseUrl, Duration.ofSeconds(18)).build(), apiKey, model);
 	}
 
 	GeminiClient(JsonMapper json, RestClient gemini, String apiKey, String model) {
@@ -115,7 +117,7 @@ class GeminiClient {
 		this.model = model;
 	}
 
-	Generation generate(String question, List<Neo4jVectorStore.Chunk> chunks) {
+	public Generation generate(String question, List<Chunk> chunks) {
 
 		if (apiKey.isBlank() || model.isBlank()) {
 			throw new AiException(HttpStatus.SERVICE_UNAVAILABLE, "AI_GENERATION_NOT_CONFIGURED",
@@ -195,7 +197,7 @@ class GeminiClient {
 		return new Generation(answerNode.asString().strip(), Set.copyOf(usedChunkIds));
 	}
 
-	record Generation(String answer, Set<String> usedChunkIds) {
+	public record Generation(String answer, Set<String> usedChunkIds) {
 	}
 
 	private static List<Map<String, String>> textParts(String text) {

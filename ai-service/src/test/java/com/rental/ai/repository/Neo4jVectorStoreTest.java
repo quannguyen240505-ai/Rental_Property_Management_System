@@ -1,10 +1,12 @@
-package com.rental.ai;
+package com.rental.ai.repository;
 
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 
+import com.rental.ai.dto.Chunk;
+import com.rental.ai.exception.AiException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -43,13 +45,13 @@ class Neo4jVectorStoreTest {
         var results = mock(Result.class);
         when(transaction.run(eq(Neo4jVectorStore.NEAREST_QUERY), anyMap())).thenReturn(results);
         when(results.list(any())).thenAnswer(call -> {
-            Function<Record, Neo4jVectorStore.Chunk> map = call.getArgument(0);
+            Function<Record, Chunk> map = call.getArgument(0);
             return List.of(map.apply(chunkRecord("001", 0.95)), map.apply(chunkRecord("002", 0.90)));
         });
 
-        List<Neo4jVectorStore.Chunk> chunks = store.findNearest(EMBEDDING, 5);
-        assertThat(chunks).extracting(Neo4jVectorStore.Chunk::score).containsExactly(0.95, 0.90);
-        assertThat(chunks.getFirst()).isEqualTo(new Neo4jVectorStore.Chunk(
+        List<Chunk> chunks = store.findNearest(EMBEDDING, 5);
+        assertThat(chunks).extracting(Chunk::score).containsExactly(0.95, 0.90);
+        assertThat(chunks.getFirst()).isEqualTo(new Chunk(
                 "001", "Nội dung", 1, "Tiêu đề", "room-booking.md", 0.95));
         assertThat(Neo4jVectorStore.NEAREST_QUERY).contains("ORDER BY score DESC");
         verify(transaction).run(Neo4jVectorStore.NEAREST_QUERY,
@@ -96,8 +98,8 @@ class Neo4jVectorStoreTest {
     private void assertUnavailable(String code) {
         assertThatThrownBy(() -> store.findNearest(EMBEDDING, 5))
                 .isInstanceOfSatisfying(AiException.class, error -> {
-                    assertThat(error.status).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
-                    assertThat(error.code).isEqualTo(code);
+                    assertThat(error.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+                    assertThat(error.code()).isEqualTo(code);
                 });
     }
 }

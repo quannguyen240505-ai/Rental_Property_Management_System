@@ -1,14 +1,17 @@
-package com.rental.ai;
+package com.rental.ai.service;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Semaphore;
 
+import com.rental.ai.dto.Chunk;
+import com.rental.ai.exception.AiException;
+import com.rental.ai.integration.GeminiClient;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 @Service
-class RagAssistant {
+public class RagAssistant {
 
 	static final String INSUFFICIENT_INFORMATION = "Tôi chưa có đủ thông tin trong tài liệu để trả lời câu hỏi này. "
 			+ "Bạn có thể hỏi cụ thể hơn hoặc liên hệ chủ trọ " + "hay nhân viên phụ trách để xác nhận.";
@@ -19,20 +22,20 @@ class RagAssistant {
 	private final RagRetrieval retrieval;
 	private final GeminiClient gemini;
 
-	RagAssistant(RagRetrieval retrieval, GeminiClient gemini) {
+	public RagAssistant(RagRetrieval retrieval, GeminiClient gemini) {
 
 		this.retrieval = retrieval;
 		this.gemini = gemini;
 	}
 
-	Reply answer(String question) {
+	public Reply answer(String question) {
 
 		if (!requests.tryAcquire()) {
 			throw new AiException(HttpStatus.TOO_MANY_REQUESTS, "AI_BUSY", "Trợ lý đang bận. Vui lòng thử lại.");
 		}
 
 		try {
-			var context = new ArrayList<Neo4jVectorStore.Chunk>();
+			var context = new ArrayList<Chunk>();
 
 			int remaining = MAX_CONTEXT_CHARS;
 
@@ -68,7 +71,7 @@ class RagAssistant {
 		}
 	}
 
-	record Reply(String answer, List<Source> sources) {
+	public record Reply(String answer, List<Source> sources) {
 	}
 
 	record Source(String title, String source, String chunkId, double score, String content) {

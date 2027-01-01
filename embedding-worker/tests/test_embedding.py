@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import create_app
-from embedding import DIMENSION, MAX_TOKENS, Embedder, EmbeddingInputError
+from embedding import DIMENSION, MAX_TOKENS, ROOM_MODEL_VERSION, Embedder, EmbeddingInputError
 
 
 @pytest.mark.parametrize("kind", ["query", "passage"])
@@ -62,6 +62,39 @@ def test_worker_loads_once_for_multiple_requests(fake_model):
 
     assert loads == [True]
     assert fake_model.calls == ["query: Hợp đồng thuê", "passage: Hợp đồng thuê"]
+
+
+def test_room_routes_share_the_existing_model_and_preserve_headings(fake_model):
+    loads = []
+
+    def load():
+        loads.append(True)
+        return Embedder(fake_model)
+
+    with TestClient(create_app(load)) as client:
+        assert client.post("/embed", json={"text": "Tài liệu", "type": "passage"}).status_code == 200
+        passage = client.post("/embed-room", json={
+            "type": "passage",
+            "title": "Phòng " + "a " * 85,
+            "propertyName": "Minh An",
+            "address": "Quy Nhơn",
+            "code": "M304",
+            "description": "Có gác lửng. " + "phòng " * 660,
+        })
+        assert passage.status_code == 200
+        assert passage.json()["modelVersion"] == ROOM_MODEL_VERSION
+        query = client.post("/embed-room", json={"type": "query", "text": "Phòng có gác"})
+        assert query.status_code == 200
+        assert query.json()["modelVersion"] == ROOM_MODEL_VERSION
+        assert client.post("/embed-room", json={"type": "query", "text": "x" * 201}).status_code == 422
+
+    assert loads == [True]
+    assert fake_model.calls[0] == "passage: Tài liệu"
+    rendered = fake_model.calls[1]
+    assert rendered.startswith("passage: Tên phòng:")
+    assert all(field in rendered for field in ("Khu trọ: Minh An", "Vị trí: Quy Nhơn", "Mã phòng: M304", "Mô tả: Có gác"))
+    assert len(rendered.split()) + 2 <= MAX_TOKENS
+    assert fake_model.calls[2] == "query: Phòng có gác"
 
 
 @pytest.mark.skipif(os.getenv("RAG_TEST_REAL_EMBEDDING") != "1", reason="real CPU model is opt-in")

@@ -1,8 +1,13 @@
-package com.rental.ai;
+package com.rental.ai.integration;
 
 import java.net.SocketTimeoutException;
 import java.util.List;
 
+import com.rental.ai.controller.ChatController;
+import com.rental.ai.dto.Chunk;
+import com.rental.ai.exception.AiException;
+import com.rental.ai.service.RagAssistant;
+import com.rental.ai.service.RagRetrieval;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -23,8 +28,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class GeminiClientTest {
     private static final String MODEL = "gemini-test-flash-lite";
-    private static final List<Neo4jVectorStore.Chunk> CONTEXT = List.of(
-            new Neo4jVectorStore.Chunk("fixture", "Phòng đã công khai.", 1, "Tìm phòng", "room-booking.md", 0.98));
+    private static final List<Chunk> CONTEXT = List.of(
+            new Chunk("fixture", "Phòng đã công khai.", 1, "Tìm phòng", "room-booking.md", 0.98));
     private final RestClient.Builder http = RestClient.builder().baseUrl("http://gemini.test.invalid");
     private final MockRestServiceServer upstream = MockRestServiceServer.bindTo(http).build();
 
@@ -65,8 +70,8 @@ class GeminiClientTest {
     private static void assertUnavailable(GeminiClient client, String code) {
         assertThatThrownBy(() -> client.generate("Xem phòng ở đâu?", CONTEXT))
                 .isInstanceOfSatisfying(AiException.class, error -> {
-                    assertThat(error.status).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
-                    assertThat(error.code).isEqualTo(code);
+                    assertThat(error.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+                    assertThat(error.code()).isEqualTo(code);
                 });
     }
 }

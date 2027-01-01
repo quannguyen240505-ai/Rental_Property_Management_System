@@ -1,12 +1,15 @@
-package com.rental.ai;
+package com.rental.ai.service;
 
 import java.util.List;
 
+import com.rental.ai.dto.Chunk;
+import com.rental.ai.integration.EmbeddingClient;
+import com.rental.ai.repository.Neo4jVectorStore;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 @Component
-class RagRetrieval {
+public class RagRetrieval {
     private static final int TOP_K = 5;
     private final EmbeddingClient embeddingClient;
     private final Neo4jVectorStore store;
@@ -22,7 +25,7 @@ class RagRetrieval {
         this.minScore = minScore;
     }
 
-    List<Neo4jVectorStore.Chunk> retrieve(String question) {
+    public List<Chunk> retrieve(String question) {
         return store.findNearest(embeddingClient.embedQuery(question), TOP_K).stream()
                 .filter(chunk -> chunk.score() >= minScore && chunk.score() <= 1)
                 .limit(TOP_K)

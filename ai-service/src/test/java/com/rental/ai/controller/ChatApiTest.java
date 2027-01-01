@@ -1,4 +1,4 @@
-package com.rental.ai;
+package com.rental.ai.controller;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -17,6 +17,8 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
+import com.rental.ai.dto.Chunk;
+import com.rental.ai.repository.Neo4jVectorStore;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterAll;
@@ -135,7 +137,8 @@ class ChatApiTest {
 			var response = chat(question(QUESTION), TOKEN);
 			assertThat(response.statusCode()).isEqualTo(200);
 			JsonNode body = JSON.readTree(response.body());
-			assertThat(body.path("answer").asString()).isEqualTo(RagAssistant.INSUFFICIENT_INFORMATION);
+			assertThat(body.path("answer").asString()).isEqualTo("Tôi chưa có đủ thông tin trong tài liệu để trả lời câu hỏi này. "
+					+ "Bạn có thể hỏi cụ thể hơn hoặc liên hệ chủ trọ hay nhân viên phụ trách để xác nhận.");
 			assertThat(body.path("sources").size()).isZero();
 		}
 		assertThat(PROMPT.get()).isNull();
@@ -282,8 +285,8 @@ class ChatApiTest {
 		assertThat(JSON.readTree(response.body()).path("code").asString()).isEqualTo(code);
 	}
 
-	private static Neo4jVectorStore.Chunk chunk(String id, String content, double score) {
-		return new Neo4jVectorStore.Chunk(id, content, 1, "Tìm phòng", "room-booking.md", score);
+	private static Chunk chunk(String id, String content, double score) {
+		return new Chunk(id, content, 1, "Tìm phòng", "room-booking.md", score);
 	}
 
 	private static List<Double> unitVector() {

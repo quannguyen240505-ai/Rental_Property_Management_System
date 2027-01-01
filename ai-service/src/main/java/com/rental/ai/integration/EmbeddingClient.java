@@ -1,8 +1,9 @@
-package com.rental.ai;
+package com.rental.ai.integration;
 
 import java.time.Duration;
 import java.util.List;
 
+import com.rental.ai.exception.AiException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -11,15 +12,15 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
 @Component
-class EmbeddingClient {
+public class EmbeddingClient {
     private static final int DIMENSION = 384;
     private final RestClient worker;
 
     EmbeddingClient(@Value("${app.ai.embedding-worker-url}") String workerUrl) {
-        worker = AiServiceApplication.timedClient(workerUrl, Duration.ofSeconds(8)).build();
+        worker = TimedRestClient.builder(workerUrl, Duration.ofSeconds(8)).build();
     }
 
-    List<Double> embedQuery(String question) {
+    public List<Double> embedQuery(String question) {
         EmbeddingResponse result;
         try {
             result = worker.post().uri("/embed").contentType(MediaType.APPLICATION_JSON)

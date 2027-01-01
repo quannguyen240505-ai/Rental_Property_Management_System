@@ -100,6 +100,22 @@ app:
         scopes:
           - rental.tenants.read
 
+      # Property -> AI room search
+      property-ai-room-search:
+        enabled: ${WORKLOAD_AUTH_PROPERTY_AI_ROOM_SEARCH_ENABLED:false}
+        secret-hash: ${WORKLOAD_AUTH_PROPERTY_AI_ROOM_SEARCH_SECRET_HASH:}
+        audience: ai-service
+        scopes:
+          - ai.rooms.search
+
+      # AI -> Property room snapshot
+      ai-property-room-sync:
+        enabled: ${WORKLOAD_AUTH_AI_PROPERTY_ROOM_SYNC_ENABLED:false}
+        secret-hash: ${WORKLOAD_AUTH_AI_PROPERTY_ROOM_SYNC_SECRET_HASH:}
+        audience: property-service
+        scopes:
+          - property.rooms.search-snapshot.read
+
       # Rental -> Property
       rental-property-lookup:
         enabled: ${WORKLOAD_AUTH_RENTAL_PROPERTY_LOOKUP_ENABLED:false}

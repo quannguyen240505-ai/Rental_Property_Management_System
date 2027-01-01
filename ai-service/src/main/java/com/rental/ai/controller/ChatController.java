@@ -1,8 +1,10 @@
-package com.rental.ai;
+package com.rental.ai.controller;
 
 import java.util.Set;
 import java.util.regex.Pattern;
 
+import com.rental.ai.exception.AiException;
+import com.rental.ai.service.RagAssistant;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.ContentDisposition;
@@ -20,9 +22,9 @@ import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
 
 @RestController
-class ChatController {
-    static final String CHAT_PATH = "/api/ai/chat";
-    static final String DOCUMENTS_PATH = "/api/ai/documents";
+public class ChatController {
+    public static final String CHAT_PATH = "/api/ai/chat";
+    public static final String DOCUMENTS_PATH = "/api/ai/documents";
     private static final MediaType MARKDOWN = MediaType.parseMediaType("text/markdown;charset=UTF-8");
     private static final Set<String> DOWNLOADABLE_DOCUMENTS = Set.of(
             "rental-regulations.md", "room-booking.md", "rental-contract.md", "billing-and-payment.md",
@@ -32,7 +34,7 @@ class ChatController {
             "eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+|AIza[A-Za-z0-9_-]{35}");
     private final RagAssistant assistant;
 
-    ChatController(RagAssistant assistant) {
+    public ChatController(RagAssistant assistant) {
         this.assistant = assistant;
     }
 
@@ -81,7 +83,7 @@ class ChatController {
 
     @ExceptionHandler(AiException.class)
     ResponseEntity<ErrorResponse> error(AiException error) {
-        return ResponseEntity.status(error.status).body(new ErrorResponse(error.code, error.getMessage()));
+        return ResponseEntity.status(error.status()).body(new ErrorResponse(error.code(), error.getMessage()));
     }
 
     record ErrorResponse(String code, String message) {}
