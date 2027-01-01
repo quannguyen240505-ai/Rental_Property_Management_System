@@ -17,7 +17,8 @@ public final class PropertyWorkloadTokenClient {
         OWNER("property-owner-lookup", "auth-service", "auth.owner.read"),
         RENTAL("property-rental-lookup", "rental-service", "rental.tenants.read"),
         CUSTOMER_NAMES("property-customer-names", "auth-service", "auth.customer-names.read"),
-        HOLD_APPROVAL("property-payment-hold-approval", "payment-service", "payment.room-hold-deposits.read");
+        HOLD_APPROVAL("property-payment-hold-approval", "payment-service", "payment.room-hold-deposits.read"),
+        ROOM_SEARCH("property-ai-room-search", "ai-service", "ai.rooms.search");
         final String id, audience, scope;
         Client(String id, String audience, String scope) {
             this.id = id; this.audience = audience; this.scope = scope;

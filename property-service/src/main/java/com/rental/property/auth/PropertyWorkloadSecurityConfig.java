@@ -1,5 +1,7 @@
 package com.rental.property.auth;
 
+import com.rental.property.controller.RoomSearchSnapshotController;
+
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -26,6 +28,7 @@ import org.springframework.security.config.annotation.web.configurers.AbstractHt
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationProvider;
 import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
 import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
@@ -76,6 +79,10 @@ public class PropertyWorkloadSecurityConfig {
 
         return http.addFilterBefore(bearer, AnonymousAuthenticationFilter.class)
                 .authorizeHttpRequests(auth -> auth
+                        .requestMatchers(HttpMethod.GET, RoomSearchSnapshotController.PATH).access((authentication, context) ->
+                                new AuthorizationDecision(authentication.get() instanceof JwtAuthenticationToken jwt
+                                        && "ai-property-room-sync".equals(jwt.getName())
+                                        && "property.rooms.search-snapshot.read".equals(jwt.getToken().getClaims().get("scope"))))
                         .requestMatchers(HttpMethod.GET, ROOM_IDS).access((authentication, context) -> {
                             var principal = authentication.get();
                             return new AuthorizationDecision(CLIENT.equals(principal.getName())

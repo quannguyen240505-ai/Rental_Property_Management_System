@@ -101,7 +101,7 @@ class GatewayWorkloadPolicyTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"GET,/internal", "GET,/internal/payment-reservations/fixture",
+    @CsvSource({"GET,/internal", "GET,/internal/payment-reservations/fixture", "GET,/internal/rooms/search-snapshot",
             "GET,/internal/room-holds/11111111-1111-4111-8111-111111111111/deposit-approval", "POST,/oauth2/token",
             "GET,/oauth2/jwks", "OPTIONS,/oauth2/token", "GET,/OAUTH2/JWKS/"})
     void blocksInternalPathsBeforeUserAuthenticationOrCors(String method, String path) throws Exception {
@@ -203,6 +203,9 @@ class GatewayWorkloadPolicyTest {
         var rooms = send(request("/api/public/rooms/example%2Droom").header("X-User-Role", "untrusted-fixture").GET());
         assertThat(rooms.statusCode()).isEqualTo(200);
         assertThat(JSON.readTree(rooms.body()).get("path").asString()).isEqualTo("/api/public/rooms/example-room");
+        var search = send(request("/api/public/rooms/search?q=fixture").GET());
+        assertThat(search.statusCode()).isEqualTo(200);
+        assertThat(JSON.readTree(search.body()).get("path").asString()).isEqualTo("/api/public/rooms/search");
         assertThat(RECEIVED_INTERNAL_HEADERS.get()).isEmpty();
         var preflight = send(request("/api/auth/login").method("OPTIONS", HttpRequest.BodyPublishers.noBody())
                 .header("Origin", ORIGIN).header("Access-Control-Request-Method", "POST")

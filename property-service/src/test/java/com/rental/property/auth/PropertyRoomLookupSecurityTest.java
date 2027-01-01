@@ -11,6 +11,14 @@ import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import com.rental.property.auth.dto.TokenIntrospectionResponse;
 import com.rental.property.controller.InternalPropertyRoomLookupController;
+import com.rental.property.controller.RoomSearchSnapshotController;
+import com.rental.property.controller.PublicRoomSearchController;
+import com.rental.property.controller.PublicRoomController;
+import com.rental.property.dto.request.RoomSearchRequest;
+import com.rental.property.dto.response.RoomSearchResponse;
+import com.rental.property.service.RoomSearchSnapshotService;
+import com.rental.property.service.RoomSearchService;
+import com.rental.property.service.RoomService;
 import com.rental.property.controller.InternalRoomLifecycleController;
 import com.rental.property.controller.InternalPricingController;
 import com.rental.property.controller.InternalPropertyOccupancyHistoryController;
@@ -52,7 +60,7 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@WebMvcTest(controllers = {InternalPropertyRoomLookupController.class, InternalRoomLifecycleController.class, InternalPricingController.class, InternalPropertyOccupancyHistoryController.class, PropertyRoomLookupSecurityTest.LegacyProbe.class})
+@WebMvcTest(controllers = {InternalPropertyRoomLookupController.class, InternalRoomLifecycleController.class, InternalPricingController.class, InternalPropertyOccupancyHistoryController.class, RoomSearchSnapshotController.class, PublicRoomSearchController.class, PublicRoomController.class, PropertyRoomLookupSecurityTest.LegacyProbe.class})
 @Import({PropertyWorkloadSecurityConfig.class, PropertyApiSecurityConfig.class, PropertyApiSecurityInterceptor.class, PropertyRoomLookupSecurityTest.LegacyProbe.class})
 class PropertyRoomLookupSecurityTest {
     static final String ISSUER = "http://127.0.0.1:8081";
@@ -68,6 +76,9 @@ class PropertyRoomLookupSecurityTest {
     @MockitoBean PricingPolicyService pricing;
     @MockitoBean PropertyOccupancyHistoryService occupancyHistory;
     @MockitoBean AuthIntrospectionClient introspection;
+    @MockitoBean RoomSearchSnapshotService snapshots;
+    @MockitoBean RoomSearchService search;
+    @MockitoBean RoomService rooms;
 
     @DynamicPropertySource
     static void settings(DynamicPropertyRegistry r) {
@@ -114,6 +125,50 @@ class PropertyRoomLookupSecurityTest {
     String good() throws Exception { return token(CLIENT, SCOPE, List.of(AUDIENCE)); }
     String historyPath() { return "/internal/properties/" + propertyId + "/occupancy-history"; }
     String historyToken() throws Exception { return token(CLIENT, "property.occupancy-history.read", List.of(AUDIENCE)); }
+    @Test void roomSnapshotOnlyAcceptsItsExactWorkload() throws Exception {
+        String route = RoomSearchSnapshotController.PATH;
+        String scope = "property.rooms.search-snapshot.read";
+        String client = "ai-property-room-sync";
+        mvc.perform(get(route)).andExpect(status().isUnauthorized());
+        mvc.perform(get(route).header("X-Service-Key", "legacy-fixture")).andExpect(status().isUnauthorized());
+        mvc.perform(get(route).header("Authorization", token(client, scope, List.of("ai-service"))))
+                .andExpect(status().isUnauthorized());
+        for (String bearer : List.of(token(client, "property.rooms.read", List.of(AUDIENCE)),
+                token("other-workload", scope, List.of(AUDIENCE)),
+                token(client, scope + " property.rooms.read", List.of(AUDIENCE)))) {
+            mvc.perform(get(route).header("Authorization", bearer)).andExpect(status().isForbidden());
+        }
+        var now = Instant.now();
+        String userBearer = token(ISSUER, List.of(AUDIENCE), client, client, scope, "JWT", "qa-key",
+                now, now.plusSeconds(300), TRUSTED, true);
+        mvc.perform(get(route).header("Authorization", userBearer)).andExpect(status().isUnauthorized());
+        verifyNoInteractions(snapshots);
+        when(snapshots.snapshot()).thenReturn("{\"rooms\":[]}".getBytes(StandardCharsets.UTF_8));
+        mvc.perform(get(route).header("Authorization", token(client, scope, List.of(AUDIENCE))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.rooms").isArray());
+        mvc.perform(post(route).header("Authorization", token(client, scope, List.of(AUDIENCE))))
+                .andExpect(status().isForbidden());
+        verify(snapshots).snapshot();
+    }
+
+    @Test void publicSearchAndDetailRemainAnonymousAndRejectInvalidParameters() throws Exception {
+        when(search.search(any(RoomSearchRequest.class))).thenReturn(new RoomSearchResponse(
+                List.of(), 0, 12, 0, 0, RoomSearchResponse.Mode.BROWSE, false));
+        String searchPath = "/api/public/rooms/search";
+        mvc.perform(get(searchPath)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.searchMode").value("BROWSE")).andExpect(jsonPath("$.reranked").value(false));
+        mvc.perform(get("/api/public/rooms/properties")).andExpect(status().isOk());
+        mvc.perform(get("/api/public/rooms/" + UUID.randomUUID())).andExpect(status().isOk());
+        for (var invalid : List.of(java.util.Map.entry("q", "🛏".repeat(201)),
+                java.util.Map.entry("propertyId", "1-1-1-1-1"), java.util.Map.entry("maxRent", "-1"),
+                java.util.Map.entry("minArea", "Infinity"), java.util.Map.entry("sort", "unknown"),
+                java.util.Map.entry("page", "-1"), java.util.Map.entry("size", "51"))) {
+            mvc.perform(get(searchPath).param(invalid.getKey(), invalid.getValue()))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_ROOM_SEARCH"));
+        }
+        verify(search, times(1)).search(any(RoomSearchRequest.class));
+    }
+
     @Test void occupancyHistoryRequiresExactWorkloadClientScopeAndMethod() throws Exception {
         String at = "2026-12-01T10:00:00Z";
         mvc.perform(get(historyPath()).param("occurredAt", at)).andExpect(status().isUnauthorized());

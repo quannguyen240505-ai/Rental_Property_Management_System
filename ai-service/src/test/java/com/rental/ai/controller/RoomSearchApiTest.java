@@ -54,6 +54,7 @@ class RoomSearchApiTest {
     private static final String AUDIENCE = "ai-service";
     private static final String A = "11111111-1111-4111-8111-111111111111";
     private static final String B = "22222222-2222-4222-8222-222222222222";
+    private static final String BELOW = "44444444-4444-4444-8444-444444444444";
     private static final String FOREIGN = "33333333-3333-4333-8333-333333333333";
     private static final HttpClient CLIENT_HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
     private static RSAKey key;
@@ -121,18 +122,19 @@ class RoomSearchApiTest {
 
     @Test
     void filtersEligibleIdsAndBreaksTiesByRoomId() throws Exception {
-        when(store.candidates(List.of(B, A), "model-v1")).thenReturn(List.of(
+        when(store.candidates(List.of(B, A, BELOW), "model-v1")).thenReturn(List.of(
                 new RoomVectorStore.Candidate(FOREIGN, vector(1)),
-                new RoomVectorStore.Candidate(B, vector(0)),
-                new RoomVectorStore.Candidate(A, vector(0))));
+                new RoomVectorStore.Candidate(B, vector(0.81)),
+                new RoomVectorStore.Candidate(A, vector(0.81)),
+                new RoomVectorStore.Candidate(BELOW, vector(0.80))));
         when(embeddings.query("phòng có gác")).thenReturn(vector(1));
-        var result = post(RoomSearchController.SEARCH, valid(), payload(List.of(B, A), 2));
+        var result = post(RoomSearchController.SEARCH, valid(), payload(List.of(B, A, BELOW), 3));
         assertThat(result.statusCode()).isEqualTo(200);
         var json = RoomJson.MAPPER.readTree(result.body());
         assertThat(json.path("matches").get(0).path("roomId").asString()).isEqualTo(A);
-        assertThat(json.path("matches").get(0).path("score").doubleValue()).isEqualTo(0.5);
+        assertThat(json.path("matches").get(0).path("score").doubleValue()).isCloseTo(0.905, org.assertj.core.api.Assertions.within(1e-12));
         assertThat(json.path("matches").get(1).path("roomId").asString()).isEqualTo(B);
-        assertThat(result.body()).doesNotContain(FOREIGN, "embedding");
+        assertThat(result.body()).doesNotContain(FOREIGN, BELOW, "embedding");
         verifyNoInteractions(snapshots);
     }
 
@@ -197,7 +199,8 @@ class RoomSearchApiTest {
 
     private static List<Double> vector(double first) {
         var values = new ArrayList<>(Collections.nCopies(384, 0.0));
-        values.set(first == 1 ? 0 : 1, 1.0);
+        values.set(0, first);
+        values.set(1, Math.sqrt(1 - first * first));
         return values;
     }
 }

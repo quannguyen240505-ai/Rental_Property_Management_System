@@ -241,8 +241,12 @@ Payment dùng ba client OAuth2 có scope riêng để lấy JWT RS256 tại Auth
 
 | Method | Path | Quyền | Nội dung | Trạng thái |
 |---|---|---|---|---|
-| `GET` | `/api/public/rooms` | Public | Danh sách phòng `AVAILABLE` và đã công khai, hỗ trợ lọc/phân trang | DESIGN |
-| `GET` | `/api/public/rooms/{id}` | Public | Chi tiết, ảnh, giá, tiện ích, liên hệ OWNER của phòng còn công khai | DESIGN |
+| `GET` | `/api/public/rooms` | Public | Danh sách phòng `AVAILABLE` và đã công khai theo mã phòng. Giữ tương thích với caller hiện có | Hiện có |
+| `GET` | `/api/public/rooms/{id}` | Public | Chi tiết, ảnh, giá và liên hệ của phòng còn trống và đã công khai | Hiện có |
+| `GET` | `/api/public/rooms/search` | Public | Tìm theo từ khóa và ngữ nghĩa, lọc, sắp xếp và phân trang | Phase 3 |
+| `GET` | `/api/public/rooms/properties` | Public | Danh sách khu trọ có phòng còn trống và công khai cho bộ lọc | Phase 3 |
+
+Xem input, chế độ tìm và cách tính tổng kết quả ở [Public Room Search](AI_ROOM_SEARCH.md#public-room-search-tại-property).
 | `GET` | `/api/properties` | OWNER/STAFF theo khu | Danh sách khu trọ trong phạm vi | DESIGN |
 | `POST` | `/api/properties` | OWNER | Tạo khu trọ | DESIGN |
 | `PATCH` | `/api/properties/{id}` | OWNER | Sửa thông tin khu trọ | DESIGN |

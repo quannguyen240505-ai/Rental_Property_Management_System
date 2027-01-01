@@ -269,7 +269,7 @@ public class RoomService {
     }
 
     // CONVERT ENTITY TO PUBLIC RESPONSE
-    private PublicRoomResponse toPublicResponse(Room room) { return toPublicResponse(room, false); }
+    PublicRoomResponse toPublicResponse(Room room) { return toPublicResponse(room, false); }
     private PublicRoomResponse toPublicResponse(Room room, boolean full) {
 
         Property property = room.getProperty();

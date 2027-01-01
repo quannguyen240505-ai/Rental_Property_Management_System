@@ -37,7 +37,7 @@ app:
       sync-enabled: ${AI_ROOM_SYNC_ENABLED:false}
       sync-interval-ms: ${AI_ROOM_SYNC_INTERVAL_MS:60000}
       sync-budget-ms: ${AI_ROOM_SYNC_BUDGET_MS:120000}
-      threshold: ${AI_ROOM_SEARCH_THRESHOLD:0.0}
+      threshold: ${AI_ROOM_SEARCH_THRESHOLD:0.905}
       search-concurrency: ${AI_ROOM_SEARCH_CONCURRENCY:2}
       model-version: ${AI_ROOM_MODEL_VERSION:intfloat/multilingual-e5-small@614241f622f53c4eeff9890bdc4f31cfecc418b3:room-v1}
     similarity-threshold: ${AI_SIMILARITY_THRESHOLD:0.915}

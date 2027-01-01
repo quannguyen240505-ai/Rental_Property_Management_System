@@ -1,0 +1,27 @@
+{
+  "rooms": [
+    {"code":"QA101","title":"Studio có gác lửng","description":"Gác gỗ, máy lạnh, WC riêng và bếp mini.","propertyName":"Khu Hải Âu","address":"Đường An Dương Vương, Quy Nhơn","rent":2200000,"area":24},
+    {"code":"QA102","title":"Studio có gác lửng và ban công","description":"Gác gỗ, máy lạnh, WC riêng, cửa kính mở ra ban công.","propertyName":"Khu Hải Âu","address":"Đường An Dương Vương, Quy Nhơn","rent":2900000,"area":29},
+    {"code":"QA203","title":"Phòng sáng gần trường đại học","description":"Cửa sổ lớn, hướng đông, chỗ để xe có mái che. Không có gác.","propertyName":"Khu Bình Minh","address":"Đường Nguyễn Văn Cừ, Quy Nhơn","rent":1700000,"area":20},
+    {"code":"QA304","title":"Căn hộ yên tĩnh làm việc tại nhà","description":"Có bàn làm việc, mạng cáp quang, lối đi riêng và cách âm.","propertyName":"Khu Đồi Xanh","address":"Đường Tây Sơn, Quy Nhơn","rent":3100000,"area":35},
+    {"code":"QA405","title":"Phòng cho phép nuôi mèo","description":"Nuôi thú cưng nhỏ, tầng trệt, cửa sổ thoáng nhìn ra vườn.","propertyName":"Khu Bình Minh","address":"Đường Nguyễn Văn Cừ, Quy Nhơn","rent":2500000,"area":26},
+    {"code":"QA506","title":"Phòng có ban công và bếp tách riêng","description":"Ban công nhìn ra đường, bếp riêng có máy hút mùi. Không cho nuôi thú cưng.","propertyName":"Khu Phố Biển","address":"Đường Xuân Diệu, Quy Nhơn","rent":3400000,"area":38},
+    {"code":"QA607","title":"Phòng tầng trệt dễ di chuyển","description":"Không cần leo cầu thang, cửa rộng, có chỗ giữ xe máy.","propertyName":"Khu Đồi Xanh","address":"Đường Tây Sơn, Quy Nhơn","rent":1800000,"area":21},
+    {"code":"QA708","title":"Căn studio có điều hòa và bếp","description":"Bếp mini, máy lạnh, WC riêng. Không có gác lửng.","propertyName":"Khu Phố Biển","address":"Đường Xuân Diệu, Quy Nhơn","rent":2700000,"area":32}
+  ],
+  "queries": [
+    {"category":"exact-code","text":"QA203","expected":["QA203"]},
+    {"category":"accented","text":"Phòng tầng trệt dễ di chuyển","expected":["QA607"]},
+    {"category":"unaccented","text":"phong gan truong dai hoc","expected":["QA203"]},
+    {"category":"synonyms","text":"Phòng cho mang thú nuôi vào ở","expected":["QA405"]},
+    {"category":"natural","text":"Tôi làm việc từ xa, cần chỗ ở yên tĩnh có Internet ổn định","expected":["QA304"]},
+    {"category":"negation","text":"Không cần gác lửng, bếp mini và điều hòa","expected":["QA708"]},
+    {"category":"multiple-amenities","text":"Gác lửng, máy lạnh, WC riêng và ban công","expected":["QA102"]},
+    {"category":"filter","text":"studio có gác lửng và máy lạnh","maxRent":2400000,"minArea":23,"expected":["QA101"]},
+    {"category":"no-match","text":"phòng có hồ bơi trên sân thượng","expected":[]},
+    {"category":"out-of-domain","text":"Cách nộp hồ sơ xin cấp hộ chiếu trực tuyến","expected":[]},
+    {"category":"similar-descriptions","text":"studio có gác lửng, máy lạnh và WC riêng","expected":["QA101","QA102"]},
+    {"category":"address","text":"Đường Tây Sơn, chỗ giữ xe","expected":["QA607"]},
+    {"category":"filter-exact-code","text":"QA102","maxRent":2400000,"expected":[]}
+  ]
+}

@@ -32,3 +32,14 @@ eureka:
 
   instance:
     prefer-ip-address: true
+
+property:
+  room-search:
+    ai-base-url: ${PROPERTY_ROOM_SEARCH_AI_BASE_URL:http://127.0.0.1:8088}
+    auth-base-url: ${PROPERTY_ROOM_SEARCH_AUTH_BASE_URL:http://127.0.0.1:8081}
+    client-secret: ${PROPERTY_AI_ROOM_SEARCH_CLIENT_SECRET:}
+    top-k: ${PROPERTY_ROOM_SEARCH_TOP_K:30}
+    budget-ms: ${PROPERTY_ROOM_SEARCH_BUDGET_MS:3000}
+    semantic-weight: ${PROPERTY_ROOM_SEARCH_SEMANTIC_WEIGHT:0.7}
+    keyword-weight: ${PROPERTY_ROOM_SEARCH_KEYWORD_WEIGHT:0.3}
+    rrf-k: ${PROPERTY_ROOM_SEARCH_RRF_K:60}
