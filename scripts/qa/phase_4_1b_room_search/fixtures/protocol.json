@@ -1,0 +1,67 @@
+{
+  "protocol_version": "4.1B-1",
+  "seed": 41042,
+  "baseline": {
+    "semantic_threshold": 0.905,
+    "semantic_k": 30,
+    "semantic_limit": 1000,
+    "rrf_k": 60,
+    "semantic_weight": 0.7,
+    "keyword_weight": 0.3
+  },
+  "semantic_thresholds": [
+    0.875,
+    0.89,
+    0.9,
+    0.905,
+    0.91,
+    0.915,
+    0.92,
+    0.925,
+    0.93,
+    0.94
+  ],
+  "coverage_thresholds": [
+    0.25,
+    0.5,
+    0.75,
+    1.0
+  ],
+  "bm25": {
+    "k1": 1.5,
+    "b": 0.75,
+    "nfc_weight": 0.65,
+    "folded_weight": 0.35,
+    "fields": {
+      "code": 4.0,
+      "title": 2.5,
+      "property_name": 1.5,
+      "address": 1.0,
+      "description": 1.0
+    },
+    "nfc_phrase_bonus": 0.6,
+    "folded_phrase_bonus": 0.25
+  },
+  "combined": {
+    "dense_margin": 0.015,
+    "missing_coverage_floor": 0.75
+  },
+  "calibration": {
+    "view": "raw",
+    "max_top1_loss": 0.035,
+    "max_ndcg5_loss": 0.03,
+    "max_false_empty": 0.05,
+    "min_rejection_gain_each": 0.15,
+    "established_exact_hits_must_remain": true
+  },
+  "confirmation": {
+    "max_top1_loss": 0.035,
+    "max_ndcg5_loss": 0.03,
+    "max_false_empty": 0.05,
+    "min_rejection_gain_each": 0.15
+  },
+  "decisions": {
+    "gates": "All guards on calibration RAW, then same guards on comparative held-out RAW and new confirmation RAW.",
+    "bm25": "Primary hybrid selected from G/H by calibration nDCG@5, Top-1, balanced rejection then method name; report F separately. Conditional go if comparative and confirmation RAW retain ranking and exact hits, hard violations stay zero, and either has a ranking improvement. Relevance is a separate gate decision."
+  }
+}

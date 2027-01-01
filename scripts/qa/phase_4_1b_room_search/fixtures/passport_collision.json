@@ -1,0 +1,267 @@
+{
+  "rooms": [
+    {
+      "id": "00000000-0000-4000-8000-000000000301",
+      "code": "AD301",
+      "property_id": "00000000-0000-4000-8000-000000000401",
+      "property_key": "HCM",
+      "property_name": "Khu Mây",
+      "address": "Đường Nguyễn Tri Phương, Thành phố Hồ Chí Minh",
+      "title": "Phòng trọ tiêu chuẩn",
+      "description": "Phòng sáng có cửa sổ, quạt và WC riêng.",
+      "monthly_rent": 2100000,
+      "area": 25,
+      "published": true,
+      "status": "AVAILABLE",
+      "present": [
+        "wc",
+        "fan"
+      ],
+      "absent": [],
+      "unknown": [
+        "ac",
+        "balcony",
+        "desk",
+        "garden",
+        "ground",
+        "gym",
+        "kitchen",
+        "lake",
+        "lift",
+        "loft",
+        "parking",
+        "pets",
+        "piano",
+        "pool",
+        "quiet",
+        "washer",
+        "wifi"
+      ]
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000302",
+      "code": "AD302",
+      "property_id": "00000000-0000-4000-8000-000000000402",
+      "property_key": "LAKE",
+      "property_name": "Khu Cỏ",
+      "address": "Đường Ven Hồ, Quy Nhơn",
+      "title": "Phòng nhỏ nhìn ra hồ",
+      "description": "Có cửa sổ hướng ra hồ, bếp mini và máy lạnh.",
+      "monthly_rent": 2200000,
+      "area": 26,
+      "published": true,
+      "status": "AVAILABLE",
+      "present": [
+        "lake",
+        "kitchen",
+        "ac"
+      ],
+      "absent": [],
+      "unknown": [
+        "balcony",
+        "desk",
+        "fan",
+        "garden",
+        "ground",
+        "gym",
+        "lift",
+        "loft",
+        "parking",
+        "pets",
+        "piano",
+        "pool",
+        "quiet",
+        "washer",
+        "wc",
+        "wifi"
+      ]
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000303",
+      "code": "AD303",
+      "property_id": "00000000-0000-4000-8000-000000000403",
+      "property_key": "DN",
+      "property_name": "Khu Sáng",
+      "address": "Đường Hoàng Diệu, Đà Nẵng",
+      "title": "Studio tầng trệt",
+      "description": "Có bếp mini, quạt, tầng trệt dễ di chuyển.",
+      "monthly_rent": 2300000,
+      "area": 27,
+      "published": true,
+      "status": "AVAILABLE",
+      "present": [
+        "kitchen",
+        "fan",
+        "ground"
+      ],
+      "absent": [],
+      "unknown": [
+        "ac",
+        "balcony",
+        "desk",
+        "garden",
+        "gym",
+        "lake",
+        "lift",
+        "loft",
+        "parking",
+        "pets",
+        "piano",
+        "pool",
+        "quiet",
+        "washer",
+        "wc",
+        "wifi"
+      ]
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000304",
+      "code": "AD304",
+      "property_id": "00000000-0000-4000-8000-000000000404",
+      "property_key": "HN",
+      "property_name": "Khu Hạ",
+      "address": "Đường Nguyễn Khánh Toàn, Hà Nội",
+      "title": "Phòng có bàn",
+      "description": "Có bàn học, Wi-Fi và WC riêng.",
+      "monthly_rent": 2400000,
+      "area": 28,
+      "published": true,
+      "status": "AVAILABLE",
+      "present": [
+        "desk",
+        "wifi",
+        "wc"
+      ],
+      "absent": [],
+      "unknown": [
+        "ac",
+        "balcony",
+        "fan",
+        "garden",
+        "ground",
+        "gym",
+        "kitchen",
+        "lake",
+        "lift",
+        "loft",
+        "parking",
+        "pets",
+        "piano",
+        "pool",
+        "quiet",
+        "washer"
+      ]
+    }
+  ],
+  "queries": [
+    {
+      "id": "stress-01",
+      "category": "out_of_domain",
+      "text": "cách làm hộ chiếu",
+      "intent_group": "stress-intent-01",
+      "in_domain": false,
+      "mandatory": [],
+      "preferences": [],
+      "grades": {},
+      "relevant_room_ids": [],
+      "expected_empty": true,
+      "explanation": "Câu hỏi ngoài miền tìm phòng."
+    },
+    {
+      "id": "stress-02",
+      "category": "out_of_domain",
+      "text": "cach lam ho chieu",
+      "intent_group": "stress-intent-02",
+      "in_domain": false,
+      "mandatory": [],
+      "preferences": [],
+      "grades": {},
+      "relevant_room_ids": [],
+      "expected_empty": true,
+      "explanation": "Câu hỏi ngoài miền tìm phòng."
+    },
+    {
+      "id": "stress-03",
+      "category": "out_of_domain",
+      "text": "Làm hộ chiếu online ở Hồ Chí Minh cần hồ sơ gì?",
+      "intent_group": "stress-intent-03",
+      "in_domain": false,
+      "mandatory": [],
+      "preferences": [],
+      "grades": {},
+      "relevant_room_ids": [],
+      "expected_empty": true,
+      "explanation": "Câu hỏi ngoài miền tìm phòng."
+    },
+    {
+      "id": "stress-04",
+      "category": "location",
+      "text": "Tìm phòng trọ ở Thành phố Hồ Chí Minh",
+      "intent_group": "stress-intent-04",
+      "in_domain": true,
+      "mandatory": [
+        {
+          "type": "property",
+          "value": "HCM"
+        }
+      ],
+      "preferences": [],
+      "grades": {
+        "00000000-0000-4000-8000-000000000301": 3
+      },
+      "relevant_room_ids": [
+        "00000000-0000-4000-8000-000000000301"
+      ],
+      "expected_empty": false,
+      "explanation": "Chỉ phòng AVAILABLE công khai đạt đủ điều kiện ghi nhãn. Có 1 phòng phù hợp."
+    },
+    {
+      "id": "stress-05",
+      "category": "location",
+      "text": "tim phong o thanh pho ho chi minh",
+      "intent_group": "stress-intent-05",
+      "in_domain": true,
+      "mandatory": [
+        {
+          "type": "property",
+          "value": "HCM"
+        }
+      ],
+      "preferences": [],
+      "grades": {
+        "00000000-0000-4000-8000-000000000301": 3
+      },
+      "relevant_room_ids": [
+        "00000000-0000-4000-8000-000000000301"
+      ],
+      "expected_empty": false,
+      "explanation": "Chỉ phòng AVAILABLE công khai đạt đủ điều kiện ghi nhãn. Có 1 phòng phù hợp."
+    },
+    {
+      "id": "stress-06",
+      "category": "semantic_synonym",
+      "text": "Muốn phòng nhìn ra hồ và có bếp.",
+      "intent_group": "stress-intent-06",
+      "in_domain": true,
+      "mandatory": [
+        {
+          "type": "present",
+          "value": "lake"
+        },
+        {
+          "type": "present",
+          "value": "kitchen"
+        }
+      ],
+      "preferences": [],
+      "grades": {
+        "00000000-0000-4000-8000-000000000302": 3
+      },
+      "relevant_room_ids": [
+        "00000000-0000-4000-8000-000000000302"
+      ],
+      "expected_empty": false,
+      "explanation": "Chỉ phòng AVAILABLE công khai đạt đủ điều kiện ghi nhãn. Có 1 phòng phù hợp."
+    }
+  ]
+}

@@ -1,0 +1,752 @@
+[
+  {
+    "id": "confirm-01",
+    "category": "exact_keyword",
+    "text": "D406",
+    "intent_group": "confirm-intent-01",
+    "in_domain": true,
+    "mandatory": [
+      {
+        "type": "code",
+        "value": "D406"
+      }
+    ],
+    "preferences": [],
+    "grades": {
+      "00000000-0000-4000-8000-000000000018": 3
+    },
+    "relevant_room_ids": [
+      "00000000-0000-4000-8000-000000000018"
+    ],
+    "expected_empty": false,
+    "explanation": "Chỉ phòng AVAILABLE công khai đạt đủ điều kiện ghi nhãn. Có 1 phòng phù hợp."
+  },
+  {
+    "id": "confirm-02",
+    "category": "exact_keyword",
+    "text": "F603",
+    "intent_group": "confirm-intent-02",
+    "in_domain": true,
+    "mandatory": [
+      {
+        "type": "code",
+        "value": "F603"
+      }
+    ],
+    "preferences": [],
+    "grades": {
+      "00000000-0000-4000-8000-000000000021": 3
+    },
+    "relevant_room_ids": [
+      "00000000-0000-4000-8000-000000000021"
+    ],
+    "expected_empty": false,
+    "explanation": "Chỉ phòng AVAILABLE công khai đạt đủ điều kiện ghi nhãn. Có 1 phòng phù hợp."
+  },
+  {
+    "id": "confirm-03",
+    "category": "exact_keyword",
+    "text": "A101",
+    "intent_group": "confirm-intent-03",
+    "in_domain": true,
+    "mandatory": [
+      {
+        "type": "code",
+        "value": "A101"
+      }
+    ],
+    "preferences": [],
+    "grades": {
+      "00000000-0000-4000-8000-000000000001": 3
+    },
+    "relevant_room_ids": [
+      "00000000-0000-4000-8000-000000000001"
+    ],
+    "expected_empty": false,
+    "explanation": "Chỉ phòng AVAILABLE công khai đạt đủ điều kiện ghi nhãn. Có 1 phòng phù hợp."
+  },
+  {
+    "id": "confirm-04",
+    "category": "semantic_synonym",
+    "text": "Nhà có thiết bị giặt riêng và đi lên bằng thang máy.",
+    "intent_group": "confirm-intent-04",
+    "in_domain": true,
+    "mandatory": [
+      {
+        "type": "present",
+        "value": "washer"
+      },
+      {
+        "type": "present",
+        "value": "lift"
+      }
+    ],
+    "preferences": [],
+    "grades": {
+      "00000000-0000-4000-8000-000000000021": 3
+    },
+    "relevant_room_ids": [
+      "00000000-0000-4000-8000-000000000021"
+    ],
+    "expected_empty": false,
+    "explanation": "Chỉ phòng AVAILABLE công khai đạt đủ điều kiện ghi nhãn. Có 1 phòng phù hợp."
+  },
+  {
+    "id": "confirm-05",
+    "category": "semantic_synonym",
+    "text": "Tìm chỗ làm việc online, cần mạng và bàn, ưu tiên có bếp nấu.",
+    "intent_group": "confirm-intent-05",
+    "in_domain": true,
+    "mandatory": [
+      {
+        "type": "present",
+        "value": "wifi"
+      },
+      {
+        "type": "present",
+        "value": "desk"
+      }
+    ],
+    "preferences": [
+      {
+        "type": "present",
+        "value": "kitchen"
+      }
+    ],
+    "grades": {
+      "00000000-0000-4000-8000-00000000000d": 1,
+      "00000000-0000-4000-8000-00000000000e": 1,
+      "00000000-0000-4000-8000-000000000011": 3,
+      "00000000-0000-4000-8000-000000000022": 1,
+      "00000000-0000-4000-8000-000000000023": 1
+    },
+    "relevant_room_ids": [
+      "00000000-0000-4000-8000-00000000000d",
+      "00000000-0000-4000-8000-00000000000e",
+      "00000000-0000-4000-8000-000000000011",
+      "00000000-0000-4000-8000-000000000022",
+      "00000000-0000-4000-8000-000000000023"
+    ],
+    "expected_empty": false,
+    "explanation": "Chỉ phòng AVAILABLE công khai đạt đủ điều kiện ghi nhãn. Có 5 phòng phù hợp."
+  },
+  {
+    "id": "confirm-06",
+    "category": "semantic_synonym",
+    "text": "Kiếm chỗ để xe gắn máy, có toilet riêng và thang máy.",
+    "intent_group": "confirm-intent-06",
+    "in_domain": true,
+    "mandatory": [
+      {
+        "type": "present",
+        "value": "parking"
+      },
+      {
+        "type": "present",
+        "value": "wc"
+      },
+      {
+        "type": "present",
+        "value": "lift"
+      }
+    ],
+    "preferences": [],
+    "grades": {
+      "00000000-0000-4000-8000-00000000001f": 3,
+      "00000000-0000-4000-8000-000000000020": 3
+    },
+    "relevant_room_ids": [
+      "00000000-0000-4000-8000-00000000001f",
+      "00000000-0000-4000-8000-000000000020"
+    ],
+    "expected_empty": false,
+    "explanation": "Chỉ phòng AVAILABLE công khai đạt đủ điều kiện ghi nhãn. Có 2 phòng phù hợp."
+  },
+  {
+    "id": "confirm-07",
+    "category": "semantic_synonym",
+    "text": "Có phòng nào WC riêng và cho đem thú cưng theo, thích gần biển?",
+    "intent_group": "confirm-intent-07",
+    "in_domain": true,
+    "mandatory": [
+      {
+        "type": "present",
+        "value": "wc"
+      },
+      {
+        "type": "present",
+        "value": "pets"
+      }
+    ],
+    "preferences": [
+      {
+        "type": "property",
+        "value": "PB"
+      }
+    ],
+    "grades": {
+      "00000000-0000-4000-8000-000000000005": 1,
+      "00000000-0000-4000-8000-00000000000b": 1,
+      "00000000-0000-4000-8000-000000000015": 3,
+      "00000000-0000-4000-8000-00000000001e": 1
+    },
+    "relevant_room_ids": [
+      "00000000-0000-4000-8000-000000000005",
+      "00000000-0000-4000-8000-00000000000b",
+      "00000000-0000-4000-8000-000000000015",
+      "00000000-0000-4000-8000-00000000001e"
+    ],
+    "expected_empty": false,
+    "explanation": "Chỉ phòng AVAILABLE công khai đạt đủ điều kiện ghi nhãn. Có 4 phòng phù hợp."
+  },
+  {
+    "id": "confirm-08",
+    "category": "long_multi_constraint",
+    "text": "Qua khu Phố Biển, cần máy lạnh, phòng tắm riêng và ban công. Tiền phòng không quá 3,5 củ, có máy giặt riêng càng tốt.",
+    "intent_group": "confirm-intent-08",
+    "in_domain": true,
+    "mandatory": [
+      {
+        "type": "property",
+        "value": "PB"
+      },
+      {
+        "type": "present",
+        "value": "ac"
+      },
+      {
+        "type": "present",
+        "value": "wc"
+      },
+      {
+        "type": "present",
+        "value": "balcony"
+      },
+      {
+        "type": "max_rent",
+        "value": 3500000
+      }
+    ],
+    "preferences": [
+      {
+        "type": "present",
+        "value": "washer"
+      }
+    ],
+    "grades": {
+      "00000000-0000-4000-8000-000000000013": 1,
+      "00000000-0000-4000-8000-000000000017": 3
+    },
+    "relevant_room_ids": [
+      "00000000-0000-4000-8000-000000000013",
+      "00000000-0000-4000-8000-000000000017"
+    ],
+    "expected_empty": false,
+    "explanation": "Chỉ phòng AVAILABLE công khai đạt đủ điều kiện ghi nhãn. Có 2 phòng phù hợp."
+  },
+  {
+    "id": "confirm-09",
+    "category": "long_multi_constraint",
+    "text": "Mình cần Thảo Viên, ít nhất 28m², có Wi-Fi, thang máy và phòng tắm riêng, tốt hơn nếu có bàn làm việc.",
+    "intent_group": "confirm-intent-09",
+    "in_domain": true,
+    "mandatory": [
+      {
+        "type": "property",
+        "value": "TV"
+      },
+      {
+        "type": "min_area",
+        "value": 28
+      },
+      {
+        "type": "present",
+        "value": "wifi"
+      },
+      {
+        "type": "present",
+        "value": "lift"
+      },
+      {
+        "type": "present",
+        "value": "wc"
+      }
+    ],
+    "preferences": [
+      {
+        "type": "present",
+        "value": "desk"
+      }
+    ],
+    "grades": {
+      "00000000-0000-4000-8000-000000000020": 1,
+      "00000000-0000-4000-8000-000000000023": 3
+    },
+    "relevant_room_ids": [
+      "00000000-0000-4000-8000-000000000020",
+      "00000000-0000-4000-8000-000000000023"
+    ],
+    "expected_empty": false,
+    "explanation": "Chỉ phòng AVAILABLE công khai đạt đủ điều kiện ghi nhãn. Có 2 phòng phù hợp."
+  },
+  {
+    "id": "confirm-10",
+    "category": "long_multi_constraint",
+    "text": "Quanh khu Bình Minh, mình cần WC riêng, bếp và giá đến 3 triệu. Có chỗ cho mèo thì ưu tiên.",
+    "intent_group": "confirm-intent-10",
+    "in_domain": true,
+    "mandatory": [
+      {
+        "type": "property",
+        "value": "BM"
+      },
+      {
+        "type": "present",
+        "value": "wc"
+      },
+      {
+        "type": "present",
+        "value": "kitchen"
+      },
+      {
+        "type": "max_rent",
+        "value": 3000000
+      }
+    ],
+    "preferences": [
+      {
+        "type": "present",
+        "value": "pets"
+      }
+    ],
+    "grades": {
+      "00000000-0000-4000-8000-00000000000a": 1
+    },
+    "relevant_room_ids": [
+      "00000000-0000-4000-8000-00000000000a"
+    ],
+    "expected_empty": false,
+    "explanation": "Chỉ phòng AVAILABLE công khai đạt đủ điều kiện ghi nhãn. Có 1 phòng phù hợp."
+  },
+  {
+    "id": "confirm-11",
+    "category": "long_multi_constraint",
+    "text": "Phòng tầng trệt ở An Tâm, có quạt, WC riêng và chỗ xe, tiền tối đa 2 triệu rưỡi.",
+    "intent_group": "confirm-intent-11",
+    "in_domain": true,
+    "mandatory": [
+      {
+        "type": "property",
+        "value": "AT"
+      },
+      {
+        "type": "present",
+        "value": "ground"
+      },
+      {
+        "type": "present",
+        "value": "fan"
+      },
+      {
+        "type": "present",
+        "value": "wc"
+      },
+      {
+        "type": "present",
+        "value": "parking"
+      },
+      {
+        "type": "max_rent",
+        "value": 2500000
+      }
+    ],
+    "preferences": [],
+    "grades": {
+      "00000000-0000-4000-8000-00000000001c": 3
+    },
+    "relevant_room_ids": [
+      "00000000-0000-4000-8000-00000000001c"
+    ],
+    "expected_empty": false,
+    "explanation": "Chỉ phòng AVAILABLE công khai đạt đủ điều kiện ghi nhãn. Có 1 phòng phù hợp."
+  },
+  {
+    "id": "confirm-12",
+    "category": "numeric_constraint",
+    "text": "Ngân sách 2.100.000đ, diện tích ít nhất 22 mét vuông, nhất định giữ xe máy được.",
+    "intent_group": "confirm-intent-12",
+    "in_domain": true,
+    "mandatory": [
+      {
+        "type": "max_rent",
+        "value": 2100000
+      },
+      {
+        "type": "min_area",
+        "value": 22
+      },
+      {
+        "type": "present",
+        "value": "parking"
+      }
+    ],
+    "preferences": [],
+    "grades": {
+      "00000000-0000-4000-8000-00000000001c": 3,
+      "00000000-0000-4000-8000-00000000001f": 3
+    },
+    "relevant_room_ids": [
+      "00000000-0000-4000-8000-00000000001c",
+      "00000000-0000-4000-8000-00000000001f"
+    ],
+    "expected_empty": false,
+    "explanation": "Chỉ phòng AVAILABLE công khai đạt đủ điều kiện ghi nhãn. Có 2 phòng phù hợp."
+  },
+  {
+    "id": "confirm-13",
+    "category": "numeric_constraint",
+    "text": "Kiếm phòng trên 30 mét vuông, giá tối đa 3 củ rưỡi và phải có ban công.",
+    "intent_group": "confirm-intent-13",
+    "in_domain": true,
+    "mandatory": [
+      {
+        "type": "min_area",
+        "value": 31
+      },
+      {
+        "type": "max_rent",
+        "value": 3500000
+      },
+      {
+        "type": "present",
+        "value": "balcony"
+      }
+    ],
+    "preferences": [],
+    "grades": {
+      "00000000-0000-4000-8000-00000000000a": 3,
+      "00000000-0000-4000-8000-00000000000e": 3,
+      "00000000-0000-4000-8000-000000000017": 3
+    },
+    "relevant_room_ids": [
+      "00000000-0000-4000-8000-00000000000a",
+      "00000000-0000-4000-8000-00000000000e",
+      "00000000-0000-4000-8000-000000000017"
+    ],
+    "expected_empty": false,
+    "explanation": "Chỉ phòng AVAILABLE công khai đạt đủ điều kiện ghi nhãn. Có 3 phòng phù hợp."
+  },
+  {
+    "id": "confirm-14",
+    "category": "numeric_constraint",
+    "text": "2tr7 trở xuống, muốn chỗ ít nhất 29m2 có điều hòa.",
+    "intent_group": "confirm-intent-14",
+    "in_domain": true,
+    "mandatory": [
+      {
+        "type": "max_rent",
+        "value": 2700000
+      },
+      {
+        "type": "min_area",
+        "value": 29
+      },
+      {
+        "type": "present",
+        "value": "ac"
+      }
+    ],
+    "preferences": [],
+    "grades": {
+      "00000000-0000-4000-8000-000000000020": 3
+    },
+    "relevant_room_ids": [
+      "00000000-0000-4000-8000-000000000020"
+    ],
+    "expected_empty": false,
+    "explanation": "Chỉ phòng AVAILABLE công khai đạt đủ điều kiện ghi nhãn. Có 1 phòng phù hợp."
+  },
+  {
+    "id": "confirm-15",
+    "category": "location",
+    "text": "Khu Đồi Xanh đường Tây Sơn, có WC riêng và làm việc yên tĩnh.",
+    "intent_group": "confirm-intent-15",
+    "in_domain": true,
+    "mandatory": [
+      {
+        "type": "property",
+        "value": "DX"
+      },
+      {
+        "type": "present",
+        "value": "wc"
+      },
+      {
+        "type": "present",
+        "value": "quiet"
+      }
+    ],
+    "preferences": [],
+    "grades": {
+      "00000000-0000-4000-8000-00000000000d": 3,
+      "00000000-0000-4000-8000-00000000000e": 3,
+      "00000000-0000-4000-8000-000000000011": 3
+    },
+    "relevant_room_ids": [
+      "00000000-0000-4000-8000-00000000000d",
+      "00000000-0000-4000-8000-00000000000e",
+      "00000000-0000-4000-8000-000000000011"
+    ],
+    "expected_empty": false,
+    "explanation": "Chỉ phòng AVAILABLE công khai đạt đủ điều kiện ghi nhãn. Có 3 phòng phù hợp."
+  },
+  {
+    "id": "confirm-16",
+    "category": "location",
+    "text": "Cho mình xem phòng khu Phố Biển có chỗ nấu ăn, nhận mèo.",
+    "intent_group": "confirm-intent-16",
+    "in_domain": true,
+    "mandatory": [
+      {
+        "type": "property",
+        "value": "PB"
+      },
+      {
+        "type": "present",
+        "value": "kitchen"
+      },
+      {
+        "type": "present",
+        "value": "pets"
+      }
+    ],
+    "preferences": [],
+    "grades": {
+      "00000000-0000-4000-8000-000000000015": 3
+    },
+    "relevant_room_ids": [
+      "00000000-0000-4000-8000-000000000015"
+    ],
+    "expected_empty": false,
+    "explanation": "Chỉ phòng AVAILABLE công khai đạt đủ điều kiện ghi nhãn. Có 1 phòng phù hợp."
+  },
+  {
+    "id": "confirm-17",
+    "category": "negation",
+    "text": "Tìm phòng có máy giặt và ban công, ghi rõ không có bếp.",
+    "intent_group": "confirm-intent-17",
+    "in_domain": true,
+    "mandatory": [
+      {
+        "type": "present",
+        "value": "washer"
+      },
+      {
+        "type": "present",
+        "value": "balcony"
+      },
+      {
+        "type": "absent",
+        "value": "kitchen"
+      }
+    ],
+    "preferences": [],
+    "grades": {
+      "00000000-0000-4000-8000-000000000017": 3
+    },
+    "relevant_room_ids": [
+      "00000000-0000-4000-8000-000000000017"
+    ],
+    "expected_empty": false,
+    "explanation": "Chỉ phòng AVAILABLE công khai đạt đủ điều kiện ghi nhãn. Có 1 phòng phù hợp."
+  },
+  {
+    "id": "confirm-18",
+    "category": "negation",
+    "text": "Không có máy lạnh, cần WC riêng và bàn, tốt hơn nếu có bếp.",
+    "intent_group": "confirm-intent-18",
+    "in_domain": true,
+    "mandatory": [
+      {
+        "type": "absent",
+        "value": "ac"
+      },
+      {
+        "type": "present",
+        "value": "wc"
+      },
+      {
+        "type": "present",
+        "value": "desk"
+      }
+    ],
+    "preferences": [
+      {
+        "type": "present",
+        "value": "kitchen"
+      }
+    ],
+    "grades": {
+      "00000000-0000-4000-8000-000000000011": 3,
+      "00000000-0000-4000-8000-000000000022": 1
+    },
+    "relevant_room_ids": [
+      "00000000-0000-4000-8000-000000000011",
+      "00000000-0000-4000-8000-000000000022"
+    ],
+    "expected_empty": false,
+    "explanation": "Chỉ phòng AVAILABLE công khai đạt đủ điều kiện ghi nhãn. Có 2 phòng phù hợp."
+  },
+  {
+    "id": "confirm-19",
+    "category": "negation",
+    "text": "Không cần ban công, chỉ cần quạt và thang máy.",
+    "intent_group": "confirm-intent-19",
+    "in_domain": true,
+    "mandatory": [
+      {
+        "type": "present",
+        "value": "fan"
+      },
+      {
+        "type": "present",
+        "value": "lift"
+      }
+    ],
+    "preferences": [],
+    "grades": {
+      "00000000-0000-4000-8000-00000000001f": 3
+    },
+    "relevant_room_ids": [
+      "00000000-0000-4000-8000-00000000001f"
+    ],
+    "expected_empty": false,
+    "explanation": "Chỉ phòng AVAILABLE công khai đạt đủ điều kiện ghi nhãn. Có 1 phòng phù hợp."
+  },
+  {
+    "id": "confirm-20",
+    "category": "no_matching",
+    "text": "Có phòng nào gần Phố Biển, tầng trệt có phòng gym riêng?",
+    "intent_group": "confirm-intent-20",
+    "in_domain": true,
+    "mandatory": [
+      {
+        "type": "property",
+        "value": "PB"
+      },
+      {
+        "type": "present",
+        "value": "ground"
+      },
+      {
+        "type": "present",
+        "value": "gym"
+      }
+    ],
+    "preferences": [],
+    "grades": {},
+    "relevant_room_ids": [],
+    "expected_empty": true,
+    "explanation": "Chỉ phòng AVAILABLE công khai đạt đủ điều kiện ghi nhãn. Không có phòng đáp ứng đủ."
+  },
+  {
+    "id": "confirm-21",
+    "category": "no_matching",
+    "text": "Tìm phòng ở Thảo Viên có gác và máy giặt riêng giá tối đa 2.100.000đ.",
+    "intent_group": "confirm-intent-21",
+    "in_domain": true,
+    "mandatory": [
+      {
+        "type": "property",
+        "value": "TV"
+      },
+      {
+        "type": "present",
+        "value": "loft"
+      },
+      {
+        "type": "present",
+        "value": "washer"
+      },
+      {
+        "type": "max_rent",
+        "value": 2100000
+      }
+    ],
+    "preferences": [],
+    "grades": {},
+    "relevant_room_ids": [],
+    "expected_empty": true,
+    "explanation": "Chỉ phòng AVAILABLE công khai đạt đủ điều kiện ghi nhãn. Không có phòng đáp ứng đủ."
+  },
+  {
+    "id": "confirm-22",
+    "category": "no_matching",
+    "text": "F606",
+    "intent_group": "confirm-intent-22",
+    "in_domain": true,
+    "mandatory": [
+      {
+        "type": "code",
+        "value": "F606"
+      }
+    ],
+    "preferences": [],
+    "grades": {},
+    "relevant_room_ids": [],
+    "expected_empty": true,
+    "explanation": "Chỉ phòng AVAILABLE công khai đạt đủ điều kiện ghi nhãn. Không có phòng đáp ứng đủ."
+  },
+  {
+    "id": "confirm-23",
+    "category": "out_of_domain",
+    "text": "Xin cấp lại căn cước bị mất cần mang giấy tờ nào?",
+    "intent_group": "confirm-intent-23",
+    "in_domain": false,
+    "mandatory": [],
+    "preferences": [],
+    "grades": {},
+    "relevant_room_ids": [],
+    "expected_empty": true,
+    "explanation": "Câu hỏi ngoài miền tìm phòng."
+  },
+  {
+    "id": "confirm-24",
+    "category": "out_of_domain",
+    "text": "Công thức nào đổi nhiệt độ F sang C?",
+    "intent_group": "confirm-intent-24",
+    "in_domain": false,
+    "mandatory": [],
+    "preferences": [],
+    "grades": {},
+    "relevant_room_ids": [],
+    "expected_empty": true,
+    "explanation": "Câu hỏi ngoài miền tìm phòng."
+  },
+  {
+    "id": "confirm-25",
+    "category": "out_of_domain",
+    "text": "Cách tải ảnh từ điện thoại sang máy tính mà không bị giảm chất lượng?",
+    "intent_group": "confirm-intent-25",
+    "in_domain": false,
+    "mandatory": [],
+    "preferences": [],
+    "grades": {},
+    "relevant_room_ids": [],
+    "expected_empty": true,
+    "explanation": "Câu hỏi ngoài miền tìm phòng."
+  },
+  {
+    "id": "confirm-26",
+    "category": "out_of_domain",
+    "text": "Nên học đàn guitar hay piano nếu chỉ mới bắt đầu?",
+    "intent_group": "confirm-intent-26",
+    "in_domain": false,
+    "mandatory": [],
+    "preferences": [],
+    "grades": {},
+    "relevant_room_ids": [],
+    "expected_empty": true,
+    "explanation": "Câu hỏi ngoài miền tìm phòng."
+  }
+]
