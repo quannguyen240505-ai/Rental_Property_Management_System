@@ -2,6 +2,8 @@ package com.rental.property.service;
 
 import java.math.BigDecimal;
 import java.net.URI;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -103,7 +105,50 @@ class RoomSearchMySqlIT {
             assertThat(hybrid.path("totalElements").longValue()).isOne();
             assertThat(hybrid.path("items").get(0).path("id").asString()).isEqualTo(b.getId().toString());
             assertThat(get(http, catalog + "/search?q=zzzzfixture&" + filters).path("items").isEmpty()).isTrue();
+
+            var boundary = room(property, "A105", RoomStatus.AVAILABLE, true, 2_000_000L, new BigDecimal("25.00"));
+            boundary.setDescription("Không có điều hòa. Có bếp mini.");
+            rooms.saveAndFlush(boundary);
+            var changed = room(property, "A106", RoomStatus.AVAILABLE, true, 1_999_999L, new BigDecimal("25.01"));
+            var visibleCode = room(other, "A201", RoomStatus.AVAILABLE, true, 1_750_000L, BigDecimal.valueOf(24));
+
+            String scoped = "propertyId=" + property.getId();
+            assertThat(search(http, "dưới 2 triệu", scoped + "&minArea=25").path("totalElements").longValue()).isOne();
+            assertThat(search(http, "không quá 2 triệu", scoped + "&minArea=25").path("totalElements").longValue()).isEqualTo(2);
+            assertThat(search(http, "trên 25m²", scoped + "&maxRent=2000000").path("totalElements").longValue()).isOne();
+            assertThat(search(http, "từ 25m²", scoped + "&maxRent=2000000").path("totalElements").longValue()).isEqualTo(2);
+            assertThat(search(http, "ở Quy Nhơn, không quá 2 triệu", "").path("searchMode").asString()).isEqualTo("BROWSE");
+            assertThat(search(http, "ở Khu khác QA", scoped).path("totalElements").longValue()).isZero();
+            assertThat(search(http, "A201", "").path("items").get(0).path("id").asString()).isEqualTo(visibleCode.getId().toString());
+            assertThat(search(http, "A201", scoped).path("totalElements").longValue()).isZero();
+
+            when(semantic.search(eq("phong co dieu hoa"), anyList())).thenAnswer(call -> {
+                List<java.util.UUID> eligibleIds = call.getArgument(1);
+                assertThat(eligibleIds).containsExactlyInAnyOrder(b.getId(), changed.getId());
+                changed.setDescription("Không có máy lạnh.");
+                rooms.saveAndFlush(changed);
+                return Optional.of(List.of(changed.getId(), b.getId()));
+            });
+            var fresh = search(http, "phong co dieu hoa", filters + "&size=1");
+            assertThat(fresh.path("searchMode").asString()).isEqualTo("HYBRID");
+            assertThat(fresh.path("totalElements").longValue()).isOne();
+            assertThat(fresh.path("items").get(0).path("id").asString()).isEqualTo(b.getId().toString());
+
+            var fallback = search(http, "phòng không có máy lạnh", filters + "&size=1&page=1&sort=PRICE_ASC");
+            assertThat(fallback.path("searchMode").asString()).isEqualTo("KEYWORD");
+            assertThat(fallback.path("totalElements").longValue()).isEqualTo(2);
+            assertThat(fallback.path("totalPages").intValue()).isEqualTo(2);
+            assertThat(fallback.path("items").get(0).path("id").asString()).isEqualTo(boundary.getId().toString());
+            for (String empty : List.of("phòng có hồ bơi", "cách làm hộ chiếu", "asdf qwerty")) {
+                assertThat(search(http, empty, filters).path("totalElements").longValue()).isZero();
+                verify(semantic, never()).search(eq(empty), anyList());
+            }
         }
+    }
+
+    private JsonNode search(HttpClient http, String query, String filters) throws Exception {
+        return get(http, "/api/public/rooms/search?q=" + URLEncoder.encode(query, StandardCharsets.UTF_8)
+                + (filters.isEmpty() ? "" : "&" + filters));
     }
 
     private Property property(String name) {

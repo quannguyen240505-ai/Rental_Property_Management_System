@@ -30,26 +30,52 @@ public interface RoomRepository extends JpaRepository<Room, UUID> {
     String SEARCH_FIELDS = "select new com.rental.property.dto.response.RoomSearchRow"
             + "(r.id, r.code, r.title, r.description, p.name, p.address) from Room r join r.property p";
 
+    String CATALOG_FILTERS = PUBLIC + " and (:allProperties = true or p.id in :propertyIds)"
+            + " and (:maxRent is null or r.monthlyRent <= :maxRent)"
+            + " and (:minArea is null or r.areaM2 >= :minArea)";
+
+    // The snapshot retains its existing projection and eligibility.
     @Query(SEARCH_FIELDS + " where " + SEARCH_FILTERS + " order by r.id")
     Slice<RoomSearchRow> scanSearchRooms(UUID propertyId, Long maxRent, BigDecimal minArea, Pageable pageable);
 
     @Query("select count(r) from Room r join r.property p where " + SEARCH_FILTERS)
     long countSearchRooms(UUID propertyId, Long maxRent, BigDecimal minArea);
 
-    @Query("select r from Room r join fetch r.property p where " + SEARCH_FILTERS)
-    List<Room> browseSearchRooms(UUID propertyId, Long maxRent, BigDecimal minArea, Pageable pageable);
+    @Query(SEARCH_FIELDS + " where " + CATALOG_FILTERS + " order by r.id")
+    Slice<RoomSearchRow> scanCatalog(boolean allProperties, Collection<UUID> propertyIds,
+                                     Long maxRent, BigDecimal minArea, Pageable pageable);
+
+    @Query("select count(r) from Room r join r.property p where " + CATALOG_FILTERS)
+    long countCatalog(boolean allProperties, Collection<UUID> propertyIds, Long maxRent, BigDecimal minArea);
+
+    @Query("select r from Room r join fetch r.property p where " + CATALOG_FILTERS)
+    List<Room> browseSearchRooms(boolean allProperties, Collection<UUID> propertyIds,
+                                 Long maxRent, BigDecimal minArea, Pageable pageable);
 
     interface CurrentRoom {
         UUID getId();
         Long getMonthlyRent();
+        String getTitle();
+        String getDescription();
     }
 
-    @Query("select r.id as id, r.monthlyRent as monthlyRent"
-            + " from Room r join r.property p where " + SEARCH_FILTERS + " and r.id in :ids")
-    List<CurrentRoom> validateSearchRooms(UUID propertyId, Long maxRent, BigDecimal minArea, Collection<UUID> ids);
+    @Query("select r.id as id, r.monthlyRent as monthlyRent, r.title as title, r.description as description"
+            + " from Room r join r.property p where " + CATALOG_FILTERS + " and r.id in :ids")
+    List<CurrentRoom> validateSearchRooms(boolean allProperties, Collection<UUID> propertyIds,
+                                           Long maxRent, BigDecimal minArea, Collection<UUID> ids);
 
-    @Query("select r from Room r join fetch r.property p where " + SEARCH_FILTERS + " and r.id in :ids")
-    List<Room> loadSearchCards(UUID propertyId, Long maxRent, BigDecimal minArea, Collection<UUID> ids);
+    @Query("select r from Room r join fetch r.property p where " + CATALOG_FILTERS + " and r.id in :ids")
+    List<Room> loadSearchCards(boolean allProperties, Collection<UUID> propertyIds,
+                               Long maxRent, BigDecimal minArea, Collection<UUID> ids);
+
+    interface SearchLocation {
+        UUID getId();
+        String getName();
+        String getAddress();
+    }
+
+    @Query("select p.id as id, p.name as name, p.address as address from Property p")
+    List<SearchLocation> findSearchLocations();
 
     @Query("select distinct new com.rental.property.dto.response.PublicRoomPropertyOption(p.id, p.name)"
             + " from Room r join r.property p where " + PUBLIC + " order by p.name, p.id")

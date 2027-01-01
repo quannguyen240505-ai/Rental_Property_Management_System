@@ -24,14 +24,16 @@ public class RoomSearchService {
     }
 
     public RoomSearchResponse search(RoomSearchRequest request) {
-        if (request.query().isEmpty()) return catalog.browse(request);
-        var scan = catalog.scan(request, RoomSemanticClient.MAX_ELIGIBLE);
+        var plan = RoomQueryParser.parse(request, catalog::locations);
+        if (plan.blocked()) return empty(request, Mode.KEYWORD);
+        if (plan.browse()) return catalog.browse(plan);
+        var scan = catalog.scan(plan, RoomSemanticClient.MAX_ELIGIBLE);
         if (!scan.exceedsSemanticLimit() && scan.eligible().isEmpty()) return empty(request, Mode.KEYWORD);
         Optional<List<UUID>> matches = scan.exceedsSemanticLimit() ? Optional.empty()
                 : semantics.search(request.query(), scan.eligible());
         Mode mode = matches.isPresent() ? Mode.HYBRID : Mode.KEYWORD;
         var ranked = fusion.rank(scan.keywords(), matches.orElseGet(List::of));
-        return ranked.isEmpty() ? empty(request, mode) : catalog.finish(request, mode, ranked);
+        return ranked.isEmpty() ? empty(request, mode) : catalog.finish(plan, mode, ranked);
     }
 
     private static RoomSearchResponse empty(RoomSearchRequest request, Mode mode) {

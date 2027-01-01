@@ -112,6 +112,16 @@ Response có items sử dụng PublicRoomResponse hiện có, page, size, totalE
 - **HYBRID** có một lượt gọi AI thành công, kể cả khi AI trả matches rỗng. **KEYWORD** được dùng khi không có ứng viên đủ điều kiện, khi có hơn 1.000 ID, chưa cấp secret, quá ngân sách, hết chỗ xử lý, lỗi gọi Auth hoặc AI, hoặc response không hợp lệ. Truy vấn có nội dung không tự trả toàn bộ phòng.
 - Với HYBRID và KEYWORD, totalElements là số phần tử trong tập kết quả sau fusion và xác nhận lại trên Property. Đây là tổng để phân trang, có thể nhỏ hơn số phòng liên quan về ngữ nghĩa do semantic Top K. Tính totalPages theo size đã yêu cầu. Giá lấy từ dữ liệu mới ở lần xác nhận lại. PRICE_ASC và PRICE_DESC sắp theo tiền thuê và UUID, bỏ ưu tiên exact code. Phân trang diễn ra sau xác nhận và sắp xếp. Khi người dùng đổi truy vấn hoặc bộ lọc, FE về trang 0.
 
+### Truy vấn tiếng Việt trong Public Room Search
+
+q có thể chứa điều kiện rõ ràng như dưới 2 triệu, không quá 2 triệu, tối đa 2tr, dưới 2 củ, dưới 2.500.000đ, từ 20m2, ít nhất 20m² hoặc trên 25m². VND lưu dạng số nguyên nên dưới 2 triệu tương đương tối đa 1.999.999đ. Diện tích lưu tới 0,01 m² nên trên 25m² bắt đầu ở 25,01 m². Các mô tả ước lượng như khoảng 2 triệu và sở thích như ưu tiên phòng rộng từ 30 m² không tạo bộ lọc bắt buộc. Tên khu và địa phương được đối chiếu theo tên và các phần địa chỉ trong Property khi có cụm địa danh rõ. Các từ chỉ gần hoặc khoảng cách không được suy ra thành địa chỉ chính xác.
+
+Bộ lọc nhận diện được giao với bộ lọc UI. Khi mâu thuẫn trả danh sách rỗng. q chỉ gồm điều kiện giá, diện tích hoặc vị trí đã hiểu và từ đệm thì dùng BROWSE trực tiếp. q còn nội dung tự do đi qua retrieval như trước. Các mẫu hành chính rõ ngoài miền và chuỗi gõ phím vô nghĩa có thể trả rỗng trước khi gọi AI. Cách làm hộ chiếu không còn khớp từ hộ đã bỏ dấu với Hồ trong địa chỉ.
+
+Property kiểm tra chín tiện nghi trong Title và Description. Máy lạnh/điều hòa, bếp/chỗ nấu ăn, WC riêng, ban công, cửa sổ, nội thất, gác lửng, chỗ để xe và hồ bơi. Yêu cầu có cần bằng chứng hiện diện. Yêu cầu không có cần phủ định rõ ràng. Thiếu thông tin hoặc hai mô tả mâu thuẫn được xử lý là UNKNOWN. Không cần và ưu tiên không trở thành điều kiện bắt buộc. Gần hồ bơi không đủ bằng chứng có hồ bơi. Với truy vấn chỉ gồm điều kiện đã hiểu và tiện nghi bắt buộc, nếu chữ gốc không khớp, Keyword fallback có thể dùng từ đồng nghĩa của tiện nghi đã xác minh và giữ nhóm này sau keyword match gốc.
+
+Điều kiện địa lý, giá và diện tích được áp dụng trước retrieval. Tiện nghi bắt buộc cũng giới hạn ID gửi AI và được kiểm tra lại trên dữ liệu Property mới nhất trước khi đếm và phân trang. Exact code vẫn ưu tiên trong tập đủ điều kiện. Hệ thống chỉ hiểu các mẫu đã nêu. Với câu có lựa chọn hoặc cấu trúc mơ hồ, hệ thống tiếp tục dùng retrieval hiện có. Không suy ra khoảng cách, tiện nghi ngoài danh sách hoặc mọi trường hợp ngoài miền.
+
 ### Keyword Retrieval và Weighted RRF
 
 Keyword chuẩn hóa NFKD, chữ thường, bỏ dấu, đổi đ thành d và gom ký tự phân cách về khoảng trắng. Exact code so toàn bộ mã sau chuẩn hóa. Phrase khớp theo ranh giới từ. Token được tính tối đa một lần trong mỗi trường. Khi có từ cụ thể, bỏ các từ tìm kiếm thông dụng như phòng, tìm, có hoặc cho khỏi phần tính token. Nếu truy vấn chỉ chứa các từ đó, dùng chúng như token bình thường.

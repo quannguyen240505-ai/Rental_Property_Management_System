@@ -23,8 +23,8 @@ class RoomSearchServiceTest {
     @Test void emptyQueryOnlyBrowsesAndEmptyEligibilitySkipsAi() {
         var empty = RoomSearchRequest.parse("\u00a0 \t", null, null, null, null, null, null);
         search.search(empty);
-        verify(catalog).browse(empty);
-        when(catalog.scan(query, 1000)).thenReturn(new RoomSearchCatalog.Scan(List.of(), false, List.of()));
+        verify(catalog).browse(argThat(plan -> empty.equals(plan.request()) && plan.browse()));
+        when(catalog.scan(any(RoomQueryParser.Plan.class), eq(1000))).thenReturn(new RoomSearchCatalog.Scan(List.of(), false, List.of()));
         var response = search.search(query);
         assertThat(response.searchMode()).isEqualTo(Mode.KEYWORD);
         assertThat(response.items()).isEmpty();
@@ -34,16 +34,16 @@ class RoomSearchServiceTest {
 
     @Test void overLimitUsesKeywordMatchesAndDoesNotCallAi() {
         var room = UUID.randomUUID();
-        when(catalog.scan(query, 1000)).thenReturn(new RoomSearchCatalog.Scan(List.of(), true,
+        when(catalog.scan(any(RoomQueryParser.Plan.class), eq(1000))).thenReturn(new RoomSearchCatalog.Scan(List.of(), true,
                 List.of(new RoomKeywordRanking.Match(room, 12, false))));
         search.search(query);
-        verify(catalog).finish(eq(query), eq(Mode.KEYWORD), argThat(list -> list.size() == 1 && list.getFirst().id().equals(room)));
+        verify(catalog).finish(argThat(plan -> query.equals(plan.request())), eq(Mode.KEYWORD), argThat(list -> list.size() == 1 && list.getFirst().id().equals(room)));
         verifyNoInteractions(semantic);
     }
 
     @Test void successfulEmptyAiIsHybridButUnavailableAiIsKeyword() {
         var room = UUID.randomUUID();
-        when(catalog.scan(query, 1000)).thenReturn(new RoomSearchCatalog.Scan(List.of(room), false, List.of()));
+        when(catalog.scan(any(RoomQueryParser.Plan.class), eq(1000))).thenReturn(new RoomSearchCatalog.Scan(List.of(room), false, List.of()));
         when(semantic.search("gác", List.of(room))).thenReturn(Optional.of(List.of()), Optional.empty());
         assertThat(search.search(query).searchMode()).isEqualTo(Mode.HYBRID);
         assertThat(search.search(query).searchMode()).isEqualTo(Mode.KEYWORD);
@@ -51,7 +51,7 @@ class RoomSearchServiceTest {
     }
 
     @Test void doesNotUseAiWhenPropertyCannotReadAuthoritativeData() {
-        when(catalog.scan(query, 1000)).thenThrow(new org.springframework.dao.DataAccessResourceFailureException("fixture"));
+        when(catalog.scan(any(RoomQueryParser.Plan.class), eq(1000))).thenThrow(new org.springframework.dao.DataAccessResourceFailureException("fixture"));
         assertThatThrownBy(() -> search.search(query))
                 .isInstanceOf(org.springframework.dao.DataAccessResourceFailureException.class);
         verifyNoInteractions(semantic);
